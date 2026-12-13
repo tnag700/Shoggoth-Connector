@@ -52,16 +52,20 @@ function validateInfo(info) {
       fail(400, 'invalid_worker');
     Object.assign(result,{gpu,vramMiB});
   }
-  if (description !== undefined) {
-    if (typeof description !== 'string' || description.length > 200 || /[\x00-\x1f\x7f]/.test(description))
+  function publicDescription(value) {
+    if (typeof value !== 'string' || value.length > 200 || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(value))
       fail(400,'invalid_description');
-    result.description = description.trim();
+    return value.trim();
   }
+  if (description !== undefined) result.description = publicDescription(description);
   if (models !== undefined) {
     if (!Array.isArray(models) || !models.length || models.length > 16 ||
         models.some(m => !validModel(m?.id,m?.context)) || new Set(models.map(m=>m.id)).size !== models.length ||
         models[0].id !== model || models[0].context !== context) fail(400,'invalid_models');
-    result.models = models.map(({id,context}) => ({id,context}));
+    result.models = models.map(({id,context,description}) => {
+      const note=description===undefined ? '' : publicDescription(description);
+      return note ? {id,context,description:note} : {id,context};
+    });
   }
   const queue = info.queue ?? {limit:0,reason:'legacy'};
   if (!Number.isInteger(queue.limit) || queue.limit<0 || queue.limit>8 ||
@@ -307,6 +311,11 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     if (scope) route = scope[2];
     if (req.method === 'GET') {
       const {models,slots} = pool.snapshot(selected);
+      if (route==='/v1/capacity' || route==='/v1/servers') {
+        // Only gateway membership can establish ownership. Never use a worker label or the caller's login.
+        const owners=members.deviceOwners();
+        for (const slot of slots) slot.owner=owners.get(slot.id) ?? null;
+      }
       if (!scope && route === '/v1/servers') {
         const servers = slots.map(slot=>({...slot,details:workers.get(slot.id)?.details ?? {}}));
         return send(res,200,{servers});

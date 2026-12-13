@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -16,7 +17,8 @@ namespace ShoggothConnector;
 
 internal sealed record Settings(int Port = 0, string Model = "", bool LaunchAtLogin = false,
     bool StartHidden = false, bool HideOnClose = true, bool ConnectOnLaunch = true, bool AutoUpdate = true,
-    string Server = "", string[]? Models = null, string Description = "", string Theme = "system", string Protocol = "auto");
+    string Server = "", string[]? Models = null, string Description = "", string Theme = "system", string Protocol = "auto",
+    Dictionary<string,string>? ModelDescriptions = null);
 internal sealed record ModelList(string Protocol, string[] Models);
 
 internal sealed record ServerSuggestion(string Address, string Protocol, string[] Models, string Engine);
@@ -139,7 +141,7 @@ internal sealed class Worker : IDisposable
 
     private void CheckAddress()
     {
-        if (NeedsAddress) throw new InvalidOperationException("Сначала сохраните адрес дополнительного сервера в настройках.");
+        if (NeedsAddress) throw new InvalidOperationException("Сначала сохраните адрес дополнительного сервера через «Настроить».");
     }
 
     public Task<ServerSuggestion[]> Scan() => ReadJson<ServerSuggestion[]>(Node("scan"));
@@ -185,7 +187,7 @@ internal sealed class Worker : IDisposable
     {
         if (IsRunning) return;
         if (Options.Server.Length==0 || server.NeedsServer || string.IsNullOrEmpty(server.Origin))
-            throw new InvalidOperationException("Сначала выберите работающий сервер в настройках.");
+            throw new InvalidOperationException("Сначала выберите движок через «Настроить».");
         var start=Node("desktop");
         _process?.Dispose();
         _process=new Process {StartInfo=start};

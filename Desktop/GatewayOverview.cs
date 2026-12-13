@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace ShoggothConnector;
 
-internal sealed record PoolModel(string Id,int Context)
+internal sealed record PoolModel(string Id,int Context,string? Description=null)
 {
     public string ContextLabel => Context.ToString("N0")+" ток.";
 }

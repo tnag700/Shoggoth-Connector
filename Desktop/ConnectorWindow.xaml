@@ -75,9 +75,9 @@
      <Button x:Name="GatewayNav" Style="{StaticResource Nav}" Click="GatewayClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE753;</TextBlock><TextBlock>Шлюз</TextBlock></StackPanel></Button>
      <Button x:Name="HarnessNav" Style="{StaticResource Nav}" Click="HarnessClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE71B;</TextBlock><TextBlock>Для Shoggoth</TextBlock></StackPanel></Button>
      <Border Height="1" Background="{DynamicResource Line}" Margin="12,10,12,0"/>
-     <TextBlock Style="{StaticResource NavGroup}">СВОЙ СЕРВЕР</TextBlock>
+     <TextBlock Style="{StaticResource NavGroup}">МОИ ПОДКЛЮЧЕНИЯ</TextBlock>
      <Button x:Name="OverviewNav" Style="{StaticResource Nav}" Click="OverviewClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE80F;</TextBlock><TextBlock>Обзор</TextBlock></StackPanel></Button>
-     <Button x:Name="ServersNav" Style="{StaticResource Nav}" Click="ServersClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE968;</TextBlock><TextBlock>Мои серверы</TextBlock></StackPanel></Button>
+     <Button x:Name="ServersNav" Style="{StaticResource Nav}" Click="ServersClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE968;</TextBlock><TextBlock>Список</TextBlock></StackPanel></Button>
      <Border Height="1" Background="{DynamicResource Line}" Margin="12,10,12,0"/>
      <TextBlock Style="{StaticResource NavGroup}">ПРИЛОЖЕНИЕ</TextBlock>
      <Button x:Name="AccountNav" Style="{StaticResource Nav}" Click="AccountClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE77B;</TextBlock><TextBlock>Аккаунт</TextBlock></StackPanel></Button>
@@ -98,7 +98,7 @@
      </Border>
      <Border x:Name="Pill" Style="{StaticResource ConnectionBadge}" Margin="8,0,0,0" ToolTip="Приём запросов на выбранном локальном сервере">
       <StackPanel>
-       <TextBlock FontSize="12" FontWeight="SemiBold">Мой сервер</TextBlock>
+       <TextBlock FontSize="12" FontWeight="SemiBold">Публикация</TextBlock>
        <TextBlock Name="StateText" FontWeight="Bold" AutomationProperties.LiveSetting="Polite">●  Проверка…</TextBlock>
       </StackPanel>
      </Border>
@@ -222,10 +222,10 @@
      </StackPanel>
      <StackPanel x:Name="ServersPage" Visibility="Collapsed">
       <DockPanel Margin="0,0,0,16">
-       <Button DockPanel.Dock="Right" Style="{StaticResource Primary}" Click="AddServerClick">+ Добавить сервер</Button>
+       <Button DockPanel.Dock="Right" Style="{StaticResource Primary}" Click="AddServerClick">+ Добавить</Button>
        <TextBlock Style="{StaticResource Hint}" Margin="0,0,15,0">Каждый адрес получает собственный слот, очередь и ключ. Управляйте подключениями независимо.</TextBlock>
       </DockPanel>
-      <Button HorizontalAlignment="Left" Click="FindServersClick" Margin="0,0,0,14">Найти серверы на этом ПК</Button>
+      <Button HorizontalAlignment="Left" Click="FindServersClick" Margin="0,0,0,14">Найти на этом ПК</Button>
       <StackPanel x:Name="ServerList"/>
      </StackPanel>
      <StackPanel x:Name="Overview">
@@ -258,7 +258,7 @@
            <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8A7;" Margin="8,0,0,0" VerticalAlignment="Center"/>
           </StackPanel>
          </Button>
-         <Button Click="SettingsClick" Margin="0,12,0,0" Padding="12,6">Настроить подключение</Button>
+         <Button Click="EditConnectionClick" Margin="0,12,0,0" Padding="12,6">Настроить</Button>
         </WrapPanel>
         <Separator Margin="0,14,0,9" Background="{DynamicResource Line}"/>
         <UniformGrid Columns="3">
@@ -309,7 +309,7 @@
      </StackPanel>
      <StackPanel x:Name="SettingsPage" Visibility="Collapsed">
       <Border Style="{StaticResource Card}"><StackPanel>
-       <TextBlock Style="{StaticResource Label}">Адрес сервера</TextBlock>
+       <TextBlock Style="{StaticResource Label}">Адрес движка</TextBlock>
        <TextBlock Style="{StaticResource Hint}">Запустите движок самостоятельно. Укажите адрес API, например http://127.0.0.1:8080/v1 или 8080.</TextBlock>
        <TextBox x:Name="ServerUrl" MaxLength="512" Margin="0,8,0,0" AutomationProperties.Name="Адрес сервера" TextChanged="ServerChanged"/>
        <DockPanel Margin="0,10,0,0">
@@ -321,16 +321,20 @@
          <ComboBoxItem Tag="anthropic">Anthropic Messages</ComboBoxItem>
         </ComboBox>
        </DockPanel>
-       <TextBlock Margin="0,12,0,6">Ключ API сервера, если требуется</TextBlock>
+       <TextBlock Margin="0,12,0,6">Ключ API, если требуется</TextBlock>
        <PasswordBox x:Name="EngineKey" MaxLength="2048" PasswordChanged="ServerChanged" AutomationProperties.Name="Ключ сервера"/>
        <CheckBox x:Name="ClearKey" Click="ServerChanged">Удалить сохранённый ключ</CheckBox>
        <Button x:Name="DiscoverButton" Margin="0,10,0,0" HorizontalAlignment="Left" Click="DiscoverClick" Padding="12,7">Получить модели</Button>
        <TextBlock Name="ModelHint" Style="{StaticResource Hint}"/>
-       <ScrollViewer MaxHeight="155" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Choices"/></ScrollViewer>
-       <TextBlock Margin="0,12,0,6">Описание сервера</TextBlock>
+       <TextBlock Style="{StaticResource Hint}">Описание модели под её названием подскажет директору подходящую роль. Например, «Ревью C# и тесты, без изображений».</TextBlock>
+       <ScrollViewer MaxHeight="208" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Choices"/></ScrollViewer>
+       <TextBlock Margin="0,12,0,6">Описание сервера · для всех его моделей</TextBlock>
        <TextBox x:Name="Description" MaxLength="200" AutomationProperties.Name="Описание сервера"/>
-       <TextBlock Style="{StaticResource Hint}">Участники видят логин владельца, описание, модели и загрузку опубликованного сервера. Не указывайте пароли и ключи. Для платных API расходы несёт владелец ключа.</TextBlock>
+       <TextBlock Style="{StaticResource Hint}">До 200 знаков в каждом поле. Описания видят участники и директор Shoggoth, включая внешние модели. Ник владельца виден в списке серверов. Не указывайте пароли и ключи. Платные API оплачивает владелец ключа.</TextBlock>
+       <CheckBox x:Name="Automatic" Margin="0,12,0,0">Подключать при запуске</CheckBox>
       </StackPanel></Border>
+     </StackPanel>
+     <StackPanel x:Name="AppPage" Visibility="Collapsed">
       <Border Style="{StaticResource Card}"><StackPanel>
         <TextBlock Style="{StaticResource Label}">Оформление</TextBlock>
         <StackPanel Orientation="Horizontal" Margin="0,10,0,18">
@@ -341,12 +345,16 @@
         <TextBlock Style="{StaticResource Label}" Margin="0,0,0,6">Запуск и поведение</TextBlock>
         <CheckBox x:Name="LoginStart">Запускать при входе в Windows</CheckBox>
         <CheckBox x:Name="HiddenStart">Запускать свёрнутым в трей</CheckBox>
-        <CheckBox x:Name="Automatic">Подключать привязанный сервер при запуске</CheckBox>
         <CheckBox x:Name="CloseToTray">При закрытии окна оставлять приложение в трее</CheckBox>
         <CheckBox x:Name="AutoUpdate">Загружать подписанные обновления автоматически</CheckBox>
         <TextBlock Style="{StaticResource Hint}" Name="UpdateStatus" TextWrapping="Wrap">Установка при следующем запуске приложения.</TextBlock>
         <Button HorizontalAlignment="Left" Margin="0,8,0,0" x:Name="CheckUpdate" Click="CheckClick">Проверить обновления</Button>
       </StackPanel></Border>
+      <WrapPanel>
+       <Button x:Name="SaveAppButton" Style="{StaticResource Primary}" Click="SaveAppClick">Сохранить</Button>
+       <Button Margin="10,0,0,0" Click="SettingsClick">Сбросить изменения</Button>
+       <TextBlock Name="AppSaved" Margin="14,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Accent}"/>
+      </WrapPanel>
      </StackPanel>
      <StackPanel x:Name="GatewayPage" Visibility="Collapsed" IsVisibleChanged="GatewayVisibilityChanged">
       <DockPanel Margin="0,0,0,15">
@@ -428,7 +436,14 @@
             <ItemsControl.ItemTemplate><DataTemplate>
              <DockPanel Margin="0,7,0,0">
               <TextBlock DockPanel.Dock="Right" Style="{StaticResource Hint}" Margin="14,1,0,0" Text="{Binding ContextLabel}" ToolTip="Максимальный контекст модели"/>
-              <TextBlock Text="{Binding Id}" TextWrapping="Wrap"/>
+              <StackPanel>
+               <TextBlock Text="{Binding Id}" TextWrapping="Wrap"/>
+               <TextBlock Text="{Binding Description}" Foreground="{DynamicResource Muted}" FontSize="13" TextWrapping="Wrap">
+                <TextBlock.Style><Style TargetType="TextBlock">
+                 <Style.Triggers><DataTrigger Binding="{Binding Description}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                </Style></TextBlock.Style>
+               </TextBlock>
+              </StackPanel>
              </DockPanel>
             </DataTemplate></ItemsControl.ItemTemplate>
            </ItemsControl>

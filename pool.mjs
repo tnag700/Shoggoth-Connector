@@ -105,7 +105,9 @@ export function scheduler({ workers, send, timeout, waitMs, maxBytes, dispatch }
       if (selected) {
         slot.model = selected;
         slot.context = modelContext(w.info,selected);
-        delete slot.models;
+        const entry=w.info.models?.find(m=>m.id===selected);
+        if (entry?.description) slot.models=[entry];
+        else delete slot.models;
       }
       return slot;
     });

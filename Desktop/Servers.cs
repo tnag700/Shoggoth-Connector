@@ -86,7 +86,7 @@ public partial class ConnectorWindow
         _server=null;
         _state=null;
         _suggestion=null;
-        if (configure || worker.NeedsAddress) { ShowSettings(); return; }
+        if (configure || worker.NeedsAddress) { ShowConnection(); return; }
         SwitchPage(Overview);
         await Poll();
         await Inspect();
@@ -113,11 +113,11 @@ public partial class ConnectorWindow
                 button.Click+=async (_,_)=>await Execute(action);
                 buttons.Children.Add(button);
             }
+            Add("Настроить",()=>SelectServer(worker,true));
             if (worker.IsRunning)
                 Add("Отключить",async ()=>{await worker.Stop(); DrawServers();});
             else
             {
-                Add("Настроить",()=>SelectServer(worker,true));
                 if (worker.Registered && options.Server.Length>0)
                     Add("Подключить",async ()=>{await SelectServer(worker,false); if (!_rejected) Start();});
                 else if (!worker.Registered && worker!=Primary)
@@ -184,7 +184,7 @@ public partial class ConnectorWindow
         _suggestion=server;
         _rejected=false;
         _state=null;
-        ShowSettings();
+        ShowConnection();
         ServerUrl.Focus();
     }
 }

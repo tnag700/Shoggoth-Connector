@@ -259,7 +259,7 @@ public partial class ConnectorWindow
         if (!_worker.Registered) await _worker.Attach(_account);
         SwitchPage(Overview);
         await Poll();
-        if (_server==null || _server.Origin.Length==0) ShowSettings();
+        if (_server==null || _server.Origin.Length==0) ShowConnection();
     });
 
     private async void BindClick(object sender,RoutedEventArgs e)

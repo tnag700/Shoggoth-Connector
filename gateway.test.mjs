@@ -391,6 +391,7 @@ test('Готовый сервер без NVIDIA. Выбор нескольких
     assert.equal(capacity.slots.length,1);
     assert.deepEqual(capacity.models.map(m=>[m.id,m.n_ctx]),[['a',8192],['org/b',16384]]);
     assert.equal(capacity.slots[0].description,local.description);
+    assert.equal(capacity.slots[0].owner,null);
     assert.equal(capacity.slots[0].gpu,undefined);
     assert.equal(capacity.slots[0].details,undefined);
     const {servers}=await (await call('/v1/servers')).json();
@@ -415,6 +416,8 @@ test('Несколько моделей сервера делят общую о�
   const poll=body=>call('/worker/poll',gpu,body);
   const server={model:'a',context:4096,engine:'OpenAI',queue:{limit:1,reason:'explicit'},
     models:[{id:'a',context:4096},{id:'b',context:8192}],busy:true};
+  for(const description of ['x'.repeat(201),'a\nb',false,{},null])
+    assert.equal((await poll({...server,models:[{...server.models[0],description}]})).status,400);
   for(const patch of [{description:'x'.repeat(201)},{description:'a\nb'},{models:[]},{models:[...server.models,...server.models]},
     {models:[{id:'c',context:512}]},{gpu:'NVIDIA'},{models:[server.models[0],{id:'bad id',context:8192}]}])
     assert.equal((await poll({...server,...patch})).status,400);

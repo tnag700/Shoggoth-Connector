@@ -56,7 +56,7 @@ public partial class ConnectorWindow : Window
         _toggle=new Forms.ToolStripMenuItem("Приостановить приём");
         _toggle.Click+=async (_,_)=>await Pause();
         menu.Items.Add(_toggle);
-        var settings=menu.Items.Add("Настройки",null,(_,_)=>{ Restore(); ShowSettings(); });
+        var settings=menu.Items.Add("Настройки",null,(_,_)=>{ Restore(); ShowAppSettings(); });
         menu.Opening+=(_,_)=>settings.Visible=_toggle.Visible=Sidebar.Visibility==Visibility.Visible;
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Отключить и выйти",null,async (_,_)=>await Quit());
@@ -109,7 +109,10 @@ public partial class ConnectorWindow : Window
                 await Task.Delay(150);
                 Capture("harness");
                 await PreviewGateway();
-                ShowSettings();
+                ShowConnection();
+                await Task.Delay(180);
+                Capture("connection");
+                ShowAppSettings();
                 await Task.Delay(180);
                 Capture("settings");
                 ThemeDark.IsChecked=true;
@@ -219,7 +222,7 @@ public partial class ConnectorWindow : Window
         _executing=true;
         AccountPage.IsEnabled=HarnessPage.IsEnabled=ServerList.IsEnabled=BindButton.IsEnabled=false;
         Notify("");
-        DiscoverButton.IsEnabled=SaveButton.IsEnabled=false;
+        DiscoverButton.IsEnabled=SaveButton.IsEnabled=SaveAppButton.IsEnabled=false;
         ScanButton.IsEnabled=ConnectButton.IsEnabled=PairButton.IsEnabled=false;
         _toggle.Enabled=Available.IsEnabled=Queue.IsEnabled=false;
         try
@@ -234,7 +237,7 @@ public partial class ConnectorWindow : Window
         {
             _executing=false;
             AccountPage.IsEnabled=HarnessPage.IsEnabled=ServerList.IsEnabled=BindButton.IsEnabled=true;
-            SaveButton.IsEnabled=true;
+            SaveButton.IsEnabled=SaveAppButton.IsEnabled=true;
             DiscoverButton.IsEnabled=!string.IsNullOrWhiteSpace(ServerUrl.Text);
             if (!_exiting) RenderState();
             if (!_exiting && _queuedInvite!=null)
@@ -302,7 +305,7 @@ public partial class ConnectorWindow : Window
         _server=null;
         bool configured=_worker.Options.Server.Length>0;
         ShowEngine(configured ? "Сервер недоступен" : "Укажите адрес сервера");
-        Model.Text=!configured ? "Запустите движок и выберите сервер в настройках." :
+        Model.Text=!configured ? "Запустите движок и нажмите «Настроить»." :
             "Проверьте, что движок запущен и доступен по сохранённому адресу.";
         ModelCount.Text=Context.Text="—";
         ServerNote.Text=_worker.Options.Description;
@@ -317,12 +320,12 @@ public partial class ConnectorWindow : Window
             if (_worker.IsRunning)
             {
                 ShowEngine("Подключение прежней версии");
-                Model.Text="После отключения выберите адрес и модели в настройках.";
+                Model.Text="После отключения выберите адрес и модели через «Настроить».";
             }
             else if (_suggestion!=null)
             {
                 ShowEngine(_suggestion.Engine,_suggestion.Address);
-                Model.Text="Проверьте адрес и выберите модели в настройках.";
+                Model.Text="Проверьте адрес и выберите модели через «Настроить».";
                 ModelCount.Text=_suggestion.Models.Length.ToString();
             }
             return;
@@ -447,12 +450,12 @@ public partial class ConnectorWindow : Window
     {
         if (page!=AccountPage) _returnToHarness=_returnToGateway=false;
         if (page!=HarnessPage) HarnessFeedback.Text="";
-        if (page!=SettingsPage) ApplyTheme(Primary.Options.Theme);
+        if (page!=AppPage) ApplyTheme(Primary.Options.Theme);
         PageScroll.ScrollToTop();
         foreach(var (panel,button,title) in new[]{
-            (Overview,OverviewNav,"Мой сервер"),(GatewayPage,GatewayNav,"Шлюз"),
-            (ServersPage,ServersNav,"Мои серверы"),(HarnessPage,HarnessNav,"Подключить Shoggoth"),
-            (AccountPage,AccountNav,"Аккаунт"),(SettingsPage,SettingsNav,"Настройки"),(LogPage,LogNav,"События")})
+            (Overview,OverviewNav,"Обзор"),(GatewayPage,GatewayNav,"Шлюз"),
+            (ServersPage,ServersNav,"Мои подключения"),(HarnessPage,HarnessNav,"Подключить Shoggoth"),
+            (AccountPage,AccountNav,"Аккаунт"),(AppPage,SettingsNav,"Настройки приложения"),(LogPage,LogNav,"События")})
         {
             bool active=page==panel;
             panel.Visibility=VisibleIf(active);
@@ -461,14 +464,41 @@ public partial class ConnectorWindow : Window
             else button.Background=Brushes.Transparent;
             button.SetResourceReference(Button.ForegroundProperty,active?"Accent":"Muted");
         }
+        SettingsPage.Visibility=VisibleIf(page==SettingsPage);
+        if (page==SettingsPage)
+        {
+            Heading.Text="Подключение";
+            OverviewNav.SetResourceReference(Button.BackgroundProperty,"Soft");
+            OverviewNav.SetResourceReference(Button.ForegroundProperty,"Accent");
+        }
         RenderNavigation();
     }
 
-    private void ShowSettings()
+    private void ShowAppSettings()
     {
-        var settings=_worker.Options;
+        AppSaved.Text="";
         var option=Primary.Options.Theme switch { "dark"=>ThemeDark, "light"=>ThemeLight, _=>ThemeSystem };
         option.IsChecked=true;
+        ApplyTheme(Primary.Options.Theme);
+        LoginStart.IsChecked=Primary.Options.LaunchAtLogin;
+        HiddenStart.IsChecked=Primary.Options.StartHidden;
+        CloseToTray.IsChecked=Primary.Options.HideOnClose;
+        AutoUpdate.IsChecked=Primary.Options.AutoUpdate;
+        SwitchPage(AppPage);
+    }
+
+    private async void SaveAppClick(object sender,RoutedEventArgs e) => await Execute(()=>{
+        Primary.Configure(Primary.Options with {
+            LaunchAtLogin=LoginStart.IsChecked==true, StartHidden=HiddenStart.IsChecked==true,
+            HideOnClose=CloseToTray.IsChecked==true, AutoUpdate=AutoUpdate.IsChecked==true, Theme=_theme
+        },"",false);
+        AppSaved.Text="Сохранено";
+        return Task.CompletedTask;
+    });
+
+    private void ShowConnection()
+    {
+        var settings=_worker.Options;
         Protocol.SelectedItem=Protocol.Items.OfType<ComboBoxItem>().FirstOrDefault(i=>(string)i.Tag==settings.Protocol)
             ?? Protocol.Items[0];
         ServerUrl.Text=_suggestion?.Address ?? settings.Server;
@@ -477,24 +507,35 @@ public partial class ConnectorWindow : Window
         ClearKey.Visibility=VisibleIf(_worker.HasEngineKey);
         ClearKey.IsEnabled=_worker.HasEngineKey;
         EngineKey.Clear();
+        _modelNotes.Clear();
+        if (settings.ModelDescriptions!=null && ServerUrl.Text==settings.Server)
+            foreach (var (id,note) in settings.ModelDescriptions) _modelNotes[id]=note;
         ShowModels(_suggestion?.Models ?? settings.Models ?? [],settings.Models ?? []);
         DiscoverButton.IsEnabled=!_executing && ServerUrl.Text.Length>0;
-        LoginStart.IsEnabled=HiddenStart.IsEnabled=CloseToTray.IsEnabled=AutoUpdate.IsEnabled=_worker==Primary;
-        ThemeLight.IsEnabled=ThemeDark.IsEnabled=ThemeSystem.IsEnabled=_worker==Primary;
-        LoginStart.IsChecked=Primary.Options.LaunchAtLogin;
-        HiddenStart.IsChecked=Primary.Options.StartHidden;
-        CloseToTray.IsChecked=Primary.Options.HideOnClose;
         Automatic.IsChecked=settings.ConnectOnLaunch;
-        AutoUpdate.IsChecked=Primary.Options.AutoUpdate;
         SwitchPage(SettingsPage);
     }
+
+    // Keep unsaved notes when refreshing the catalogue, never transfer them to a different address.
+    private readonly Dictionary<string,string> _modelNotes=new(StringComparer.Ordinal);
 
     private void ShowModels(string[] ids,string[] selected)
     {
         Choices.Children.Clear();
         foreach (var id in ids)
-            Choices.Children.Add(new CheckBox { Content=new TextBlock { Text=id, TextWrapping=TextWrapping.Wrap },
-                Tag=id, IsChecked=selected.Contains(id) || ids.Length==1 });
+        {
+            var box=new CheckBox { Content=new TextBlock { Text=id, TextWrapping=TextWrapping.Wrap },
+                Tag=id, IsChecked=selected.Contains(id) || ids.Length==1 };
+            Choices.Children.Add(box);
+            var note=new TextBox { MaxLength=200, Text=_modelNotes.GetValueOrDefault(id,""),
+                ToolTip="Описание модели · роли и ограничения", Margin=new Thickness(20,0,4,6),
+                Visibility=VisibleIf(box.IsChecked==true) };
+            System.Windows.Automation.AutomationProperties.SetName(note,"Описание модели "+id);
+            note.TextChanged+=(_,_)=>_modelNotes[id]=note.Text;
+            box.Checked+=(_,_)=>note.Visibility=Visibility.Visible;
+            box.Unchecked+=(_,_)=>note.Visibility=Visibility.Collapsed;
+            Choices.Children.Add(note);
+        }
         ModelHint.Text=ids.Length>0 ? "Отметьте модели для общего доступа. У них один слот и общая очередь." :
             "Укажите адрес и получите список доступных моделей.";
     }
@@ -505,6 +546,7 @@ public partial class ConnectorWindow : Window
     private void ServerChanged(object sender,RoutedEventArgs e)
     {
         if (!IsLoaded) return;
+        if (sender==ServerUrl) _modelNotes.Clear();
         ShowModels([],[]);
         DiscoverButton.IsEnabled=!_executing && !string.IsNullOrWhiteSpace(ServerUrl.Text);
     }
@@ -550,14 +592,20 @@ public partial class ConnectorWindow : Window
             throw new ArgumentException("Выберите от 1 до 16 моделей для публикации.");
         var current=_worker.Options;
         string description=Description.Text.Trim();
+        var notes=ids.Where(id=>!string.IsNullOrWhiteSpace(_modelNotes.GetValueOrDefault(id)))
+            .ToDictionary(id=>id,id=>_modelNotes[id].Trim(),StringComparer.Ordinal);
+        if (notes.Values.Append(description).Any(s=>s.Length>200 || s.Any(c=>char.IsControl(c) || c is '\u2028' or '\u2029')))
+            throw new ArgumentException("Описания должны быть в одну строку, до 200 знаков.");
         bool changed=ApiMode!=current.Protocol || address!=current.Server || !ids.SequenceEqual(current.Models ?? []) ||
-            description!=current.Description || EngineKey.Password.Length>0 || ClearKey.IsChecked==true;
+            EngineKey.Password.Length>0 || ClearKey.IsChecked==true;
         if(changed && _worker.IsRunning) throw new InvalidOperationException("Сначала отключитесь в разделе «Обзор».");
-        var next=new Settings(LaunchAtLogin:LoginStart.IsChecked==true,StartHidden:HiddenStart.IsChecked==true,
-            HideOnClose:CloseToTray.IsChecked==true,ConnectOnLaunch:Automatic.IsChecked==true,
-            AutoUpdate:AutoUpdate.IsChecked==true,Server:address,Models:ids,Description:description,Theme:_theme,Protocol:ApiMode);
+        var next=current with { Port=0, Model="", ConnectOnLaunch=Automatic.IsChecked==true,
+            Server=address, Models=ids, Description=description, Protocol=ApiMode,
+            ModelDescriptions=notes.Count==0 ? null : notes };
         if (changed) _worker.RequireConfirmation();
         _worker.Configure(next,EngineKey.Password.Trim(),ClearKey.IsChecked==true);
+        ServerNote.Text=description;
+        ServerNote.Visibility=VisibleIf(description.Length>0);
         EngineKey.Clear();
         SwitchPage(Overview);
         Log("Настройки сохранены");
@@ -568,7 +616,8 @@ public partial class ConnectorWindow : Window
             await Poll();
         }
     });
-    private void SettingsClick(object sender,RoutedEventArgs e) => ShowSettings();
+    private void SettingsClick(object sender,RoutedEventArgs e) => ShowAppSettings();
+    private void EditConnectionClick(object sender,RoutedEventArgs e) => ShowConnection();
     private void LogClick(object sender,RoutedEventArgs e) => SwitchPage(LogPage);
     private async void OverviewClick(object sender,RoutedEventArgs e)
     {

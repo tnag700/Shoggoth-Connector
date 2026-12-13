@@ -116,7 +116,8 @@ try
         var secret="engine-"+i;
         var models=await w.Discover(address,secret,false,"auto");
         Check(models.Models.Single()=="model-"+i,"Неверная модель сервера");
-        w.Configure(new Settings(Server:address,Models:models.Models),secret,false);
+        w.Configure(new Settings(Server:address,Models:models.Models,Description:"Сервер "+i,
+            ModelDescriptions:new() { [models.Models.Single()]="Ревью "+i, ["hidden"]="Скрытая" }),secret,false);
         await w.Attach(account);
         Check(!w.Confirmed,"Публикация без подтверждения");
         var server=await w.Inspect();
@@ -145,6 +146,14 @@ try
     overview.Validate();
     Check(overview.Servers.Length==2 && overview.Servers.All(s=>s.Owner=="contributor") &&
         overview.ModelCount==2 && overview.Free==2,"Обзор двух серверов");
+    var listed=overview.Servers.Single(s=>s.Id==first.DeviceId);
+    Check(listed.Description=="Сервер 0" && listed.Models.Single().Description=="Ревью 0","Описание потеряно");
+    first.Configure(first.Options with { Description="Изменено",ModelDescriptions=new() {["model-0"]="Код"} },"",false);
+    await WaitFor(async ()=> (await account.Overview(CancellationToken.None)).Servers
+        .Any(s=>s.Id==first.DeviceId && s.Description=="Изменено" && s.Models.Single().Description=="Код"));
+    first.Configure(first.Options with { Description="",ModelDescriptions=null },"",false);
+    await WaitFor(async ()=> (await account.Overview(CancellationToken.None)).Servers
+        .Any(s=>s.Id==first.DeviceId && s.Description=="" && s.Models.Single().Description==null));
     using var pause=new HttpRequestMessage(HttpMethod.Post,"worker/control"){Content=JsonContent.Create(new {localPaused=true})};
     pause.Headers.Authorization=new("Bearer",first.DeviceKey);
     using var response=await http.SendAsync(pause);

@@ -123,7 +123,8 @@ export async function connect({ base, key, local, signal, log = console.log, hea
         const job = await exchange(base, '/worker/poll', key,
           { model:local.model, context:local.context, engine:local.engine,
             protocol:local.protocol, details:publish ? local.details : undefined,
-            models:local.models?.length > 1 ? local.models : undefined, description:local.description,
+            models:local.models?.length > 1 || local.models?.[0]?.description ? local.models : undefined,
+            description:local.description,
             busy:local.busy, running:current?.id, queue:local.queue }, signal);
         if (publish) { lastDetails=details; refreshDetailsAt=Date.now()+30000; }
         retry = 1000;
@@ -293,6 +294,16 @@ async function main() {
     const check = async () => {
       const now = await inspect(address, allowed, apiKey,local.protocol,local).catch(() => null);
       if (!now) return false;
+      // Desktop atomically replaces this profile's settings. Refresh only public notes between
+      // jobs, never the address, credentials or selection of models on a running connection.
+      if (action==='desktop') {
+        const settings=JSON.parse(read('ui.json') || '{}');
+        const notes=settings.server===address ? settings.modelDescriptions : null;
+        local.description=settings.server===address ? settings.description : undefined;
+        for (const model of now.models) {
+          if (notes && Object.hasOwn(notes,model.id)) model.description=notes[model.id];
+        }
+      }
       Object.assign(local,now);
       return true;
     };

@@ -27,6 +27,33 @@ async function fixture(t) {
   return {dir,admin,keys,post,invite,get};
 }
 
+test('Харнес получает владельца из привязки и описание каждой модели только на её сервере',async t=>{
+  const {post,invite,admin,get}=await fixture(t);
+  const signup=async name=>(await post('/account/register',{...await invite(),name,password:secret()})).token;
+  const reader=await signup('reader'),owner=await signup('provider');
+  const key=(await post('/account/harness-key',{},reader)).key;
+  const info={model:'one',context:8192,engine:'Basalt',description:'Shared',owner:'spoofed',
+    models:[{id:'one',context:8192,description:' C# '},{id:'two',context:4096,description:'QA',owner:'forged'}]};
+  for (const [member,description] of [[owner,'Shared'],[reader,'Other']]) {
+    const device=secret();
+    const {id}=await post('/account/connect',{device},member);
+    await post('/worker/poll',{...info,description},device);
+    await post('/admin/change',{action:'settings',id:'device-'+id,trust:'trusted',alias:'admin-only'},admin);
+  }
+  for (const [route,field] of [['capacity','slots'],['servers','servers']]) {
+    const rows=(await (await get('/v1/'+route,key)).json())[field];
+    assert.equal(rows.length,2);
+    assert.equal(rows.find(r=>r.description==='Shared').owner,'provider');
+    assert.equal(rows.find(r=>r.description==='Other').owner,'reader');
+    assert.deepEqual(rows[0].models,[{id:'one',context:8192,description:'C#'},{id:'two',context:4096,description:'QA'}]);
+    assert.doesNotMatch(JSON.stringify(rows),/admin-only|spoofed|forged/);
+  }
+  const {models}=await (await get('/v1/capacity',key)).json();
+  assert.equal(models[0].total_slots,2);
+  const scoped=await (await get('/'+models.find(m=>m.id==='two').path+'/capacity',key)).json();
+  assert.deepEqual(scoped.slots[0].models,[{id:'two',context:4096,description:'QA'}]);
+});
+
 test('Обзор доступен участнику и допущенному устройству, без выдачи ключа и раскрытия чужих данных',async t=>{
   const {post,invite,admin}=await fixture(t);
   const register=async name=>(await post('/account/register',{...await invite(),name,password:secret()})).token;
