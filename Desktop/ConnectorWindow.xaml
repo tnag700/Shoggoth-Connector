@@ -91,6 +91,9 @@
      <Button x:Name="GatewayNav"
              ToolTip="Посмотрите, кто предоставляет модели, какие серверы свободны и сколько запросов ждёт."
              Style="{StaticResource Nav}" Click="GatewayClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE753;</TextBlock><TextBlock>Шлюз</TextBlock></StackPanel></Button>
+     <Button x:Name="EfficiencyNav" Visibility="Collapsed"
+             ToolTip="Сколько токенов ответа отдали и получили участники за 72 часа."
+             Style="{StaticResource Nav}" Click="EfficiencyClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE9D2;</TextBlock><TextBlock>Рейтинг</TextBlock></StackPanel></Button>
      <Button x:Name="HarnessNav"
              ToolTip="Здесь можно скопировать адрес шлюза и личный ключ для QwenShoggoth."
              Style="{StaticResource Nav}" Click="HarnessClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE71B;</TextBlock><TextBlock>Для Shoggoth</TextBlock></StackPanel></Button>
@@ -478,6 +481,71 @@
                  Click="DownloadUpdateClick">Загрузить обновление</Button>
         </WrapPanel>
       </StackPanel></Border>
+     </StackPanel>
+     <StackPanel x:Name="EfficiencyPage" Visibility="Collapsed" IsVisibleChanged="EfficiencyVisibilityChanged">
+      <DockPanel Margin="0,0,0,14">
+       <Button DockPanel.Dock="Right" Name="RefreshEfficiency" Click="RefreshEfficiencyClick" Padding="13,7">Обновить</Button>
+       <TextBlock Name="EfficiencyStatus" Style="{StaticResource Hint}" Margin="0,0,10,0" VerticalAlignment="Center"/>
+      </DockPanel>
+      <StackPanel Name="EfficiencyContent" Visibility="Collapsed">
+       <Border Style="{StaticResource Card}" Padding="18,14">
+        <StackPanel>
+         <DockPanel>
+          <TextBlock DockPanel.Dock="Right" Name="MyRank" Foreground="{DynamicResource Accent}" FontWeight="SemiBold"/>
+          <TextBlock Style="{StaticResource Label}">Мой вклад за 72 часа</TextBlock>
+         </DockPanel>
+         <UniformGrid Columns="3" Margin="0,9,0,0">
+          <StackPanel>
+           <TextBlock Style="{StaticResource Hint}">Отдано другим</TextBlock>
+           <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left"><TextBlock Name="MyGiven" Style="{StaticResource Value}"/></Viewbox>
+          </StackPanel>
+          <StackPanel>
+           <TextBlock Style="{StaticResource Hint}">Получено</TextBlock>
+           <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left"><TextBlock Name="MyReceived" Style="{StaticResource Value}"/></Viewbox>
+          </StackPanel>
+          <StackPanel>
+           <TextBlock Style="{StaticResource Hint}">Баланс</TextBlock>
+           <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left"><TextBlock Name="MyBalance" Style="{StaticResource Value}" Foreground="{DynamicResource Accent}"/></Viewbox>
+          </StackPanel>
+         </UniformGrid>
+        </StackPanel>
+       </Border>
+       <Border Style="{StaticResource Card}" Padding="12,14">
+        <StackPanel>
+         <TextBlock Style="{StaticResource Label}" Margin="6,0,0,12">Рейтинг участников · токены ответа</TextBlock>
+         <Grid Margin="8,0,8,7" TextElement.Foreground="{DynamicResource Muted}" TextElement.FontSize="12">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="1.45*"/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+          <TextBlock>№</TextBlock><TextBlock Grid.Column="1">Участник</TextBlock>
+          <TextBlock Grid.Column="2" TextAlignment="Right">Отдано</TextBlock>
+          <TextBlock Grid.Column="3" TextAlignment="Right">Получено</TextBlock>
+          <TextBlock Grid.Column="4" TextAlignment="Right">Баланс</TextBlock>
+         </Grid>
+         <ItemsControl Name="EfficiencyRows">
+          <ItemsControl.ItemTemplate><DataTemplate>
+           <Border Padding="8,10" CornerRadius="7">
+            <Border.Style>
+             <Style TargetType="Border"><Style.Triggers>
+              <DataTrigger Binding="{Binding IsMe}" Value="True"><Setter Property="Background" Value="{DynamicResource Soft}"/></DataTrigger>
+             </Style.Triggers></Style>
+            </Border.Style>
+            <Grid>
+             <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="1.45*"/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+             <TextBlock Text="{Binding Rank}" Foreground="{DynamicResource Muted}"/>
+             <TextBlock Grid.Column="1" Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" FontWeight="SemiBold"/>
+             <Viewbox Grid.Column="2" StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="4,0,0,0"><TextBlock Text="{Binding GivenText}"/></Viewbox>
+             <Viewbox Grid.Column="3" StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="4,0,0,0"><TextBlock Text="{Binding ReceivedText}"/></Viewbox>
+             <Viewbox Grid.Column="4" StretchDirection="DownOnly" HorizontalAlignment="Right" Margin="4,0,0,0"><TextBlock Text="{Binding BalanceText}" FontWeight="SemiBold"/></Viewbox>
+            </Grid>
+           </Border>
+          </DataTemplate></ItemsControl.ItemTemplate>
+         </ItemsControl>
+         <TextBlock Name="EfficiencyEmpty" Style="{StaticResource Hint}" Margin="6,10,6,6">Пока нет обмена токенами. Здесь появятся участники после первой генерации друг для друга.</TextBlock>
+        </StackPanel>
+       </Border>
+       <TextBlock Name="EfficiencyWarning" Style="{StaticResource Hint}" Margin="0,0,0,8"/>
+      </StackPanel>
+      <TextBlock Style="{StaticResource Hint}">Баланс = отдано другим − получено от других. Учитываются токены ответа по данным движка. Свои запросы на своей карте, ошибки и входной контекст исключены.</TextBlock>
+      <TextBlock Style="{StaticResource Hint}">Ники и итоги видны участникам после входа. При равном балансе место общее.</TextBlock>
      </StackPanel>
      <StackPanel x:Name="GatewayPage" Visibility="Collapsed" IsVisibleChanged="GatewayVisibilityChanged">
       <DockPanel Margin="0,0,0,15">

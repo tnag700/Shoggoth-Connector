@@ -4,6 +4,27 @@ using System.Linq;
 
 namespace ShoggothConnector;
 
+internal sealed record EfficiencyRow(int Rank,string Name,long Given,long Received,long Balance)
+{
+    public bool IsMe { get; init; }
+    public string Label => IsMe ? Name+" · вы" : Name;
+    public string GivenText => Given.ToString("N0");
+    public string ReceivedText => Received.ToString("N0");
+    public string BalanceText => Balance.ToString("+#,0;−#,0;0");
+}
+
+internal sealed record EfficiencyBoard(int Hours,string Me,EfficiencyRow[] Rows,long Missing,bool Incomplete)
+{
+    public EfficiencyRow[] ValidatedRows()
+    {
+        if (Hours!=72 || string.IsNullOrEmpty(Me) || Missing<0 || Rows==null ||
+            Rows.Any(r=>r is not {Name.Length:>0 and <=32, Rank:>0, Given:>=0, Received:>=0} ||
+                r.Balance!=r.Given-r.Received))
+            throw new InvalidDataException("Некорректная статистика шлюза.");
+        return Rows.Select(row=>row with { IsMe=row.Name==Me }).ToArray();
+    }
+}
+
 internal sealed record PoolModel(string Id,int Context,string? Description=null)
 {
     public string ContextLabel => Context.ToString("N0")+" ток.";

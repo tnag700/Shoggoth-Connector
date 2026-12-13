@@ -111,6 +111,7 @@ public partial class ConnectorWindow : Window
                 await Task.Delay(150);
                 Capture("opencode");
                 await PreviewGateway();
+                await PreviewRating();
                 ShowConnection();
                 await Task.Delay(180);
                 Capture("connection");
@@ -141,6 +142,7 @@ public partial class ConnectorWindow : Window
         _timer.Tick+=(_,_)=>{
             _=ProbeGateway();
             if (GatewayPage.IsVisible && !_executing && !_exiting) RefreshGateway();
+            if (EfficiencyPage.IsVisible && !_executing && DateTime.UtcNow>=_nextRating) RefreshRating();
             if(!_executing && !_exiting && _refresh.IsCompleted) _refresh=RefreshState();
             if (!_executing && !_exiting) CheckForUpdatesIfDue();
         };
@@ -441,7 +443,7 @@ public partial class ConnectorWindow : Window
         foreach(var (panel,button,title) in new[]{
             (Overview,OverviewNav,"Обзор"),(GatewayPage,GatewayNav,"Шлюз"),
             (ServersPage,ServersNav,"Мои подключения"),(HarnessPage,HarnessNav,"Подключить Shoggoth"),
-            (OpenCodePage,OpenCodeNav,"OpenCode"),
+            (OpenCodePage,OpenCodeNav,"OpenCode"),(EfficiencyPage,EfficiencyNav,"Эффективность"),
             (AccountPage,AccountNav,"Аккаунт"),(AppPage,SettingsNav,"Настройки приложения"),(LogPage,LogNav,"События")})
         {
             bool active=page==panel;

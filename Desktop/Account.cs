@@ -70,6 +70,8 @@ internal sealed class Account : IDisposable
                 "session_limit"=>"Войдите без запоминания и завершите ненужные сеансы.",
                 "already_enrolled"=>"Этот сервер уже привязан к другому аккаунту.",
                 "unknown_session"=>"Сеанс уже завершён. Обновите список.",
+                "unknown_account_route" when route=="efficiency"=>"Этот шлюз ещё не поддерживает рейтинг. Нужна версия 1.9 или новее.",
+                "efficiency_unavailable"=>"Статистика временно недоступна на шлюзе.",
                 "unknown_account_route" when route=="overview"=>"Этот шлюз ещё не поддерживает обзор. Нужна версия 1.6 или новее.",
                 _=>"Шлюз не принял запрос (HTTP "+(int)response.StatusCode+"). Обновите список или повторите попытку."
             });
@@ -122,6 +124,7 @@ internal sealed class Account : IDisposable
         HasHarnessKey=false;
     }
 
+    public Task<EfficiencyBoard> Efficiency(CancellationToken ct) => Post<EfficiencyBoard>("efficiency",new {},ct:ct);
     public Task<GatewayOverview> Overview(CancellationToken ct) => Post<GatewayOverview>("overview",new {},ct:ct);
     public Task Attach(string device) => Post<object>("connect",new {device});
     public Task Revoke(string id) => Post<object>("revoke",new {id});

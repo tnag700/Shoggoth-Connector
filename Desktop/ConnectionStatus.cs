@@ -24,6 +24,7 @@ public partial class ConnectorWindow
         bool welcome=Registering || (NeedsLogin && (!_preview || AccountPage.Visibility==Visibility.Visible));
         Sidebar.Visibility=Heading.Visibility=VisibleIf(!welcome);
         LoginBrand.Visibility=VisibleIf(welcome);
+        EfficiencyNav.Visibility=VisibleIf(_preview || _account.HasSession);
         Workspace.MaxWidth=welcome ? 510 : double.PositiveInfinity;
         OtherWays.Visibility=VisibleIf(!_account.HasSession && !Registering);
         DeviceEntry.Visibility=VisibleIf(NeedsLogin);
