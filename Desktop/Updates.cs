@@ -54,13 +54,13 @@ internal static class Updates
     }
 
     // Only the signed manifest selects a file, never a URL from the server.
-    internal static async Task<string> StageAsync(CancellationToken ct)
+    internal static async Task<string> StageAsync(string key,CancellationToken ct)
     {
         using var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false})
         {
             BaseAddress=new Uri(Worker.Gateway),Timeout=TimeSpan.FromSeconds(15),MaxResponseContentBufferSize=4096
         };
-        http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",Vault.Load("device"));
+        http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",key);
         const string endpoint="releases/windows-x64";
         using var meta=await http.GetAsync(endpoint,ct);
         meta.EnsureSuccessStatusCode();

@@ -35,27 +35,42 @@ internal sealed class Worker : IDisposable
         BaseAddress = new Uri(Gateway), Timeout = TimeSpan.FromSeconds(8)
     };
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private static string Private(string file) => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ShoggothGateway","private",file);
-    private static string Read(string file) => File.Exists(Private(file)) ? File.ReadAllText(Private(file)).Trim() : "";
-    private static void Save(string file,string value)
+    public string Profile { get; }
+    private readonly string _directory;
+    private string Private(string file) => Path.Combine(_directory,file);
+    public string DeviceKey => Vault.Load("device",_directory);
+    public string? DeviceId => Registered ? Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(DeviceKey)))[..12] : null;
+    public void ForgetDevice() => Vault.Store("device","",_directory);
+    private string Read(string file) => File.Exists(Private(file)) ? File.ReadAllText(Private(file)).Trim() : "";
+    private void Save(string file,string value)
     {
         File.WriteAllText(Private(file+".new"),value);
         File.Move(Private(file+".new"),Private(file),true);
     }
     private Process? _process;
     public Settings Options { get; private set; }
+    public bool Confirmed => !File.Exists(Private("confirm"));
+    public void RequireConfirmation() => Save("confirm","1");
+    public string? ActiveAddress { get; private set; }
+    public string[] DetectedModels { get; private set; } = [];
     public bool Registered => File.Exists(Private("device.dpapi"));
     public bool HasEngineKey => File.Exists(Private("engine-key.dpapi"));
     public event Action<string>? Log;
 
-    public Worker()
+    public Worker(string profile="",string? storage=null)
     {
+        if (profile.Length>0 && !Guid.TryParseExact(profile,"N",out _)) throw new ArgumentException("Неверный профиль.");
+        Profile=profile;
+        string folder=storage ?? Vault.Root;
+        _directory=profile.Length==0 ? folder : Path.Combine(folder,"servers",profile);
         if (!File.Exists(Path.Combine(_root,"connector.mjs")))
             throw new FileNotFoundException("Распакуйте архив целиком. Рядом с приложением нужен connector.mjs.");
-        Directory.CreateDirectory(Vault.Root);
-        Vault.Migrate("device");
-        Vault.Migrate("engine-key");
+        Directory.CreateDirectory(_directory);
+        if (profile.Length==0 && storage==null)
+        {
+            Vault.Migrate("device");
+            Vault.Migrate("engine-key");
+        }
         try { Options = JsonSerializer.Deserialize<Settings>(Read("ui.json"),Json) ?? new(); }
         catch (JsonException) { Options = new(); }
         // Keep the address of the legacy local API key intact across the upgrade.
@@ -69,13 +84,13 @@ internal sealed class Worker : IDisposable
         ValidateKeyTarget(next.Server,password,clearKey);
         if (next.Server.Length==0 && password.Length>0)
             throw new ArgumentException("Для ключа API укажите адрес сервера.");
-        if (next.LaunchAtLogin!=Options.LaunchAtLogin || next.StartHidden!=Options.StartHidden)
+        if (Profile.Length==0 && (next.LaunchAtLogin!=Options.LaunchAtLogin || next.StartHidden!=Options.StartHidden))
         {
             using var run=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
             if(next.LaunchAtLogin) run.SetValue("ShoggothConnector","\""+Environment.ProcessPath+"\""+(next.StartHidden?" --tray":""));
             else run.DeleteValue("ShoggothConnector",false);
         }
-        if (clearKey || password.Length>0) Vault.Store("engine-key",password);
+        if (clearKey || password.Length>0) Vault.Store("engine-key",password,_directory);
         Save("ui.json",JsonSerializer.Serialize(next,Json));
         Options=next;
     }
@@ -110,6 +125,7 @@ internal sealed class Worker : IDisposable
             RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,
             StandardErrorEncoding=Encoding.UTF8
         };
+        start.Environment["SHOGGOTH_PROFILE"]=Profile;
         start.Environment.Remove("GPU_PORT");
         start.Environment.Remove("GPU_MODEL");
         start.Environment["GPU_SERVER"]=Options.Server;
@@ -120,7 +136,26 @@ internal sealed class Worker : IDisposable
         return start;
     }
 
-    public Task<DevicePlan> Inspect() => ReadJson<DevicePlan>(Node("info"));
+    public bool NeedsAddress => Profile.Length>0 && Options.Server.Length==0;
+
+    private void CheckAddress()
+    {
+        if (NeedsAddress) throw new InvalidOperationException("Сначала сохраните адрес дополнительного сервера в настройках.");
+    }
+
+    public Task<ServerSuggestion[]> Scan() => ReadJson<ServerSuggestion[]>(Node("scan"));
+
+    public async Task<DevicePlan> Inspect()
+    {
+        CheckAddress();
+        var plan=await ReadJson<DevicePlan>(Node("info"));
+        if (!IsRunning || string.IsNullOrEmpty(ActiveAddress))
+        {
+            ActiveAddress=string.IsNullOrEmpty(plan.Origin) ? null : plan.Origin;
+            DetectedModels=plan.Models ?? [];
+        }
+        return plan;
+    }
 
     public Task<ModelList> Discover(string server,string password,bool clearKey,string protocol)
     {
@@ -128,7 +163,7 @@ internal sealed class Worker : IDisposable
         var start=Node("catalog");
         start.Environment["GPU_SERVER"]=server;
         start.Environment["GPU_PROTOCOL"]=protocol;
-        string key=password.Length==0 && !clearKey && HasEngineKey ? Vault.Load("engine-key") : password;
+        string key=password.Length==0 && !clearKey && HasEngineKey ? Vault.Load("engine-key",_directory) : password;
         return ReadJson<ModelList>(start,key);
     }
 
@@ -149,6 +184,7 @@ internal sealed class Worker : IDisposable
 
     public void Start(DevicePlan plan)
     {
+        CheckAddress();
         if (IsRunning) return;
         var start=Node("desktop");
         if(plan.Origin.Length==0) start.Environment["GPU_INSTALL"]=plan.Engine+"/"+plan.Model.Split(' ')[^1];
@@ -157,6 +193,8 @@ internal sealed class Worker : IDisposable
         _process.OutputDataReceived+=Report;
         _process.ErrorDataReceived+=Report;
         _process.Start();
+        ActiveAddress=plan.Origin;
+        File.Delete(Private("confirm"));
         _process.BeginOutputReadLine();
         _process.BeginErrorReadLine();
     }
@@ -189,22 +227,51 @@ internal sealed class Worker : IDisposable
         var status=response.StatusCode;
         response.Dispose();
         if (status==HttpStatusCode.Unauthorized)
-            throw new UnauthorizedAccessException(url=="enroll" ? "Код устройства истёк или уже использован." : "Доступ отозван. Введите новый код устройства.");
+            throw new UnauthorizedAccessException(url=="enroll" ? "Код устройства истёк или уже использован." : "Доступ отозван. Войдите в аккаунт и привяжите сервер заново.");
         throw new HttpRequestException("Шлюз вернул HTTP "+(int)status);
+    }
+
+    public async Task Attach(Account account)
+    {
+        CheckAddress();
+        if (Registered || IsRunning) throw new InvalidOperationException("Сервер уже привязан.");
+        string pending="pending-"+account.Name;
+        string key=Vault.Load(pending,_directory);
+        if (key.Length==0)
+        {
+            key=Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+','-').Replace('/','_');
+            // A lost response must not consume a second device on retry.
+            Vault.Store(pending,key,_directory);
+        }
+        RequireConfirmation();
+        await account.Attach(key);
+        Vault.Store("device",key,_directory);
+        Vault.Store(pending,"",_directory);
+    }
+
+    public void RemoveLocal()
+    {
+        if (Profile.Length==0 || IsRunning || Registered) throw new InvalidOperationException("Сначала отвяжите сервер.");
+        foreach (var file in new[]{"ui.json","engine-key.dpapi","stop","running.pid","confirm"})
+            File.Delete(Private(file));
+        foreach (var file in Directory.GetFiles(_directory,"pending-*.dpapi")) File.Delete(file);
+        Directory.Delete(_directory);
     }
 
     public async Task Pair(string code)
     {
+        CheckAddress();
         if (code.Length!=43) throw new ArgumentException("Вставьте код устройства из кабинета, а не код приглашения.");
         if (IsRunning) throw new InvalidOperationException("Сначала отключите устройство.");
         string device=Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+','-').Replace('/','_');
         using var response=await Post("enroll",code,new {device});
-        Vault.Store("device",device);
+        RequireConfirmation();
+        Vault.Store("device",device,_directory);
     }
 
     public async Task<DeviceState> Control(object? patch=null)
     {
-        using var response=await Post("worker/control",Vault.Load("device"),patch ?? new {});
+        using var response=await Post("worker/control",DeviceKey,patch ?? new {});
         return await response.Content.ReadFromJsonAsync<DeviceState>() ?? throw new IOException("Пустой ответ шлюза.");
     }
 

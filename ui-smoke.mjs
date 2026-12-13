@@ -62,6 +62,9 @@ try {
     await page.waitForSelector('#code');
     assert.equal((await page.locator('#code').innerText()).length,20);
     assert.ok((await page.locator('#link').innerText()).includes('/account/#join='));
+    const [download]=await Promise.all([page.waitForEvent('download'),page.getByText('Скачать приглашение').click()]);
+    assert.equal(download.suggestedFilename(),'invite.shoggoth');
+    assert.equal(readFileSync(await download.path(),'utf8'),await page.locator('#link').innerText());
     await page.getByText('Закрыть',{exact:true}).click();
     await page.locator('#invites button').click();
     await page.locator('dialog .danger').click();

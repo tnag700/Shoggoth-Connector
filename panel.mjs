@@ -238,9 +238,17 @@ el('invite').onclick=async()=>{
     const code=node('div',result.code); code.id='code';
     const url=new URL('../account/#join='+result.link,location.href).href;
     const link=node('div',url); link.id='link';
+    const file=button('Скачать приглашение',null,()=>{
+      const href=URL.createObjectURL(new Blob([url],{type:'text/plain;charset=utf-8'}));
+      const download=document.createElement('a');
+      download.href=href;
+      download.download='invite.shoggoth';
+      download.click();
+      setTimeout(()=>URL.revokeObjectURL(href),30000);
+    });
     modal('Одноразовое приглашение',node('p','Для регистрации нужны обе части. Действует до '+date(result.until)+'.'),
-      link,button('Копировать ссылку','copy',()=>copy(url)),code,button('Копировать код','copy',()=>copy(result.code)),
-      node('p','Передайте ссылку и код по разным каналам. После закрытия окна их нельзя посмотреть снова.'),
+      link,button('Копировать ссылку','copy',()=>copy(url)),file,code,button('Копировать код','copy',()=>copy(result.code)),
+      node('p','Передайте файл или ссылку участнику. Код отправьте отдельно. После закрытия окна их нельзя посмотреть снова.'),
       group('actions',button('Закрыть',null,close,'primary')));
     await refresh();
   } catch (e) {notice(e.message);}

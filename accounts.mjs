@@ -16,12 +16,16 @@ export function issueInvite(keys) {
 }
 
 export function accounts({dir,keys,fail}) {
+  const day=86400000;
   const sessions=new Map(), codes=new Map(), profiles=new Map();
   const path = name => join(dir,'member-'+name+'.json');
   for(const entry of readdirSync(dir)) {
     if (!/^member-[a-z0-9_-]+\.json$/.test(entry)) continue;
     const user = JSON.parse(readFileSync(join(dir,entry),'utf8'));
     profiles.set(user.name,user);
+    if (!user.suspended) for (const entry of user.desktopSessions ?? []) {
+      if (entry.until>Date.now()) sessions.set(entry.hash,{name:user.name,until:entry.until});
+    }
   }
 
   function save(user) {
@@ -77,15 +81,50 @@ export function accounts({dir,keys,fail}) {
       save({...latest,kdf:2,hash:stronger.toString('hex')});
     }
     clean();
-    const token=secret(), until=Date.now()+8*3600000;
-    sessions.set(digest(token),{name,until});
+    const remember=body.remember===true;
+    const token=secret(), hashId=digest(token);
+    const created=Date.now(), until=created+(remember ? 30*day : 8*3600000);
+    if (remember) {
+      const account=profiles.get(name);
+      const desktopSessions=(account.desktopSessions ?? []).filter(s=>s.until>created);
+      if (desktopSessions.length>=16) fail(409,'session_limit');
+      desktopSessions.push({hash:hashId,created,until});
+      save({...account,desktopSessions});
+    }
+    sessions.set(hashId,{name,until});
     return {name,token,until};
   }
   function current(token) {
     clean();
-    const user=isToken(token) && profiles.get(sessions.get(digest(token))?.name);
+    const hash=isToken(token) && digest(token);
+    const session=sessions.get(hash);
+    const user=session && profiles.get(session.name);
     if (!user || user.suspended) fail(401,'login_required');
+    // Renew an active desktop session at most once per 23 days. Browser logins remain in memory.
+    if (session.until-Date.now()<7*day && user.desktopSessions?.some(s=>s.hash===hash)) {
+      const until=Date.now()+30*day;
+      const updated={...user,desktopSessions:user.desktopSessions.map(s=>s.hash===hash ? {...s,until} : s)};
+      save(updated);
+      session.until=until;
+      return updated;
+    }
     return user;
+  }
+  function desktopSessionsFor(user,token) {
+    const currentHash=digest(token);
+    return (user.desktopSessions ?? []).filter(s=>s.until>Date.now()).map(({hash,created,until})=>
+      ({id:hash.slice(0,24),created,until,current:hash===currentHash}));
+  }
+  function endSession(user,id) {
+    const entry=user.desktopSessions?.find(s=>s.hash.slice(0,24)===id);
+    if (!entry) fail(404,'unknown_session');
+    save({...user,desktopSessions:user.desktopSessions.filter(s=>s!==entry)});
+    sessions.delete(entry.hash);
+  }
+  function logout(token) {
+    const user=current(token), hash=digest(token);
+    if (user.desktopSessions?.some(s=>s.hash===hash)) endSession(user,hash.slice(0,24));
+    else sessions.delete(hash);
   }
   function pair(user) {
     for(const [k,v] of codes) if(v.name===user.name) codes.delete(k);
@@ -99,11 +138,19 @@ export function accounts({dir,keys,fail}) {
     const entry=codes.get(digest(token));
     const user=entry && profiles.get(entry.name);
     if (!user || user.suspended) fail(401,'invalid_pair_code');
+    const result=attach(user,device);
+    codes.delete(digest(token));
+    return result;
+  }
+  function attach(user,device,retry=false) {
+    if (!isToken(device)) fail(400,'invalid_device');
     const id=digest(device).slice(0,12);
-    if (keys.allowed('device',device)) fail(409,'already_enrolled');
+    if (keys.allowed('device',device)) {
+      if (retry && user.devices.includes(id)) return {id};
+      fail(409,'already_enrolled');
+    }
     const live=user.devices.filter(d=>keys.list().includes('device-'+d));
     if (live.length>=16) fail(409,'device_limit');
-    codes.delete(digest(token));
     // A revoked key may be submitted again. The former owner must not retain
     // visibility or control when it is paired to another account.
     for (const owner of profiles.values()) {
@@ -128,9 +175,8 @@ export function accounts({dir,keys,fail}) {
         for(const [id,entry] of table) if(entry.name===name) table.delete(id);
       for(const id of user.devices) if(keys.list().includes('device-'+id)) revoke(id);
     }
-    save({...user,suspended});
+    save({...user,suspended,desktopSessions:suspended ? [] : user.desktopSessions});
     return {ok:true};
   }
-  const logout=token=>sessions.delete(digest(token));
-  return {signIn,current,pair,enroll,list,suspend,logout};
+  return {signIn,current,pair,enroll,attach,list,suspend,logout,endSession,desktopSessionsFor};
 }

@@ -56,11 +56,12 @@
       <StackPanel Margin="10,0,0,0"><TextBlock FontWeight="Bold" FontSize="17">Shoggoth</TextBlock><TextBlock Foreground="{DynamicResource Muted}" FontSize="12">Connector</TextBlock></StackPanel>
      </StackPanel>
      <Button x:Name="OverviewNav" Style="{StaticResource Nav}" Click="OverviewClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE80F;</TextBlock><TextBlock>Обзор</TextBlock></StackPanel></Button>
+     <Button x:Name="ServersNav" Style="{StaticResource Nav}" Click="ServersClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE968;</TextBlock><TextBlock>Мои серверы</TextBlock></StackPanel></Button>
+     <Button x:Name="AccountNav" Style="{StaticResource Nav}" Click="AccountClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE77B;</TextBlock><TextBlock>Аккаунт</TextBlock></StackPanel></Button>
      <Button x:Name="SettingsNav" Style="{StaticResource Nav}" Click="SettingsClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE713;</TextBlock><TextBlock>Настройки</TextBlock></StackPanel></Button>
      <Button x:Name="LogNav" Style="{StaticResource Nav}" Click="LogClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE9D2;</TextBlock><TextBlock>События</TextBlock></StackPanel></Button>
     </StackPanel>
     <StackPanel VerticalAlignment="Bottom">
-     <Button Style="{StaticResource Nav}" Click="AccountClick">Мой кабинет  ↗</Button>
      <Button Style="{StaticResource Nav}" Click="TrayClick">Свернуть в трей</Button>
      <TextBlock x:Name="AppVersion" Margin="14,12,0,0" Foreground="{DynamicResource Muted}" FontSize="12"/>
     </StackPanel>
@@ -79,6 +80,61 @@
       <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" Visibility="{Binding Visibility, ElementName=SettingsPage}" Orientation="Horizontal"><Button x:Name="SaveButton" Style="{StaticResource Primary}" Click="SaveClick">Сохранить</Button><Button Margin="10,0,0,0" Click="OverviewClick">Отмена</Button></StackPanel>
    <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <Grid Margin="0,0,5,0">
+     <StackPanel x:Name="AccountPage" Visibility="Collapsed">
+      <Border Style="{StaticResource Card}" x:Name="LoginPanel">
+       <StackPanel>
+        <TextBlock FontSize="20" FontWeight="SemiBold" Name="LoginHeading">Войти в Shoggoth</TextBlock>
+        <TextBlock Style="{StaticResource Hint}" Name="LoginHint">Войдите, чтобы привязать этот компьютер и управлять своими серверами.</TextBlock>
+        <StackPanel x:Name="InvitePanel" Visibility="Collapsed">
+         <DockPanel Margin="0,15,0,6">
+          <Button DockPanel.Dock="Right" Click="OpenInviteClick" Padding="10,5">Открыть файл</Button>
+          <TextBlock VerticalAlignment="Center">Ссылка приглашения</TextBlock>
+         </DockPanel>
+         <TextBox x:Name="InviteLink" MaxLength="512" AutomationProperties.Name="Ссылка приглашения"/>
+         <TextBlock Margin="0,10,0,5">Код приглашения от администратора</TextBlock>
+         <PasswordBox x:Name="InviteCode" MaxLength="20" AutomationProperties.Name="Код приглашения"/>
+        </StackPanel>
+        <TextBlock Margin="0,14,0,5">Логин</TextBlock>
+        <TextBox x:Name="MemberName" MaxLength="32" AutomationProperties.Name="Логин"/>
+        <TextBlock Margin="0,10,0,5">Пароль · от 12 символов</TextBlock>
+        <PasswordBox x:Name="MemberPassword" MaxLength="256" AutomationProperties.Name="Пароль" KeyDown="PasswordKey"/>
+        <CheckBox x:Name="Remember" IsChecked="True" Margin="0,12,0,14">Запомнить вход на этом компьютере</CheckBox>
+        <WrapPanel>
+         <Button x:Name="SubmitAccount" Click="SignInClick" Style="{StaticResource Primary}" Margin="0,0,10,6">Войти</Button>
+         <Button x:Name="ChangeLogin" Click="ToggleRegistration" Margin="0,0,0,6">У меня есть приглашение</Button>
+        </WrapPanel>
+        <TextBlock Style="{StaticResource Hint}">Привязка не запускает генерацию. Проверьте модели и разрешите подключение в «Обзоре».</TextBlock>
+       </StackPanel>
+      </Border>
+      <StackPanel x:Name="MemberPanel" Visibility="Collapsed">
+       <Border Style="{StaticResource Card}"><StackPanel>
+        <DockPanel>
+         <Button DockPanel.Dock="Right" Click="LogOutClick" Padding="12,6">Выйти</Button>
+         <Button DockPanel.Dock="Right" Click="AccountClick" Padding="12,6" Margin="0,0,8,0">Обновить</Button>
+         <TextBlock Name="Identity" VerticalAlignment="Center" FontSize="19" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+        <TextBlock Style="{StaticResource Hint}">Выход завершит сеанс кабинета. Подключённые серверы продолжат работу.</TextBlock>
+       </StackPanel></Border>
+       <Border Style="{StaticResource Card}"><StackPanel>
+        <TextBlock Style="{StaticResource Label}">Все мои подключения</TextBlock>
+        <StackPanel Name="MemberDevices"/>
+       </StackPanel></Border>
+       <Border Style="{StaticResource Card}"><StackPanel>
+        <TextBlock Style="{StaticResource Label}">Сохранённые сеансы</TextBlock>
+        <TextBlock Style="{StaticResource Hint}">Отдельный сеанс для каждого входа с запоминанием. Продлевается при использовании.</TextBlock>
+        <StackPanel Name="MemberSessions"/>
+       </StackPanel></Border>
+      </StackPanel>
+      <Button Click="AssociateClick" HorizontalAlignment="Left" Padding="12,7">Открывать файлы .shoggoth в коннекторе</Button>
+     </StackPanel>
+     <StackPanel x:Name="ServersPage" Visibility="Collapsed">
+      <DockPanel Margin="0,0,0,16">
+       <Button DockPanel.Dock="Right" Style="{StaticResource Primary}" Click="AddServerClick">+ Добавить сервер</Button>
+       <TextBlock Style="{StaticResource Hint}" Margin="0,0,15,0">Каждый адрес получает собственный слот, очередь и ключ. Управляйте подключениями независимо.</TextBlock>
+      </DockPanel>
+      <Button HorizontalAlignment="Left" Click="FindServersClick" Margin="0,0,0,14">Найти серверы на этом ПК</Button>
+      <StackPanel x:Name="ServerList"/>
+     </StackPanel>
      <StackPanel x:Name="Overview">
       <Border Style="{StaticResource Card}">
        <StackPanel>
@@ -103,10 +159,14 @@
       </Border>
       <Border Style="{StaticResource Card}" Name="PairBox" Visibility="Collapsed">
        <StackPanel>
-        <TextBlock Style="{StaticResource Label}">Подключить устройство</TextBlock>
-        <TextBlock Style="{StaticResource Hint}">Зарегистрируйтесь по персональной ссылке и коду приглашения. Затем получите в кабинете код устройства и вставьте его сюда.</TextBlock>
-        <PasswordBox x:Name="Code" Margin="0,14,0,12" MaxLength="55" AutomationProperties.Name="Код устройства"/>
-        <StackPanel Orientation="Horizontal"><Button x:Name="PairButton" Style="{StaticResource Primary}" Click="PairClick">Привязать сервер</Button><Button Margin="10,0,0,0" Click="AccountClick">Открыть кабинет ↗</Button></StackPanel>
+        <TextBlock Style="{StaticResource Label}" Name="BindTitle">Привязать этот сервер</TextBlock>
+        <Button Margin="0,12,0,0" HorizontalAlignment="Left" x:Name="BindButton" Style="{StaticResource Primary}" Click="BindClick">Войти в аккаунт</Button>
+        <Expander Header="Уже есть код устройства из веб-кабинета" Margin="0,14,0,0" Foreground="{DynamicResource Ink}">
+         <DockPanel Margin="0,8,0,0">
+          <Button DockPanel.Dock="Right" Margin="8,0,0,0" x:Name="PairButton" Click="PairClick">Привязать</Button>
+          <PasswordBox x:Name="Code" MaxLength="55" AutomationProperties.Name="Код устройства"/>
+         </DockPanel>
+        </Expander>
        </StackPanel>
       </Border>
       <Border Style="{StaticResource Card}" x:Name="ControlBox">

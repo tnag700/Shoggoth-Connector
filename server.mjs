@@ -236,10 +236,20 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
         members.logout(token);
         return send(res,200,{ok:true});
       }
+      if (route==='/account/connect') {
+        if (body.device===token) fail(400,'invalid_device');
+        const result=members.attach(user,body.device,true);
+        audit('device.enroll',result.id,user.name);
+        return send(res,201,result);
+      }
+      if (route==='/account/end-session') {
+        members.endSession(user,body.id);
+        return send(res,200,{ok:true});
+      }
       if (route==='/account/pair') return send(res,201,members.pair(user));
       if (route==='/account/devices') {
         const devices=panel.state().devices.filter(d=>user.devices.includes(d.id));
-        return send(res,200,{name:user.name,devices});
+        return send(res,200,{name:user.name,devices,sessions:members.desktopSessionsFor(user,token)});
       }
       if (route==='/account/revoke' && user.devices.includes(body.id)) {
         const result=panel.update({action:'revoke',id:'device-'+body.id});

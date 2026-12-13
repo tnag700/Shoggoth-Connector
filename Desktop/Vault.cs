@@ -10,18 +10,18 @@ internal static class Vault
     internal static readonly string Root=Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ShoggothGateway","private");
 
-    public static string Load(string name)
+    public static string Load(string name,string? directory=null)
     {
-        var path=Path.Combine(Root,name+".dpapi");
+        var path=Path.Combine(directory ?? Root,name+".dpapi");
         if (!File.Exists(path)) return "";
         byte[] bytes=ProtectedData.Unprotect(File.ReadAllBytes(path),null,DataProtectionScope.CurrentUser);
         try { return Encoding.UTF8.GetString(bytes); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
-    public static void Store(string name,string value)
+    public static void Store(string name,string value,string? directory=null)
     {
-        var path=Path.Combine(Root,name+".dpapi");
+        var path=Path.Combine(directory ?? Root,name+".dpapi");
         if (value.Length==0) { File.Delete(path); return; }
         byte[] bytes=Encoding.UTF8.GetBytes(value);
         try

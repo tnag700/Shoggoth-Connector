@@ -11,7 +11,10 @@ import { chatError } from './chat.mjs';
 
 export const gatewayUrl = 'https://cyberkolkhoz.2-26-19-137.sslip.io/gpu';
 export const home = join(process.env.LOCALAPPDATA || '.', 'ShoggothGateway');
-const file = name => join(home, 'private', name);
+const profileId=process.env.SHOGGOTH_PROFILE || '';
+if (profileId && !/^[0-9a-f]{32}$/.test(profileId)) throw Error('Неверный профиль сервера.');
+const storage=profileId ? join(home,'private','servers',profileId) : join(home,'private');
+const file = name => join(storage,name);
 const read = name => existsSync(file(name)) ? readFileSync(file(name),'utf8').trim() : '';
 // Use the Windows user context shared with the desktop application. Pass
 // key material over private pipes, never in arguments or environment variables.
@@ -43,7 +46,7 @@ const bearer = key => ({ Authorization: 'Bearer ' + key });
 const json = { 'Content-Type': 'application/json' };
 
 function privateDirectory() {
-  const dir = join(home, 'private');
+  const dir = storage;
   mkdirSync(dir, { recursive:true });
   const system = join(process.env.SystemRoot, 'System32');
   const user = execFileSync(join(system,'whoami.exe'), ['/user','/fo','csv','/nh'], {windowsHide:true});
@@ -194,8 +197,20 @@ async function controls(action) {
   } finally { menu.close(); }
 }
 
+async function localServers() {
+  const ports = [11434,1234,19281,8081,8080,8003];
+  const found = await Promise.all(ports.map(async port=>{
+    try {
+      const {protocol,list} = await discover(port);
+      return {address:serverAddress(port),protocol,models:list.map(m=>m.id)};
+    } catch { return null; }
+  }));
+  return found.filter(Boolean);
+}
+
 async function main() {
   const action = process.argv[2] || 'start';
+  if (action === 'scan') return console.log(JSON.stringify(await localServers()));
   if (action === 'toggle' || action === 'control') return controls(action);
   if (action === 'stop') {
     if (!read('running.pid')) return console.log('Коннектор не запущен.');
@@ -236,14 +251,7 @@ async function main() {
     catch {
       if (action !== 'info') throw Error('Укажите адрес сервера в настройках. Автоустановка доступна для NVIDIA RTX от 8 ГБ.');
       // A suggestion is never paired or shared without an explicit user selection.
-      const ports = [11434,1234,19281,8081,8080,8003];
-      const found = await Promise.all(ports.map(async port=>{
-        try {
-          const {protocol,list} = await discover(port);
-          return {address:serverAddress(port),protocol,models:list.map(m=>m.id)};
-        } catch { return null; }
-      }));
-      console.log(JSON.stringify({needsServer:true,suggestion:found.find(Boolean)}));
+      console.log(JSON.stringify({needsServer:true,suggestion:(await localServers())[0]}));
       return;
     }
     for (const candidate of [19281,8081,8080,8003]) {

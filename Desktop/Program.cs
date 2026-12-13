@@ -18,9 +18,25 @@ internal static class Program
             return;
         }
         bool preview = Array.Exists(args, a => a == "--preview");
+        string? inviteFile=Array.Find(args,a=>a.EndsWith(".shoggoth",StringComparison.OrdinalIgnoreCase));
+        string? invitation=null;
+        if (inviteFile!=null)
+        {
+            try { invitation=Invitation.Read(inviteFile); }
+            catch(Exception) { MessageBox.Show("Не удалось прочитать приглашение этого шлюза.","Shoggoth Connector"); return; }
+        }
         using var single = new Mutex(true, @"Local\ShoggothConnector" + (preview ? "Preview" : ""), out var primary);
         using var activate = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ShoggothConnectorShow" + (preview ? "Preview" : ""));
-        if (!primary) { activate.Set(); return; }
+        if (!primary)
+        {
+            if (invitation!=null)
+            {
+                Directory.CreateDirectory(Vault.Root);
+                Vault.Store("incoming-invite",invitation);
+            }
+            activate.Set();
+            return;
+        }
         if(!preview)
         {
             string? next=null;
@@ -30,8 +46,10 @@ internal static class Program
             {
                 single.ReleaseMutex();
                 single.Dispose();
-                Process.Start(new ProcessStartInfo(next,Array.Exists(args,a=>a=="--tray")?"--tray":"")
-                    {WorkingDirectory=Path.GetDirectoryName(next)!,UseShellExecute=false});
+                var start=new ProcessStartInfo(next){WorkingDirectory=Path.GetDirectoryName(next)!,UseShellExecute=false};
+                if (inviteFile!=null) start.ArgumentList.Add(Path.GetFullPath(inviteFile));
+                else if (Array.Exists(args,a=>a=="--tray")) start.ArgumentList.Add("--tray");
+                Process.Start(start);
                 return;
             }
         }
@@ -39,9 +57,9 @@ internal static class Program
         var app = new Application();
         try
         {
-            var window = new ConnectorWindow(preview, Array.Exists(args, a => a == "--tray"));
+            var window = new ConnectorWindow(preview, Array.Exists(args, a => a == "--tray"),invitation);
             var registration = ThreadPool.RegisterWaitForSingleObject(activate,
-                (_, _) => window.Dispatcher.InvokeAsync(window.Restore), null, Timeout.Infinite, false);
+                (_, _) => window.Dispatcher.InvokeAsync(window.ActivateInvitation), null, Timeout.Infinite, false);
             app.Run(window);
             registration.Unregister(null);
         }

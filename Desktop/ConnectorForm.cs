@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -17,7 +16,6 @@ namespace ShoggothConnector;
 
 public partial class ConnectorWindow : Window
 {
-    private readonly Worker _worker = new();
     private readonly Forms.NotifyIcon _tray;
     private readonly Forms.ToolStripMenuItem _toggle;
     private readonly DispatcherTimer _timer = new() { Interval=TimeSpan.FromSeconds(4) };
@@ -33,9 +31,11 @@ public partial class ConnectorWindow : Window
     private readonly bool _preview;
     private readonly Drawing.Icon _icon;
 
-    public ConnectorWindow(bool preview,bool tray)
+    public ConnectorWindow(bool preview,bool tray,string? invitation=null)
     {
         InitializeComponent();
+        LoadServers();
+        _invitation=invitation;
         ApplyTheme(_worker.Options.Theme);
         Microsoft.Win32.SystemEvents.UserPreferenceChanged+=PreferencesChanged;
         Closed+=(_,_)=>Microsoft.Win32.SystemEvents.UserPreferenceChanged-=PreferencesChanged;
@@ -53,21 +53,35 @@ public partial class ConnectorWindow : Window
         menu.Items.Add("Отключить и выйти",null,async (_,_)=>await Quit());
         _tray=new Forms.NotifyIcon {Icon=_icon,Text="Shoggoth Connector",ContextMenuStrip=menu,Visible=!preview};
         _tray.DoubleClick+=(_,_)=>Restore();
-        _worker.Log+=line=>Dispatcher.InvokeAsync(()=>Log(line));
         GatewayAddress.Text=Worker.Gateway;
-        SwitchPage(Overview);
+        bool firstRun=!_workers.Any(w=>w.Registered) && !_account.HasSession;
+        SwitchPage(firstRun || invitation!=null ? AccountPage : Overview);
         Loaded+=async (_,_)=>{
-            if (!preview && (tray || _worker.Options.StartHidden) && _worker.Registered) Hide();
+            if (!preview && invitation==null && (tray || Primary.Options.StartHidden) && _workers.Any(w=>w.Registered)) Hide();
             await Execute(async ()=>{
-                await Inspect();
-                if(!_exiting && !preview && _worker.Registered && _worker.Options.ConnectOnLaunch &&
-                    !_worker.IsRunning && _plan?.Origin.Length>0) Start();
+                if (!preview && _account.HasSession)
+                {
+                    try { await RefreshAccount(); }
+                    catch (Exception ex) { Notify(ex.Message); }
+                }
+                if (invitation!=null) OpenInvitation();
+                try { await Inspect(); }
+                catch (Exception ex) { Notify(ex.Message); }
+                await ResumeConnections();
                 await Poll();
             });
             if (preview)
             {
                 await Task.Delay(350);
                 Capture("overview");
+                SwitchPage(AccountPage);
+                Registration(true);
+                await Task.Delay(150);
+                Capture("account");
+                SwitchPage(ServersPage);
+                DrawServers();
+                await Task.Delay(150);
+                Capture("servers");
                 ShowSettings();
                 await Task.Delay(180);
                 Capture("settings");
@@ -87,12 +101,12 @@ public partial class ConnectorWindow : Window
         };
         _timer.Tick+=(_,_)=>{
             if(!_executing && !_exiting && _refresh.IsCompleted) _refresh=RefreshState();
-            if(!_exiting && !_updating && _worker.Options.AutoUpdate && _worker.Registered &&
+            if(!_executing && !_exiting && !_updating && Primary.Options.AutoUpdate && _worker.Registered &&
                !_rejected && _state?.Busy==false && DateTime.UtcNow>=_nextCheck) _=CheckUpdates();
         };
         StateChanged+=(_,_)=>{ if(WindowState==WindowState.Minimized) Hide(); };
         Closing+=ClosingWindow;
-        Closed+=(_,_)=>{_timer.Stop();_tray.Visible=false;_tray.Dispose();menu.Dispose();_icon.Dispose();_worker.Dispose();};
+        Closed+=(_,_)=>{_timer.Stop();_tray.Visible=false;_tray.Dispose();menu.Dispose();_icon.Dispose();_account.Dispose();foreach(var w in _workers) w.Dispose();};
         RenderState();
     }
 
@@ -137,13 +151,14 @@ public partial class ConnectorWindow : Window
     private async Task CheckUpdates()
     {
         if (_updating || _preview) return;
-        if (!_worker.Registered) { UpdateStatus.Text="Сначала привяжите устройство.";return; }
+        var updater=_workers.FirstOrDefault(w=>w.Registered);
+        if (updater==null && !_account.HasSession) { UpdateStatus.Text="Сначала войдите в аккаунт.";return; }
         _updating=true;
         CheckUpdate.IsEnabled=false;
         UpdateStatus.Text="Проверяем обновления…";
         try
         {
-            UpdateStatus.Text=await Updates.StageAsync(_shutdown.Token);
+            UpdateStatus.Text=await Updates.StageAsync(_account.HasSession ? _account.UpdateKey : updater!.DeviceKey,_shutdown.Token);
             _nextCheck=DateTime.UtcNow.AddHours(12);
         }
         catch(Exception) {
@@ -159,7 +174,11 @@ public partial class ConnectorWindow : Window
 
     private async Task RefreshState()
     {
-        try { await Poll(); }
+        try
+        {
+            await Poll();
+            if (_account.HasSession && DateTime.UtcNow>=_nextAccountCheck) await RefreshAccount();
+        }
         catch (Exception ex) { Notify(ex.Message); }
         if (!_executing && !_exiting) RenderState();
     }
@@ -168,6 +187,7 @@ public partial class ConnectorWindow : Window
     {
         if(_executing || _exiting) return;
         _executing=true;
+        AccountPage.IsEnabled=ServerList.IsEnabled=BindButton.IsEnabled=false;
         Notify("");
         DiscoverButton.IsEnabled=SaveButton.IsEnabled=false;
         ScanButton.IsEnabled=ConnectButton.IsEnabled=PairButton.IsEnabled=false;
@@ -183,6 +203,7 @@ public partial class ConnectorWindow : Window
         finally
         {
             _executing=false;
+            AccountPage.IsEnabled=ServerList.IsEnabled=BindButton.IsEnabled=true;
             SaveButton.IsEnabled=true;
             DiscoverButton.IsEnabled=!string.IsNullOrWhiteSpace(ServerUrl.Text);
             if (!_exiting) RenderState();
@@ -244,6 +265,7 @@ public partial class ConnectorWindow : Window
 
     private void RenderState()
     {
+        RenderAccount();
         bool registered=_worker.Registered && !_rejected;
         bool running=_worker.IsRunning;
         bool online=running && _state?.Online==true;
@@ -262,11 +284,12 @@ public partial class ConnectorWindow : Window
         StatusBox.Visibility=VisibleIf(registered);
         ConnectButton.IsEnabled=ready || running;
         ScanButton.IsEnabled=true;
-        PairButton.IsEnabled=ready;
+        PairButton.IsEnabled=!running;
         Available.IsChecked=_state is { LocalPaused:false };
         Queue.IsChecked=_state is { NoQueue:false };
         _toggle.Enabled=Available.IsEnabled=Queue.IsEnabled=registered && _state!=null;
         _toggle.Text=_state?.LocalPaused==true ? "Возобновить приём" : "Приостановить приём";
+        if (_workers.Count>1) _toggle.Text+=" · "+(_state?.Id ?? "выбранный сервер");
         Seats.Text=(_state?.Phantom ?? _plan?.Queue ?? 0).ToString();
         PauseHint.Text=_state?.Paused==true?"Администратор приостановил выдачу задач.":
             _state?.LocalPaused==true?"Новые задачи не поступают. Настройка сохранена.":"На паузе текущий ответ завершится.";
@@ -293,6 +316,7 @@ public partial class ConnectorWindow : Window
             if(MessageBox.Show(this,$"Установить {_plan.Engine} и скачать {_plan.Model}?\nНужно до {_plan.Disk} ГБ свободного места. После установки сервер начнёт принимать задачи.",
                 "Установка модели",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes) return;
         }
+        EnsureUnique(_worker,_plan.Origin);
         _worker.Start(_plan);
         Log("Запускаем коннектор…");
     }
@@ -317,7 +341,7 @@ public partial class ConnectorWindow : Window
         _rejected=false;
         Log("Устройство привязано");
         await Poll();
-        if(_worker.Options.ConnectOnLaunch) Start();
+        Notify("Сервер привязан. Проверьте модели и нажмите «Подключиться».");
     });
     private async void ScanClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{await Inspect();await Poll();});
     private async void ConnectionClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{
@@ -328,9 +352,9 @@ public partial class ConnectorWindow : Window
 
     private void SwitchPage(StackPanel page)
     {
-        if (page!=SettingsPage) ApplyTheme(_worker.Options.Theme);
+        if (page!=SettingsPage) ApplyTheme(Primary.Options.Theme);
         PageScroll.ScrollToTop();
-        foreach(var (panel,button,title) in new[]{(Overview,OverviewNav,"Мой сервер"),(SettingsPage,SettingsNav,"Настройки"),(LogPage,LogNav,"События")})
+        foreach(var (panel,button,title) in new[]{(Overview,OverviewNav,"Мой сервер"),(ServersPage,ServersNav,"Мои серверы"),(AccountPage,AccountNav,"Аккаунт"),(SettingsPage,SettingsNav,"Настройки"),(LogPage,LogNav,"События")})
         {
             bool active=page==panel;
             panel.Visibility=VisibleIf(active);
@@ -344,7 +368,7 @@ public partial class ConnectorWindow : Window
     private void ShowSettings()
     {
         var settings=_worker.Options;
-        var option=settings.Theme switch { "dark"=>ThemeDark, "light"=>ThemeLight, _=>ThemeSystem };
+        var option=Primary.Options.Theme switch { "dark"=>ThemeDark, "light"=>ThemeLight, _=>ThemeSystem };
         option.IsChecked=true;
         Protocol.SelectedItem=Protocol.Items.OfType<ComboBoxItem>().FirstOrDefault(i=>(string)i.Tag==settings.Protocol)
             ?? Protocol.Items[0];
@@ -356,11 +380,13 @@ public partial class ConnectorWindow : Window
         EngineKey.Clear();
         ShowModels(_suggestion?.Models ?? settings.Models ?? [],settings.Models ?? []);
         DiscoverButton.IsEnabled=!_executing && ServerUrl.Text.Length>0;
-        LoginStart.IsChecked=settings.LaunchAtLogin;
-        HiddenStart.IsChecked=settings.StartHidden;
-        CloseToTray.IsChecked=settings.HideOnClose;
+        LoginStart.IsEnabled=HiddenStart.IsEnabled=CloseToTray.IsEnabled=AutoUpdate.IsEnabled=_worker==Primary;
+        ThemeLight.IsEnabled=ThemeDark.IsEnabled=ThemeSystem.IsEnabled=_worker==Primary;
+        LoginStart.IsChecked=Primary.Options.LaunchAtLogin;
+        HiddenStart.IsChecked=Primary.Options.StartHidden;
+        CloseToTray.IsChecked=Primary.Options.HideOnClose;
         Automatic.IsChecked=settings.ConnectOnLaunch;
-        AutoUpdate.IsChecked=settings.AutoUpdate;
+        AutoUpdate.IsChecked=Primary.Options.AutoUpdate;
         SwitchPage(SettingsPage);
     }
 
@@ -417,6 +443,8 @@ public partial class ConnectorWindow : Window
 
     private async void SaveClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{
         string address=ServerUrl.Text.Trim();
+        if (address.Length==0 && _worker!=Primary) throw new ArgumentException("Для дополнительного сервера укажите адрес.");
+        EnsureUnique(_worker,address);
         if (address.Length>0 && Choices.Children.Count==0) await Discover();
         var ids=address.Length>0 ? SelectedModels() : Array.Empty<string>();
         if (address.Length>0 && ids.Length is <1 or >16)
@@ -429,25 +457,34 @@ public partial class ConnectorWindow : Window
         var next=new Settings(LaunchAtLogin:LoginStart.IsChecked==true,StartHidden:HiddenStart.IsChecked==true,
             HideOnClose:CloseToTray.IsChecked==true,ConnectOnLaunch:Automatic.IsChecked==true,
             AutoUpdate:AutoUpdate.IsChecked==true,Server:address,Models:ids,Description:description,Theme:_theme,Protocol:ApiMode);
+        if (changed) _worker.RequireConfirmation();
         _worker.Configure(next,EngineKey.Password.Trim(),ClearKey.IsChecked==true);
         EngineKey.Clear();
         SwitchPage(Overview);
         Log("Настройки сохранены");
-        if (changed) await Inspect();
+        if (changed || _plan==null) await Inspect();
+        if (!_worker.Registered && _account.SignedIn && !_rejected)
+        {
+            await _worker.Attach(_account);
+            await Poll();
+        }
     });
     private void SettingsClick(object sender,RoutedEventArgs e) => ShowSettings();
     private void LogClick(object sender,RoutedEventArgs e) => SwitchPage(LogPage);
-    private void OverviewClick(object sender,RoutedEventArgs e) => SwitchPage(Overview);
+    private async void OverviewClick(object sender,RoutedEventArgs e)
+    {
+        if (_executing) return;
+        if (_worker.NeedsAddress || _plan==null)
+            await Execute(()=>SelectServer(_worker.NeedsAddress ? Primary : _worker,false));
+        else SwitchPage(Overview);
+    }
     private void TrayClick(object sender,RoutedEventArgs e) => Hide();
-    private void AccountClick(object sender,RoutedEventArgs e) =>
-        Process.Start(new ProcessStartInfo(Worker.Gateway+"account/"){UseShellExecute=true});
-
     private void ClosingWindow(object? sender,CancelEventArgs e)
     {
         if(_canClose || e.Cancel) return;
         e.Cancel=true;
         if(_exiting) return;
-        if(_worker.Options.HideOnClose) Hide();
+        if(Primary.Options.HideOnClose) Hide();
         else Dispatcher.InvokeAsync(async ()=>await Quit());
     }
 
@@ -461,7 +498,7 @@ public partial class ConnectorWindow : Window
         {
             await _refresh;
             while (_executing) await Task.Delay(50);
-            await _worker.Stop();
+            await Task.WhenAll(_workers.Select(w=>w.Stop()));
             _canClose=true;
             Close();
         }
