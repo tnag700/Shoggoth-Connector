@@ -9,6 +9,7 @@ internal static class UpdateTests
 {
     public static async Task Run(string directory)
     {
+        await CheckTransfer();
         var old=JsonSerializer.Deserialize<Settings>("""{"autoUpdate":false}""",JsonSerializerOptions.Web)!;
         if (old.ChecksEnabled || !new Settings().ChecksEnabled)
             throw new Exception("Изменился выбор фоновой проверки при обновлении");
@@ -36,6 +37,38 @@ internal static class UpdateTests
             throw new Exception("Неподписанная версия доступна для уведомления");
         }
         catch (InvalidDataException) { }
+    }
+
+    private static async Task CheckTransfer()
+    {
+        byte[] content=new byte[192*1024];
+        Random.Shared.NextBytes(content);
+        var download=new UpdateDownload(content.Length);
+        using var output=new MemoryStream();
+        await download.CopyAsync(new MemoryStream(content),output,CancellationToken.None);
+        var sample=download.Measure(TimeSpan.FromSeconds(2));
+        if (!output.ToArray().SequenceEqual(content) || sample.Received!=content.Length ||
+            sample.Percent!=100 || sample.BytesPerSecond!=96*1024)
+            throw new Exception("Прогресс или скорость скачивания неверны");
+        if (download.Measure(TimeSpan.FromSeconds(3)).BytesPerSecond!=0)
+            throw new Exception("При остановке передачи скорость не обнулилась");
+        foreach (int length in new[]{content.Length-1,content.Length+1})
+        {
+            try
+            {
+                await new UpdateDownload(length).CopyAsync(new MemoryStream(content),Stream.Null,CancellationToken.None);
+                throw new Exception("Полученный размер отличается от подписанного");
+            }
+            catch (InvalidDataException) { }
+        }
+        var cancelled=new UpdateDownload(content.Length);
+        try
+        {
+            await cancelled.CopyAsync(new MemoryStream(content),Stream.Null,new CancellationToken(true));
+            throw new Exception("Отмена загрузки не сработала");
+        }
+        catch (OperationCanceledException) { }
+        if (cancelled.Measure(TimeSpan.Zero).Received!=0) throw new Exception("Скачивание после отмены");
     }
 
     private sealed class InvalidManifest : HttpMessageHandler

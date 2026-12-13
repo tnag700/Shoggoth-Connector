@@ -12,6 +12,45 @@ using System.Threading.Tasks;
 
 namespace ShoggothConnector;
 
+internal readonly record struct DownloadSample(long Received,long Size,double BytesPerSecond)
+{
+    internal double Percent => 100d*Received/Size;
+}
+
+// Only the download task writes the byte count. The UI samples it at its own rate, even during stalls.
+internal sealed class UpdateDownload(long size)
+{
+    private long _received;
+    private long _lastCount;
+    private TimeSpan _lastTime;
+
+    internal DownloadSample Measure(TimeSpan elapsed)
+    {
+        long count=Interlocked.Read(ref _received);
+        double seconds=(elapsed-_lastTime).TotalSeconds;
+        double speed=seconds>0 ? (count-_lastCount)/seconds : 0;
+        _lastCount=count;
+        _lastTime=elapsed;
+        return new(count,size,speed);
+    }
+
+    internal async Task CopyAsync(Stream source,Stream target,CancellationToken ct)
+    {
+        var buffer=new byte[64*1024];
+        long written=0;
+        while (true)
+        {
+            int count=await source.ReadAsync(buffer,ct).ConfigureAwait(false);
+            if (count==0) break;
+            if (written+count>size) throw new InvalidDataException("Пакет больше подписанного размера.");
+            await target.WriteAsync(buffer.AsMemory(0,count),ct).ConfigureAwait(false);
+            written+=count;
+            Interlocked.Exchange(ref _received,written);
+        }
+        if (written!=size) throw new InvalidDataException("Загрузка прервалась до конца архива.");
+    }
+}
+
 internal static class Updates
 {
     internal sealed record Release(string Version,long Size,string Sha256,string Signature);
@@ -74,7 +113,7 @@ internal static class Updates
     }
 
     // Only the signed manifest selects a file, never a URL from the server.
-    internal static async Task StageAsync(HttpClient http,Release m,CancellationToken ct)
+    internal static async Task StageAsync(HttpClient http,Release m,UpdateDownload download,Action verifying,CancellationToken ct)
     {
         if (Authenticate(m)<=Current) throw new InvalidDataException("Версия уже установлена.");
         Directory.CreateDirectory(Folder);
@@ -88,13 +127,17 @@ internal static class Updates
             deadline.CancelAfter(TimeSpan.FromMinutes(10));
             try
             {
-                await using(var temp=File.Create(path+".partial"))
-                    await response.Content.CopyToAsync(temp,deadline.Token);
+                await using (var input=await response.Content.ReadAsStreamAsync(deadline.Token))
+                await using (var temp=File.Create(path+".partial",65536,FileOptions.Asynchronous))
+                    await download.CopyAsync(input,temp,deadline.Token);
+                verifying();
                 await Task.Run(()=>{using var valid=OpenVerified(path+".partial",m);},ct);
+                ct.ThrowIfCancellationRequested();
                 File.Move(path+".partial",path);
             }
             finally { File.Delete(path+".partial"); }
         }
+        else verifying();
         await Task.Run(()=>{using var valid=OpenVerified(path,m);},ct);
         ct.ThrowIfCancellationRequested();
         File.WriteAllText(Latest+".new",JsonSerializer.Serialize(m,JsonSerializerOptions.Web));

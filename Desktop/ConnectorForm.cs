@@ -117,6 +117,13 @@ public partial class ConnectorWindow : Window
                 ShowAppSettings();
                 await Task.Delay(180);
                 Capture("settings");
+                UpdateStatus.Text="Скачиваем обновление…";
+                ShowDownload(new DownloadSample(47*1048576,80*1048576,6350000));
+                UpdatesCard.BringIntoView();
+                await Task.Delay(180);
+                Capture("update-progress");
+                DownloadDetails.Visibility=Visibility.Collapsed;
+                UpdateStatus.Text="Проверка ещё не выполнялась.";
                 ThemeDark.IsChecked=true;
                 await Task.Delay(180);
                 Capture("settings-dark");

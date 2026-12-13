@@ -1,9 +1,11 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 
 namespace ShoggothConnector;
@@ -75,8 +77,7 @@ public partial class ConnectorWindow
                     _nextCheck=DateTime.UtcNow.AddMinutes(1);
                     return;
                 }
-                UpdateStatus.Text=$"Загружаем версию {available}…";
-                await Updates.StageAsync(http,release,check.Token);
+                await DownloadRelease(http,release,check.Token);
                 _stagedVersion=release.Version;
                 available=null;
             }
@@ -99,6 +100,42 @@ public partial class ConnectorWindow
             CheckUpdate.IsEnabled=DownloadUpdate.IsEnabled=true;
             if (!_exiting) Log(UpdateStatus.Text);
         }
+    }
+
+    private async Task DownloadRelease(System.Net.Http.HttpClient http,Updates.Release release,CancellationToken ct)
+    {
+        var transfer=new UpdateDownload(release.Size);
+        var clock=Stopwatch.StartNew();
+        var timer=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(500)};
+        timer.Tick+=(_,_)=>ShowDownload(transfer.Measure(clock.Elapsed));
+        UpdateStatus.Text=$"Скачиваем версию {release.Version}…";
+        ShowDownload(transfer.Measure(TimeSpan.Zero));
+        timer.Start();
+        try
+        {
+            await Updates.StageAsync(http,release,transfer,()=>
+            {
+                timer.Stop();
+                DownloadDetails.Visibility=Visibility.Collapsed;
+                UpdateStatus.Text=$"Проверяем целостность архива {release.Version}…";
+            },ct);
+        }
+        finally
+        {
+            timer.Stop();
+            DownloadDetails.Visibility=Visibility.Collapsed;
+        }
+    }
+
+    private void ShowDownload(DownloadSample sample)
+    {
+        const double mb=1024*1024;
+        string rate=sample.BytesPerSecond is >0 and <1048576
+            ? $"{sample.BytesPerSecond/1024:N1} КБ/с" : $"{sample.BytesPerSecond/mb:N1} МБ/с";
+        DownloadDetails.Visibility=Visibility.Visible;
+        DownloadBar.Value=sample.Percent;
+        DownloadCount.Text=$"{Math.Floor(sample.Percent)}% · {sample.Received/mb:N1} из {sample.Size/mb:N1} МБ";
+        DownloadRate.Text=rate;
     }
 
     private void NotifyUpdate(string version)
