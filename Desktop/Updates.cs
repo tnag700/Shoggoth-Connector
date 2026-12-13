@@ -17,6 +17,7 @@ internal static class Updates
     internal sealed record Release(string Version,long Size,string Sha256,string Signature);
     private static readonly string Folder=Path.Combine(Vault.Root,"updates");
     private static readonly string Latest=Path.Combine(Folder,"latest.json");
+    private const string Endpoint="releases/windows-x64";
     internal static readonly Version Current=typeof(Updates).Assembly.GetName().Version!;
 
     private static Version Authenticate(Release m)
@@ -53,25 +54,34 @@ internal static class Updates
         using var stream=OpenVerified(zip,release);
     }
 
-    // Only the signed manifest selects a file, never a URL from the server.
-    internal static async Task<string> StageAsync(string key,CancellationToken ct)
+    internal static HttpClient Client(string key)
     {
-        using var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false})
+        var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false})
         {
             BaseAddress=new Uri(Worker.Gateway),Timeout=TimeSpan.FromSeconds(15),MaxResponseContentBufferSize=4096
         };
         http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",key);
-        const string endpoint="releases/windows-x64";
-        using var meta=await http.GetAsync(endpoint,ct);
+        return http;
+    }
+
+    // A check only reads the signed manifest, including when automatic downloads are off.
+    internal static async Task<Release?> CheckAsync(HttpClient http,CancellationToken ct)
+    {
+        using var meta=await http.GetAsync(Endpoint,ct);
         meta.EnsureSuccessStatusCode();
         var m=await meta.Content.ReadFromJsonAsync<Release>(ct) ?? throw new InvalidDataException();
-        var version=Authenticate(m);
-        if(version<=Current) return "Установлена последняя версия.";
+        return Authenticate(m)>Current ? m : null;
+    }
+
+    // Only the signed manifest selects a file, never a URL from the server.
+    internal static async Task StageAsync(HttpClient http,Release m,CancellationToken ct)
+    {
+        if (Authenticate(m)<=Current) throw new InvalidDataException("Версия уже установлена.");
         Directory.CreateDirectory(Folder);
         var path=Path.Combine(Folder,m.Sha256+".zip");
         if(!File.Exists(path))
         {
-            using var response=await http.GetAsync(endpoint+"/zip",HttpCompletionOption.ResponseHeadersRead,ct);
+            using var response=await http.GetAsync(Endpoint+"/zip",HttpCompletionOption.ResponseHeadersRead,ct);
             response.EnsureSuccessStatusCode();
             if(response.Content.Headers.ContentLength!=m.Size) throw new InvalidDataException("Размер обновления изменился.");
             using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -86,9 +96,9 @@ internal static class Updates
             finally { File.Delete(path+".partial"); }
         }
         await Task.Run(()=>{using var valid=OpenVerified(path,m);},ct);
+        ct.ThrowIfCancellationRequested();
         File.WriteAllText(Latest+".new",JsonSerializer.Serialize(m,JsonSerializerOptions.Web));
         File.Move(Latest+".new",Latest,true);
-        return "Версия "+m.Version+" готова. Установится при следующем запуске.";
     }
 
     // Never interrupt an active generation. Hand over on the next launch.
@@ -104,5 +114,26 @@ internal static class Updates
         var exe=Path.Combine(target,"ShoggothConnector.exe");
         if(!File.Exists(exe)) throw new InvalidDataException("В обновлении нет приложения.");
         return exe;
+    }
+}
+
+// Keep notification history separate from latest.json, which authorizes installation on restart.
+internal sealed class UpdateNotice(string directory)
+{
+    private readonly string _file=Path.Combine(directory,"notified-version.txt");
+    private string? _shown;
+
+    internal void ShowOnce(string version,Action show)
+    {
+        if (_shown==version) return;
+        if (File.Exists(_file) && File.ReadAllText(_file)==version)
+        {
+            _shown=version;
+            return;
+        }
+        show();
+        _shown=version;
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(_file,version);
     }
 }

@@ -30,8 +30,6 @@ public partial class ConnectorWindow : Window
     private bool _executing, _exiting, _canClose, _rejected;
     private Task _refresh = Task.CompletedTask;
     private readonly System.Threading.CancellationTokenSource _shutdown=new();
-    private DateTime _nextCheck;
-    private bool _updating;
     private readonly bool _preview;
     private readonly Drawing.Icon _icon;
 
@@ -62,6 +60,7 @@ public partial class ConnectorWindow : Window
         menu.Items.Add("Отключить и выйти",null,async (_,_)=>await Quit());
         _tray=new Forms.NotifyIcon {Icon=_icon,Text=Title,ContextMenuStrip=menu,Visible=!preview};
         _tray.DoubleClick+=(_,_)=>Restore();
+        _tray.BalloonTipClicked+=OpenUpdateSettings;
         GatewayAddress.Text=Worker.Gateway;
         HarnessUrl.Text=Worker.HarnessUrl;
         bool hasDevice=_workers.Any(w=>w.Registered);
@@ -133,8 +132,7 @@ public partial class ConnectorWindow : Window
             _=ProbeGateway();
             if (GatewayPage.IsVisible && !_executing && !_exiting) RefreshGateway();
             if(!_executing && !_exiting && _refresh.IsCompleted) _refresh=RefreshState();
-            if(!_executing && !_exiting && !_updating && Primary.Options.AutoUpdate && _worker.Registered &&
-               !_rejected && _state?.Busy==false && DateTime.UtcNow>=_nextCheck) _=CheckUpdates();
+            if (!_executing && !_exiting) CheckForUpdatesIfDue();
         };
         StateChanged+=(_,_)=>{ if(WindowState==WindowState.Minimized) Hide(); };
         Closing+=ClosingWindow;
@@ -178,31 +176,6 @@ public partial class ConnectorWindow : Window
         Notice.Visibility=VisibleIf(text.Length>0);
         Message.Text=text;
         if (text.Length>0 && (_lines.Count==0 || !Journal.Text.EndsWith(text))) Log(text);
-    }
-
-    private async void CheckClick(object sender,RoutedEventArgs e) => await CheckUpdates();
-    private async Task CheckUpdates()
-    {
-        if (_updating || _preview) return;
-        var updater=_workers.FirstOrDefault(w=>w.Registered);
-        if (updater==null && !_account.HasSession) { UpdateStatus.Text="Сначала войдите в аккаунт.";return; }
-        _updating=true;
-        CheckUpdate.IsEnabled=false;
-        UpdateStatus.Text="Проверяем обновления…";
-        try
-        {
-            UpdateStatus.Text=await Updates.StageAsync(_account.HasSession ? _account.UpdateKey : updater!.DeviceKey,_shutdown.Token);
-            _nextCheck=DateTime.UtcNow.AddHours(12);
-        }
-        catch(Exception) {
-            UpdateStatus.Text="Не удалось загрузить или проверить обновление. Текущая версия сохранена.";
-            _nextCheck=DateTime.UtcNow.AddMinutes(30);
-        }
-        finally {
-            _updating=false;
-            CheckUpdate.IsEnabled=true;
-            if(!_exiting) Log(UpdateStatus.Text);
-        }
     }
 
     private async Task RefreshState()
@@ -486,15 +459,20 @@ public partial class ConnectorWindow : Window
         LoginStart.IsChecked=Primary.Options.LaunchAtLogin;
         HiddenStart.IsChecked=Primary.Options.StartHidden;
         CloseToTray.IsChecked=Primary.Options.HideOnClose;
+        CheckForUpdates.IsChecked=Primary.Options.ChecksEnabled;
         AutoUpdate.IsChecked=Primary.Options.AutoUpdate;
         SwitchPage(AppPage);
     }
 
     private async void SaveAppClick(object sender,RoutedEventArgs e) => await Execute(()=>{
-        Primary.Configure(Primary.Options with {
+        var previous=Primary.Options;
+        Primary.Configure(previous with {
             LaunchAtLogin=LoginStart.IsChecked==true, StartHidden=HiddenStart.IsChecked==true,
-            HideOnClose=CloseToTray.IsChecked==true, AutoUpdate=AutoUpdate.IsChecked==true, Theme=_theme
+            HideOnClose=CloseToTray.IsChecked==true, AutoUpdate=AutoUpdate.IsChecked==true,
+            CheckForUpdates=CheckForUpdates.IsChecked==true, Theme=_theme
         },"",false);
+        if (previous.ChecksEnabled!=Primary.Options.ChecksEnabled || previous.AutoUpdate!=Primary.Options.AutoUpdate)
+            UpdateScheduleChanged();
         AppSaved.Text="Сохранено";
         return Task.CompletedTask;
     });

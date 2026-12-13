@@ -9,6 +9,7 @@ var url=new Uri(args[0]);
 if (!url.IsLoopback) throw new InvalidOperationException();
 var directory=Path.Combine(args[1],"ShoggothGateway","private");
 Directory.CreateDirectory(directory);
+await UpdateTests.Run(directory);
 var invite=Invitation.Read(Path.Combine(args[1],"invite.shoggoth"));
 var legacy=Invitation.Read(Path.Combine(args[1],"legacy.shoggoth"));
 Check(legacy.Link==invite.Link && legacy.Code==null && invite.Code?.Length==20,"Неверный формат приглашения");

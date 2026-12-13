@@ -157,6 +157,11 @@
       <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" Visibility="{Binding Visibility, ElementName=SettingsPage}" Orientation="Horizontal"><Button x:Name="SaveButton"
               ToolTip="Описания можно обновлять без отключения. После смены адреса, ключа, формата или моделей нажмите «Подключиться» в «Обзоре»."
               Style="{StaticResource Primary}" Click="SaveClick">Сохранить</Button><Button Margin="10,0,0,0" Click="OverviewClick">Отмена</Button></StackPanel>
+   <WrapPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" Visibility="{Binding Visibility, ElementName=AppPage}">
+    <Button x:Name="SaveAppButton" Style="{StaticResource Primary}" Click="SaveAppClick">Сохранить</Button>
+    <Button Margin="10,0,0,0" Click="SettingsClick">Сбросить изменения</Button>
+    <TextBlock Name="AppSaved" Margin="14,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Accent}"/>
+   </WrapPanel>
    <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <Grid Margin="0,0,5,0">
      <StackPanel x:Name="AccountPage" Visibility="Collapsed">
@@ -445,18 +450,23 @@
                 ToolTip="Если есть привязанный сервер, при запуске окно скроется. Дважды нажмите значок коннектора возле часов, чтобы открыть его.">Запускать свёрнутым в трей</CheckBox>
         <CheckBox x:Name="CloseToTray"
                 ToolTip="Крестик скроет окно, а приём запросов продолжится. Для полного выхода выберите «Отключить и выйти» в меню значка возле часов.">При закрытии окна оставлять приложение в трее</CheckBox>
-        <CheckBox x:Name="AutoUpdate"
-                ToolTip="Подписанная версия загружается в фоне и устанавливается при следующем запуске коннектора.">Загружать подписанные обновления автоматически</CheckBox>
-        <TextBlock Style="{StaticResource Hint}" Name="UpdateStatus" TextWrapping="Wrap">Установка при следующем запуске приложения.</TextBlock>
-        <Button HorizontalAlignment="Left" Margin="0,8,0,0" x:Name="CheckUpdate"
-                ToolTip="Проверить наличие новой версии и загрузить её, если доступна. Для установки полностью закройте и снова запустите коннектор."
-                Click="CheckClick">Проверить обновления</Button>
       </StackPanel></Border>
-      <WrapPanel>
-       <Button x:Name="SaveAppButton" Style="{StaticResource Primary}" Click="SaveAppClick">Сохранить</Button>
-       <Button Margin="10,0,0,0" Click="SettingsClick">Сбросить изменения</Button>
-       <TextBlock Name="AppSaved" Margin="14,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Accent}"/>
-      </WrapPanel>
+      <Border Style="{StaticResource Card}" Name="UpdatesCard" Padding="20,14"><StackPanel>
+        <TextBlock Style="{StaticResource Label}">Обновления</TextBlock>
+        <CheckBox x:Name="CheckForUpdates"
+                ToolTip="Проверять версию через шлюз после входа или запуска и затем каждые 12 часов. Проверка работает и в трее.">Проверять обновления</CheckBox>
+        <TextBlock Style="{StaticResource Hint}" Margin="20,0,0,4">Когда выйдет новая версия, Windows покажет уведомление.</TextBlock>
+        <CheckBox x:Name="AutoUpdate" IsEnabled="{Binding IsChecked, ElementName=CheckForUpdates}" Margin="20,4,0,5"
+                ToolTip="Если снять флажок, вы получите уведомление и сможете скачать обновление вручную. Установка при следующем запуске.">Загружать автоматически</CheckBox>
+        <TextBlock Style="{StaticResource Hint}" Name="UpdateStatus" AutomationProperties.LiveSetting="Polite">Проверка ещё не выполнялась.</TextBlock>
+        <WrapPanel Margin="0,10,0,0">
+         <Button x:Name="CheckUpdate" Padding="12,7" ToolTip="Сверить версию со шлюзом. Ручная проверка доступна и при отключённой фоновой проверке."
+                 Click="CheckClick">Проверить сейчас</Button>
+         <Button Name="DownloadUpdate" Style="{StaticResource Primary}" Margin="8,0,0,0" Padding="12,7" Visibility="Collapsed"
+                 ToolTip="Скачать подписанный пакет. Обновление установится после полного выхода из коннектора и повторного запуска."
+                 Click="DownloadUpdateClick">Загрузить обновление</Button>
+        </WrapPanel>
+      </StackPanel></Border>
      </StackPanel>
      <StackPanel x:Name="GatewayPage" Visibility="Collapsed" IsVisibleChanged="GatewayVisibilityChanged">
       <DockPanel Margin="0,0,0,15">
