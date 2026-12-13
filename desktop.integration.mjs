@@ -28,8 +28,10 @@ try {
   const {link,code}=issueInvite(credentials(dir));
   writeFileSync(join(root,'invite.shoggoth'),gatewayUrl+'/account/#join='+link);
   const engines=[];
+  const unexpectedRequests=[];
   for (const i of [0,1]) {
     engines.push(await start(createServer((req,res)=>{
+      if (req.method!=='GET') unexpectedRequests.push([req.method,req.url]);
       if(req.headers.authorization!=='Bearer engine-'+i) return res.writeHead(401).end();
       if(req.url!=='/v1/models') return res.writeHead(404).end();
       res.end(JSON.stringify({data:[{id:'model-'+i,context_length:32768,owned_by:i===0?'basalt':'llamacpp'}]}));
@@ -43,6 +45,7 @@ try {
   if (connector.includes(gatewayUrl)) throw Error('Не удалось изолировать тестовый коннектор');
   writeFileSync(join(bin,'connector.mjs'),connector);
   await run([join(bin,'DesktopTests.dll'),base+'/',root,code,...engines]);
+  if (unexpectedRequests.length) throw Error('Unexpected engine requests: '+JSON.stringify(unexpectedRequests));
 } finally {
   for(const s of servers){s.closeAllConnections();s.close();}
   rmSync(root,{recursive:true,force:true,maxRetries:4,retryDelay:200});

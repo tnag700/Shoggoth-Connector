@@ -165,7 +165,7 @@
            <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8A7;" Margin="8,0,0,0" VerticalAlignment="Center"/>
           </StackPanel>
          </Button>
-         <Button Click="SettingsClick" Margin="0,12,0,0" Padding="12,6">Настроить сервер</Button>
+         <Button Click="SettingsClick" Margin="0,12,0,0" Padding="12,6">Настроить подключение</Button>
         </WrapPanel>
         <Separator Margin="0,14,0,9" Background="{DynamicResource Line}"/>
         <UniformGrid Columns="3">
@@ -217,7 +217,7 @@
      <StackPanel x:Name="SettingsPage" Visibility="Collapsed">
       <Border Style="{StaticResource Card}"><StackPanel>
        <TextBlock Style="{StaticResource Label}">Адрес сервера</TextBlock>
-       <TextBlock Style="{StaticResource Hint}">Например, http://127.0.0.1:8080/v1 или просто 8080. Оставьте пустым для автоподбора на NVIDIA.</TextBlock>
+       <TextBlock Style="{StaticResource Hint}">Запустите движок самостоятельно. Укажите адрес API, например http://127.0.0.1:8080/v1 или 8080.</TextBlock>
        <TextBox x:Name="ServerUrl" MaxLength="512" Margin="0,8,0,0" AutomationProperties.Name="Адрес сервера" TextChanged="ServerChanged"/>
        <DockPanel Margin="0,10,0,0">
         <TextBlock VerticalAlignment="Center" Margin="0,0,12,0">Формат API</TextBlock>

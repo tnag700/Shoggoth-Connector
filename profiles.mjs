@@ -1,43 +1,5 @@
-import { execFileSync } from 'node:child_process';
 import { publicDetails } from './metadata.mjs';
 import { modelPattern } from './chat.mjs';
-import { totalmem, freemem } from 'node:os';
-
-export function hardware() {
-  const csv = execFileSync('nvidia-smi', [
-    '--query-gpu=index,name,memory.total,memory.free,driver_version,compute_cap',
-    '--format=csv,noheader,nounits'
-  ], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
-  const cards = csv.trim().split(/\r?\n/).map(line => {
-    const [index, gpu, total, free, driver, sm] = line.split(/,\s*/);
-    return { index: Number(index), gpu, vramMiB: Number(total), freeMiB: Number(free),
-      driver: Number.parseInt(driver), sm: Number(sm), ram: Math.round(totalmem()/2**30),
-      freeRam: Math.floor(freemem()/2**30) };
-  });
-  return cards.sort((a,b) => b.vramMiB - a.vramMiB || b.freeMiB - a.freeMiB)[0];
-}
-
-export function profile(card) {
-  // WDDM reports 16,303 MiB on the 16 GiB 5070 Ti.
-  const gb = Math.round(card.vramMiB / 1024);
-  if (!(gb >= 8) || !(card.sm >= 7.5)) throw Error('Для автоустановки нужна NVIDIA RTX с памятью от 8 ГБ.');
-  if (gb < 16) return { engine: 'PolyStrata', family: 'inkling', quant: gb < 12 ? 'UD-Q2_K_XL' : 'UD-Q3_K_XL',
-    context: gb < 12 ? 16384 : 32768, disk: gb < 12 ? 15 : 20, ram: 16, driver: 580 };
-  const qwen = { family: 'qwen4-35b-a3b', ram: 32, disk: 42, driver: 580 };
-  if (card.sm === 12 && /\bRTX\s+50\d\d/i.test(card.gpu))
-    return { ...qwen, engine: 'Basalt', quant: 'NVFP4', context: gb >= 24 ? 131072 : 65536 };
-  if (gb >= 24 && [8.6,8.9,12].includes(card.sm))
-    return { ...qwen, engine: 'Seppia', quant: 'UD-IQ4_XS', context: 131072, driver: 570 };
-  return { ...qwen, engine: 'Strata', quant: 'UD-IQ4_XS', context: 65536 };
-}
-
-export function matchModel(model, plan) {
-  const norm = s => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const id = norm(model.id);
-  if (!id.includes(norm(plan.family))) return false;
-  if (plan.engine === 'Basalt') return id.includes('nvfp4') || model.owned_by === 'basalt';
-  return id.includes(norm(plan.quant)) || (plan.family === 'inkling' && id.includes('inkling2mini'));
-}
 
 // A waiting place is useful only when the connector can distinguish a busy
 // engine from an idle one. Never probe the queue with a second paid request.
@@ -141,8 +103,7 @@ export async function catalog(address,apiKey,mode) {
   return (await discover(address,apiKey,mode)).list;
 }
 
-// UI labels are independent of the gateway's engine enum. A model name or a
-// GPU installation profile does not identify a server that is already running.
+// Display names can be more specific than the gateway's engine enum.
 export function engineLabel(protocol,model,props) {
   if (protocol==='ollama') return 'Ollama';
   if (props?.basalt) return 'Basalt';
@@ -164,13 +125,13 @@ export function engineLabel(protocol,model,props) {
   return protocol==='anthropic' ? 'Anthropic Messages' : 'OpenAI-совместимый сервер';
 }
 
-export async function inspect(address, plan, forcedModel, apiKey, mode=plan?'openai':'auto', previous) {
+export async function inspect(address, forcedModel, apiKey, mode='auto', previous) {
   const origin = serverAddress(address);
   const {headers,request,list,protocol} = await discover(address,apiKey,mode,false);
   const ids = Array.isArray(forcedModel) ? forcedModel : forcedModel ? [forcedModel] : [];
-  if (!ids.length && !plan && list.length > 1) throw Error('Выберите модели сервера в настройках.');
+  if (!ids.length && list.length > 1) throw Error('Выберите модели сервера в настройках.');
   let selected = ids.length ? ids.map(id=>list.find(m=>m.id===id)).filter(Boolean)
-    : [plan ? list.find(m=>matchModel(m, plan)) : list[0]].filter(Boolean);
+    : list.slice(0,1);
   if (!selected.length) return null;
   if (ids.length > 16 || new Set(ids).size !== ids.length) throw Error('Выберите от 1 до 16 разных моделей.');
   const openai = protocol==='openai', ollama = protocol==='ollama';
@@ -215,12 +176,12 @@ export async function inspect(address, plan, forcedModel, apiKey, mode=plan?'ope
     const trained = Object.entries(metadata).find(([key])=>key.endsWith('.context_length'))?.[1];
     const sizes = [running.get(m.id)?.context_length, m.meta?.n_ctx, m.max_model_len, m.context_length,
       m.max_input_tokens,m.context_window,m.max_context_length,props?.n_ctx,
-      props?.default_generation_settings?.n_ctx, trained,plan?.context];
+      props?.default_generation_settings?.n_ctx, trained];
     const context = sizes.map(Number).find(n => Number.isInteger(n) && n >= 512 && n <= 4194304) ?? 8192;
     return { id:m.id, context };
   });
   return { origin, headers, protocol, details, extras, metadataUntil, model:model.id, context:models[0].context, models, busy, queue,
     displayEngine:engineLabel(protocol,model,props),
     engine: ollama ? 'Ollama' : protocol==='anthropic' ? 'Anthropic' :
-      model.owned_by === 'basalt' || props?.basalt ? 'Basalt' : plan?.engine ?? 'OpenAI' };
+      model.owned_by === 'basalt' || props?.basalt ? 'Basalt' : 'OpenAI' };
 }

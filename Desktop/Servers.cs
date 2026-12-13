@@ -69,10 +69,10 @@ public partial class ConnectorWindow
             if (!worker.Registered || !worker.Confirmed || worker.IsRunning || !worker.Options.ConnectOnLaunch) continue;
             try
             {
-                var plan=worker==_worker ? _plan : await worker.Inspect();
-                if (plan==null || plan.NeedsServer || string.IsNullOrEmpty(plan.Origin)) continue;
-                EnsureUnique(worker,plan.Origin);
-                if (!_exiting) worker.Start(plan);
+                var server=worker==_worker ? _server : await worker.Inspect();
+                if (server==null || server.NeedsServer || string.IsNullOrEmpty(server.Origin)) continue;
+                EnsureUnique(worker,server.Origin);
+                if (!_exiting) worker.Start(server);
             }
             catch (Exception ex) { Log("Автоподключение пропущено. "+ex.Message); }
         }
@@ -83,7 +83,7 @@ public partial class ConnectorWindow
         _worker=worker;
         ShowEngine("Ищем сервер…");
         _rejected=false;
-        _plan=null;
+        _server=null;
         _state=null;
         _suggestion=null;
         if (configure || worker.NeedsAddress) { ShowSettings(); return; }
@@ -98,7 +98,7 @@ public partial class ConnectorWindow
         foreach (var worker in _workers)
         {
             var options=worker.Options;
-            string address=KnownAddress(worker) ?? (worker==Primary ? "Основной сервер · автоподбор" : "Новый сервер");
+            string address=KnownAddress(worker) ?? (worker==Primary ? "Основной сервер · адрес не выбран" : "Новый сервер");
             string state=worker.IsRunning ? "Коннектор запущен" : worker.Registered ? "Отключён" : "Нужна привязка";
             var models=options.Models is {Length:>0} ? options.Models : worker.DetectedModels;
             var body=new StackPanel();
@@ -118,9 +118,9 @@ public partial class ConnectorWindow
             else
             {
                 Add("Настроить",()=>SelectServer(worker,true));
-                if (worker.Registered)
+                if (worker.Registered && options.Server.Length>0)
                     Add("Подключить",async ()=>{await SelectServer(worker,false); if (!_rejected) Start();});
-                else if (worker!=Primary)
+                else if (!worker.Registered && worker!=Primary)
                     Add("Удалить",async ()=>{
                         if (MessageBox.Show(this,"Удалить локальные настройки этого сервера?","Удаление",
                             MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes) return;
@@ -171,16 +171,16 @@ public partial class ConnectorWindow
     private void AddServer(ServerSuggestion? server)
     {
         if (!_account.SignedIn) { SwitchPage(AccountPage); Notify("Войдите, чтобы добавить сервер."); return; }
-        if (_workers.Count>=16) { Notify("Достигнут лимит в 16 серверов."); return; }
-        var worker=_workers.FirstOrDefault(w=>w!=Primary && w.Options.Server.Length==0 && !w.Registered);
+        var worker=_workers.FirstOrDefault(w=>w.Options.Server.Length==0 && !w.IsRunning);
         if (worker==null)
         {
+            if (_workers.Count>=16) { Notify("Достигнут лимит в 16 серверов."); return; }
             worker=new Worker(Guid.NewGuid().ToString("N"));
             AddWorker(worker);
         }
         _worker=worker;
         ShowEngine("Ищем сервер…");
-        _plan=null;
+        _server=null;
         _suggestion=server;
         _rejected=false;
         _state=null;

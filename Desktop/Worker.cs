@@ -20,8 +20,7 @@ internal sealed record Settings(int Port = 0, string Model = "", bool LaunchAtLo
 internal sealed record ModelList(string Protocol, string[] Models);
 
 internal sealed record ServerSuggestion(string Address, string Protocol, string[] Models, string Engine);
-internal sealed record DevicePlan(string Gpu, int Memory, int Free, string Engine, string Model,
-    int Context, string Origin, int Queue, int Disk, int Ram, bool Registered, string[] Models,
+internal sealed record ServerInfo(string Engine, string[] Models, int Context, string Origin, int Queue,
     bool NeedsServer=false, ServerSuggestion? Suggestion=null);
 internal sealed record DeviceState(string Id, bool Paused, bool LocalPaused, bool NoQueue,
     bool Online, bool Accepting, bool Busy, bool InFlight, int Phantom, int Limit,string? Trust);
@@ -132,7 +131,6 @@ internal sealed class Worker : IDisposable
         start.Environment["GPU_MODELS"]=JsonSerializer.Serialize(Options.Models ?? []);
         start.Environment["GPU_PROTOCOL"]=Options.Protocol;
         start.Environment["GPU_DESCRIPTION"]=Options.Description;
-        start.Environment.Remove("GPU_INSTALL");
         return start;
     }
 
@@ -145,16 +143,16 @@ internal sealed class Worker : IDisposable
 
     public Task<ServerSuggestion[]> Scan() => ReadJson<ServerSuggestion[]>(Node("scan"));
 
-    public async Task<DevicePlan> Inspect()
+    public async Task<ServerInfo> Inspect()
     {
         CheckAddress();
-        var plan=await ReadJson<DevicePlan>(Node("info"));
+        var server=await ReadJson<ServerInfo>(Node("info"));
         if (!IsRunning || string.IsNullOrEmpty(ActiveAddress))
         {
-            ActiveAddress=string.IsNullOrEmpty(plan.Origin) ? null : plan.Origin;
-            DetectedModels=plan.Models ?? [];
+            ActiveAddress=string.IsNullOrEmpty(server.Origin) ? null : server.Origin;
+            DetectedModels=server.Models ?? [];
         }
-        return plan;
+        return server;
     }
 
     public Task<ModelList> Discover(string server,string password,bool clearKey,string protocol)
@@ -182,18 +180,18 @@ internal sealed class Worker : IDisposable
         return JsonSerializer.Deserialize<T>(await output,Json) ?? throw new InvalidDataException("Нет данных о сервере.");
     }
 
-    public void Start(DevicePlan plan)
+    public void Start(ServerInfo server)
     {
-        CheckAddress();
         if (IsRunning) return;
+        if (Options.Server.Length==0 || server.NeedsServer || string.IsNullOrEmpty(server.Origin))
+            throw new InvalidOperationException("Сначала выберите работающий сервер в настройках.");
         var start=Node("desktop");
-        if(plan.Origin.Length==0) start.Environment["GPU_INSTALL"]=plan.Engine+"/"+plan.Model.Split(' ')[^1];
         _process?.Dispose();
         _process=new Process {StartInfo=start};
         _process.OutputDataReceived+=Report;
         _process.ErrorDataReceived+=Report;
         _process.Start();
-        ActiveAddress=plan.Origin;
+        ActiveAddress=server.Origin;
         File.Delete(Private("confirm"));
         _process.BeginOutputReadLine();
         _process.BeginErrorReadLine();

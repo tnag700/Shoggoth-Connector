@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createInterface } from 'node:readline/promises';
-import { hardware, inspect, profile, discover, serverAddress, engineLabel } from './profiles.mjs';
+import { inspect, discover, serverAddress, engineLabel } from './profiles.mjs';
 import { chatResponse } from './providers.mjs';
 import { chatError } from './chat.mjs';
 
@@ -106,8 +106,7 @@ async function generate(base, key, local, job, signal) {
   if (status !== 200 || !result.ok) throw Error('Движок HTTP ' + status + ', шлюз HTTP ' + result.status);
 }
 
-export async function connect({ base, key, local, card, signal, log = console.log, health }) {
-  const hardwareInfo = card ? { gpu:card.gpu, vramMiB:card.vramMiB } : {};
+export async function connect({ base, key, local, signal, log = console.log, health }) {
   let lastDetails, refreshDetailsAt = 0;
   let running, retry = 1000, online = false;
   try {
@@ -122,7 +121,7 @@ export async function connect({ base, key, local, card, signal, log = console.lo
         const details = JSON.stringify(local.details);
         const publish = !online || details!==lastDetails || Date.now() >= refreshDetailsAt;
         const job = await exchange(base, '/worker/poll', key,
-          { ...hardwareInfo, model:local.model, context:local.context, engine:local.engine,
+          { model:local.model, context:local.context, engine:local.engine,
             protocol:local.protocol, details:publish ? local.details : undefined,
             models:local.models?.length > 1 ? local.models : undefined, description:local.description,
             busy:local.busy, running:current?.id, queue:local.queue }, signal);
@@ -218,7 +217,7 @@ async function main() {
     console.log('Передана команда на отключение коннектора.');
     return;
   }
-  // A fresh desktop install needs a private directory even if hardware detection fails.
+  // Settings can be saved before the first server is configured.
   if (action === 'info') privateDirectory();
   const address = process.env.GPU_SERVER || process.env.GPU_PORT;
   const mode = process.env.GPU_PROTOCOL || 'auto';
@@ -234,44 +233,41 @@ async function main() {
     console.log(JSON.stringify({protocol,models:list.map(m=>m.id)}));
     return;
   }
-  let card, plan, local, selected, apiKey;
-  if (address) {
-    serverAddress(address);
-    selected = process.env.GPU_MODELS ? JSON.parse(process.env.GPU_MODELS) : process.env.GPU_MODEL;
-    if (process.env.GPU_MODELS && !Array.isArray(selected)) throw Error('Ожидается список моделей.');
-    // Never reuse a saved API key for another host, path or port.
-    const saved = JSON.parse(read('ui.json') || '{}');
-    const target = saved.server || saved.port;
-    if (target && serverAddress(target)===serverAddress(address)) apiKey=loadSecret('engine-key');
-    else if (!target && !process.env.GPU_SERVER && /^\d+$/.test(address)) apiKey=loadSecret('engine-key');
-    local = await inspect(address,null,selected,apiKey,mode);
-    if (!local) throw Error('Выбранных моделей нет на сервере. Обновите список в настройках.');
-  } else {
-    try { card = hardware(); plan = profile(card); }
-    catch {
-      if (action !== 'info') throw Error('Укажите адрес сервера в настройках. Автоустановка доступна для NVIDIA RTX от 8 ГБ.');
-      // A suggestion is never paired or shared without an explicit user selection.
-      console.log(JSON.stringify({needsServer:true,suggestion:(await localServers())[0]}));
+  if (!address) {
+    // A detected server is a suggestion, never permission to publish it.
+    if (action === 'info') {
+      console.log(JSON.stringify({needsServer:true,suggestion:(await localServers())[0],
+        engine:'',models:[],origin:'',context:0,queue:0}));
       return;
     }
-    for (const candidate of [19281,8081,8080,8003]) {
-      local = await inspect(candidate, plan).catch(() => null);
-      if (local) break;
+    if (action === 'plan') {
+      const found = await localServers();
+      for (const server of found) console.log([server.engine,server.address,server.models.join(', ')].join(' · '));
+      if (!found.length) console.log('Локальные серверы без ключа не найдены. Проверьте адрес и ключ API в настройках.');
+      return;
     }
+    throw Error('Укажите адрес работающего сервера в настройках или через GPU_SERVER.');
   }
-  const models = local?.models.map(m=>m.id) || [];
+
+  const origin = serverAddress(address);
+  const selected = process.env.GPU_MODELS ? JSON.parse(process.env.GPU_MODELS) : process.env.GPU_MODEL;
+  if (process.env.GPU_MODELS && !Array.isArray(selected)) throw Error('Ожидается список моделей.');
+  // Never reuse a saved API key for another host, path or port.
+  const saved = JSON.parse(read('ui.json') || '{}');
+  const target = saved.server || saved.port;
+  let apiKey;
+  if (target && serverAddress(target)===origin) apiKey=loadSecret('engine-key');
+  else if (!target && !process.env.GPU_SERVER && /^\d+$/.test(address)) apiKey=loadSecret('engine-key');
+  const local = await inspect(address,selected,apiKey,mode);
+  if (!local) throw Error('Выбранных моделей нет на сервере. Обновите список в настройках.');
+  const models = local.models.map(m=>m.id);
   if (action === 'info') {
-    console.log(JSON.stringify({ gpu:card?.gpu || '', memory:card?.vramMiB || 0, free:card?.freeMiB || 0,
-      engine:local ? local.displayEngine : plan.engine, model:local?.model || (plan.family+' '+plan.quant), models,
-      context:local ? Math.min(...local.models.map(m=>m.context)) : plan.context, origin:local?.origin || '',
-      queue:local?.queue?.limit || 0, disk:plan?.disk || 0, ram:plan?.ram || 0, registered:existsSync(file('device.dpapi')) }));
+    console.log(JSON.stringify({ engine:local.displayEngine, models, origin,
+      context:Math.min(...local.models.map(m=>m.context)), queue:local.queue.limit }));
     return;
   }
-  if (card) console.log(card.gpu + ' · ' + card.vramMiB + ' МиБ, свободно ' + card.freeMiB + ' МиБ.');
-  if (plan) console.log('Профиль: ' + [plan.engine, plan.family, plan.quant, plan.context + ' токенов'].join(' · '));
-  if (local) console.log('Найдено: ' + local.origin + ' · ' + models.join(', '));
-  else console.log('Для установки нужно ' + plan.disk + ' ГБ свободного места и ' + plan.ram + ' ГБ ОЗУ.');
-  if (local) console.log('Очередь: ' + (local.queue.limit ? 'поддерживается, до ' + local.queue.limit + ' мест' : 'не подтверждена'));
+  console.log('Найдено: ' + origin + ' · ' + models.join(', '));
+  console.log('Очередь: ' + (local.queue.limit ? 'поддерживается, до ' + local.queue.limit + ' мест' : 'не подтверждена'));
   if (action === 'plan') return;
   privateDirectory();
   const last = Number(read('running.pid'));
@@ -292,28 +288,17 @@ async function main() {
     if (action === 'reset') {remove('device.dpapi');remove('device.txt');}
     if (action === 'desktop' && !existsSync(file('device.dpapi'))) throw Error('Подключите устройство через личный кабинет.');
     const key = await pair(stop.signal);
-    if (!local) {
-      if (action === 'desktop' && process.env.GPU_INSTALL !== plan.engine + '/' + plan.quant)
-        throw Error('Локальный сервер недоступен. Повторите поиск.');
-      if (action !== 'desktop' && !existsSync(file('approved-' + plan.engine + '-' + plan.quant))) {
-        const answer = await ask('Установить движок и скачать модель с официальных источников? [да/нет] ');
-        if (!/^(да|д|yes|y)$/i.test(answer)) return;
-        writeFileSync(file('approved-' + plan.engine + '-' + plan.quant), '');
-      }
-      const { install } = await import('./install.mjs');
-      local = await install(home, card, plan, stop.signal);
-    }
     local.description = description;
     const allowed = selected?.length ? selected : [local.model];
     const check = async () => {
-      const now = await inspect(address || local.origin, plan, allowed, apiKey,local.protocol,local).catch(() => null);
+      const now = await inspect(address, allowed, apiKey,local.protocol,local).catch(() => null);
       if (!now) return false;
       Object.assign(local,now);
       return true;
     };
     const state = await exchange(gatewayUrl,'/worker/control',key,{},stop.signal).catch(() => null);
     if (state?.localPaused || state?.paused) console.log('Сервер на паузе. Настройки — Control.cmd.');
-    await connect({ base: gatewayUrl, key, local, card, signal: stop.signal, health: check });
+    await connect({ base: gatewayUrl, key, local, signal: stop.signal, health: check });
   } finally {
     clearInterval(watch);
     stop.abort();

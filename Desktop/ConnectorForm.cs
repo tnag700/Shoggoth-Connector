@@ -24,7 +24,7 @@ public partial class ConnectorWindow : Window
     private readonly Queue<string> _lines = new();
     private readonly DispatcherTimer _copyFeedback = new() { Interval=TimeSpan.FromSeconds(1.7) };
     private Uri? _enginePage;
-    private DevicePlan? _plan;
+    private ServerInfo? _server;
     private ServerSuggestion? _suggestion;
     private DeviceState? _state;
     private bool _executing, _exiting, _canClose, _rejected;
@@ -268,9 +268,11 @@ public partial class ConnectorWindow : Window
 
     private async Task Inspect()
     {
-        _plan=null;
-        ShowEngine("Укажите адрес сервера");
-        Model.Text="Готовый сервер работает с любым оборудованием.";
+        _server=null;
+        bool configured=_worker.Options.Server.Length>0;
+        ShowEngine(configured ? "Сервер недоступен" : "Укажите адрес сервера");
+        Model.Text=!configured ? "Запустите движок и выберите сервер в настройках." :
+            "Проверьте, что движок запущен и доступен по сохранённому адресу.";
         ModelCount.Text=Context.Text="—";
         ServerNote.Text=_worker.Options.Description;
         ServerNote.Visibility=VisibleIf(ServerNote.Text.Length>0);
@@ -279,27 +281,32 @@ public partial class ConnectorWindow : Window
         if (result.NeedsServer)
         {
             _suggestion=result.Suggestion;
-            if (_suggestion!=null)
+            // An older worker can still be serving an automatically chosen endpoint.
+            // A scan cannot tell which address that worker is actually using.
+            if (_worker.IsRunning)
+            {
+                ShowEngine("Подключение прежней версии");
+                Model.Text="После отключения выберите адрес и модели в настройках.";
+            }
+            else if (_suggestion!=null)
             {
                 ShowEngine(_suggestion.Engine,_suggestion.Address);
-                Model.Text="В настройках выберите модели для публикации.";
+                Model.Text="Проверьте адрес и выберите модели в настройках.";
                 ModelCount.Text=_suggestion.Models.Length.ToString();
             }
             return;
         }
-        _plan=result;
-        bool found=_plan.Origin.Length>0;
-        ShowEngine(found ? _plan.Engine : "Автоустановка · "+_plan.Engine,_plan.Origin);
-        Model.Text=found ? string.Join(", ",_plan.Models) : _plan.Model+" · "+_plan.Gpu;
-        ModelCount.Text=found ? _plan.Models.Length.ToString() : "1";
-        Context.Text=_plan.Context.ToString("N0");
-        Log(_plan.Origin.Length>0 ? "Найден сервер "+_plan.Origin : "Подобран профиль "+_plan.Engine);
+        _server=result;
+        ShowEngine(result.Engine,result.Origin);
+        Model.Text=string.Join(", ",result.Models);
+        ModelCount.Text=result.Models.Length.ToString();
+        Context.Text=result.Context.ToString("N0");
+        Log("Найден сервер "+result.Origin);
     }
 
     private async Task Poll()
     {
         if (!_worker.Registered || _rejected) return;
-        bool wasOnline=_state?.Online==true;
         try
         {
             _state=await _worker.Control();
@@ -317,9 +324,6 @@ public partial class ConnectorWindow : Window
             _state=null;
             Notify("Нет связи со шлюзом. Повторяем подключение.");
         }
-        // A newly installed engine only has an address after it starts serving.
-        if (!wasOnline && _state?.Online==true && _worker.IsRunning && _plan?.Origin.Length==0)
-            await Inspect();
     }
 
     private void RenderState()
@@ -330,9 +334,9 @@ public partial class ConnectorWindow : Window
         bool online=running && _state?.Online==true;
         bool pending=_state?.Trust=="blocked";
         bool paused=_state is { LocalPaused:true } or { Paused:true };
-        bool ready=_plan is not null;
+        bool ready=_server is not null;
         bool busy=_state?.Busy==true;
-        string status=!ready?"Нужна настройка":!registered?"Нужна привязка":!running?"Отключено":!online?
+        string status=!ready && !running?"Нужна настройка":!registered?"Нужна привязка":!running?"Отключено":!online?
             "Подключение":pending?"Ждём допуска":paused?"Пауза":busy?"Занят":"На связи";
         StateText.Text="●  "+status;
         _tray.Text="Shoggoth · "+status;
@@ -349,33 +353,27 @@ public partial class ConnectorWindow : Window
         _toggle.Enabled=Available.IsEnabled=Queue.IsEnabled=registered && _state!=null;
         _toggle.Text=_state?.LocalPaused==true ? "Возобновить приём" : "Приостановить приём";
         if (_workers.Count>1) _toggle.Text+=" · "+(_state?.Id ?? "выбранный сервер");
-        Seats.Text=(_state?.Phantom ?? _plan?.Queue ?? 0).ToString();
+        Seats.Text=(_state?.Phantom ?? _server?.Queue ?? 0).ToString();
         PauseHint.Text=_state?.Paused==true?"Администратор приостановил выдачу задач.":
             _state?.LocalPaused==true?"Новые задачи не поступают. Настройка сохранена.":"На паузе текущий ответ завершится.";
         QueueHint.Text=_state?.NoQueue==true?"Ожидание отключено для этого сервера.":
-            _plan?.Queue==0?"Поддержка очереди не подтверждена.":"Ожидание на шлюзе. Одна генерация за раз.";
-        ConnectButton.Content=running ? "Отключиться" : _plan?.Origin.Length==0 && _worker.Options.Server.Length==0 ? "Установить и подключить" : "Подключиться";
-        Activity.Text=!running?"Сервер отключён":!online?"Ожидаем подключения":pending?"Администратор должен разрешить генерацию для этого сервера.":paused?
+            _server?.Queue==0?"Поддержка очереди не подтверждена.":"Ожидание на шлюзе. Одна генерация за раз.";
+        ConnectButton.Content=running ? "Отключиться" : "Подключиться";
+        Activity.Text=!running?"Отключено от шлюза":!online?"Ожидаем подключения":pending?"Администратор должен разрешить генерацию для этого сервера.":paused?
             (_state!.InFlight?"Завершаем текущий ответ":"Новые запросы приостановлены"):
             busy?"Идёт генерация":"Готов принимать запросы";
         Progress.Visibility=VisibleIf(running && !online);
-        if (!running && _plan?.Origin.Length==0)
-            Detail.Text=_worker.Options.Server.Length==0 ? $"Для установки потребуется {_plan.Disk} ГБ на диске и {_plan.Ram} ГБ ОЗУ." : "Проверьте порт и ключ локального сервера.";
+        if (!running && !ready)
+            Detail.Text=_worker.Options.Server.Length==0 ? "Выберите адрес и модели в настройках." : "Проверьте адрес и ключ API.";
         else if (online || !running)
             Detail.Text=_state?.Id is string id ? "ID сервера · "+id : "Подключение через HTTPS";
     }
 
     private void Start()
     {
-        if (_exiting || _plan is null || _worker.IsRunning) return;
-        if (_plan.Origin.Length==0)
-        {
-            if (_worker.Options.Server.Length!=0) throw new InvalidOperationException("Не найден настроенный сервер. Проверьте порт и ключ.");
-            if(MessageBox.Show(this,$"Установить {_plan.Engine} и скачать {_plan.Model}?\nНужно до {_plan.Disk} ГБ свободного места. После установки сервер начнёт принимать задачи.",
-                "Установка модели",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes) return;
-        }
-        EnsureUnique(_worker,_plan.Origin);
-        _worker.Start(_plan);
+        if (_exiting || _server is null || _worker.IsRunning) return;
+        EnsureUnique(_worker,_server.Origin);
+        _worker.Start(_server);
         Log("Запускаем коннектор…");
     }
 
@@ -403,7 +401,12 @@ public partial class ConnectorWindow : Window
     });
     private async void ScanClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{await Inspect();await Poll();});
     private async void ConnectionClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{
-        if(_worker.IsRunning) {await _worker.Stop();Log("Коннектор остановлен");}
+        if (_worker.IsRunning)
+        {
+            await _worker.Stop();
+            Log("Коннектор остановлен");
+            if (_worker.Options.Server.Length==0) await Inspect();
+        }
         else {await Inspect();Start();}
         await Poll();
     });
@@ -520,7 +523,7 @@ public partial class ConnectorWindow : Window
         EngineKey.Clear();
         SwitchPage(Overview);
         Log("Настройки сохранены");
-        if (changed || _plan==null) await Inspect();
+        if (changed || _server==null) await Inspect();
         if (!_worker.Registered && _account.SignedIn && !_rejected)
         {
             await _worker.Attach(_account);
@@ -532,7 +535,7 @@ public partial class ConnectorWindow : Window
     private async void OverviewClick(object sender,RoutedEventArgs e)
     {
         if (_executing) return;
-        if (_worker.NeedsAddress || _plan==null)
+        if (_worker.NeedsAddress || _server==null)
             await Execute(()=>SelectServer(_worker.NeedsAddress ? Primary : _worker,false));
         else SwitchPage(Overview);
     }

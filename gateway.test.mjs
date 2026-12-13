@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync,writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
@@ -10,8 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { gateway } from './server.mjs';
 import { secret, credentials, digest } from './access.mjs';
 import { connect } from './connector.mjs';
-import { profile, detectQueue, inspect, serverAddress, catalog } from './profiles.mjs';
-import { strataArgs } from './install.mjs';
+import { detectQueue, inspect, serverAddress, catalog } from './profiles.mjs';
 
 const info = { gpu:'RTX 5070 Ti', vramMiB:16303, context:65536, model:'qwen4', engine:'Basalt' };
 const chat = { model: info.model, messages:[{role:'user',content:'ping'}] };
@@ -45,20 +44,25 @@ async function setup(t, options = {}) {
   return { base, api, gpu, keys, call, slots, admin };
 }
 
-test('Выбор профиля по фактической памяти, архитектуре и модели', () => {
-  const plan = (gpu, sm, vramMiB) => profile({gpu,sm,vramMiB});
-  assert.equal(plan('NVIDIA GeForce RTX 5070 Ti',12,16303).engine,'Basalt');
-  assert.equal(plan('RTX 5090',12,32600).engine,'Basalt');
-  assert.equal(plan('RTX 3090',8.6,24576).engine,'Seppia');
-  assert.equal(plan('RTX 4090',8.9,24450).engine,'Seppia');
-  assert.equal(plan('RTX 4080',8.9,16376).engine,'Strata');
-  assert.equal(plan('RTX 5070',12,12287).quant,'UD-Q3_K_XL');
-  assert.equal(plan('RTX 3060 Ti',8.6,8064).quant,'UD-Q2_K_XL');
-  assert.throws(() => plan('RTX 2060',7.5,6144));
-  for (const p of [plan('RTX 3060',8.6,12000),plan('RTX 4080',8.9,16376)]) {
-    const args = strataArgs(p.engine, {index:0}, p, 'D:/foo');
-    assert.ok(args.includes('--yes') && args.includes(p.quant));
-    assert.ok(args.includes('local') || args.includes('127.0.0.1'));
+test('Без адреса даже старое согласие на установку не запускает коннектор и не меняет привязку',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'connector-upgrade-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const env={SystemRoot:process.env.SystemRoot,PATH:dir,LOCALAPPDATA:dir,GPU_INSTALL:'Basalt/NVFP4'};
+  const storage=join(dir,'ShoggothGateway','private');
+  mkdirSync(storage,{recursive:true});
+  writeFileSync(join(storage,'approved-Basalt-NVFP4'),'');
+  const device=join(storage,'device.dpapi');
+  writeFileSync(device,'unchanged');
+  for (const action of ['desktop','start','reset']) {
+    const child=spawn(process.execPath,['connector.mjs',action],{env,windowsHide:true});
+    let stderr='';
+    child.stderr.on('data',part=>stderr+=part);
+    child.stdin.end();
+    const [exit]=await once(child,'close');
+    assert.equal(exit,1);
+    assert.match(stderr,/Укажите адрес/);
+    assert.equal(readFileSync(device,'utf8'),'unchanged');
+    assert.equal(existsSync(join(storage,'running.pid')),false);
   }
 });
 
@@ -175,7 +179,7 @@ test('Метрики Strata подтверждают очередь без пр�
       res.end('llamacpp:requests_processing 1\n'+gauge+'\n');
     }else res.end(JSON.stringify(routes[req.url]));
   }));
-  const check=()=>inspect(new URL(url).port,{context:65536,engine:'Strata'},'qwen4');
+  const check=()=>inspect(new URL(url).port,'qwen4',undefined,'openai');
   const local=await check();
   assert.equal(local.busy,true);
   assert.equal(local.queue.limit,2);
@@ -315,7 +319,7 @@ test('Коннектор передаёт поток, вызовы инстру�
     res.end('data: [DONE]\n\n');
   }));
   const stop = new AbortController();
-  const worker=connect({base,key:gpu,card:info,local:{...info,origin,headers:{Authorization:'Bearer local-only'}},
+  const worker=connect({base,key:gpu,local:{...info,origin,headers:{Authorization:'Bearer local-only'}},
     signal:stop.signal,log:()=>{}});
   try {
     for(let i=0;i<30 && !(await slots()).length;i++) await sleep(10);
@@ -355,8 +359,8 @@ test('Готовый сервер без NVIDIA. Выбор нескольких
   for(const s of ['http://name:secret@localhost','ftp://localhost','https://server/?token=key','https://server/#secret','99999'])
     assert.throws(()=>serverAddress(s));
   assert.deepEqual((await catalog(addr,'engine-only')).map(m=>m.id),['a','org/b','private']);
-  await assert.rejects(inspect(addr,null,undefined,'engine-only'),/Выберите/);
-  const local=await inspect(addr,null,['a','org/b'],'engine-only');
+  await assert.rejects(inspect(addr,undefined,'engine-only'),/Выберите/);
+  const local=await inspect(addr,['a','org/b'],'engine-only');
   local.description='AMD · тестовый сервер';
   const stop=new AbortController();
   const worker=connect({base,key:gpu,local,signal:stop.signal,log:()=>{}});
@@ -436,10 +440,10 @@ test('Диагностика готового сервера работает б
   assert.deepEqual(JSON.parse(await run('catalog')),{protocol:'openai',models:['rx-test']});
   assert.match(await run('plan'),/rx-test/);
   if(process.platform==='win32'){
-    const plan=JSON.parse(await run('info'));
-    assert.equal(plan.gpu,'');
-    assert.equal(plan.model,'rx-test');
-    assert.equal(plan.context,32768);
-    assert.equal(plan.disk,0);
+    const server=JSON.parse(await run('info'));
+    assert.deepEqual(server.models,['rx-test']);
+    assert.equal(server.context,32768);
+    assert.equal(server.origin,url);
+    for (const field of ['gpu','memory','free','disk','ram']) assert.ok(!(field in server));
   }
 });

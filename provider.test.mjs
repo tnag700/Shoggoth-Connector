@@ -68,7 +68,7 @@ test('Карточка показывает движок по метаданны
   ]) {
     props=metadata;
     owner=ownedBy;
-    const local=await inspect(url+'/llm/v1/',null,undefined,'local-secret','openai');
+    const local=await inspect(url+'/llm/v1/',undefined,'local-secret','openai');
     assert.equal(local.displayEngine,title);
     assert.equal(local.origin,url+'/llm');
     assert.ok(['OpenAI','Basalt'].includes(local.engine));
@@ -87,7 +87,7 @@ test('Ollama. Обнаружение, активный контекст, NDJSON 
     if(url==='/api/chat') return body.stream ? JSON.stringify({message})+'\n'+JSON.stringify({
       done:true,prompt_eval_count:8,eval_count:4}) : {message};
   });
-  const local=await inspect(url,null);
+  const local=await inspect(url);
   assert.equal(local.protocol,'ollama');
   assert.equal(local.displayEngine,'Ollama');
   assert.equal(local.details.server.version,'1.2.3');
@@ -108,7 +108,7 @@ test('Ollama. Сервер эмбеддингов не получает слот
     if(url==='/v1/models') return {data:[{id:'embed:latest'}]};
   });
   await assert.rejects(discover(url),/генерации/);
-  assert.equal(await inspect(url,null,'embed:latest'),null);
+  assert.equal(await inspect(url,'embed:latest'),null);
 });
 
 test('Anthropic. Выбор протокола по авторизации, tool_result и фрагменты SSE',async t=>{
@@ -125,7 +125,7 @@ test('Anthropic. Выбор протокола по авторизации, tool
     ].map(e=>'event: '+e.type+'\r\ndata: '+JSON.stringify(e)+'\r\n\r\n').join('') :
       {content:[{type:'tool_use',id:'two',name:'weather',input:{a:1}}],stop_reason:'tool_use'};
   });
-  const local=await inspect(url,null,undefined,'client-secret');
+  const local=await inspect(url,undefined,'client-secret');
   assert.equal(local.protocol,'anthropic');
   assert.equal(local.displayEngine,'Anthropic Messages');
   assert.equal(local.context,100000);
@@ -145,7 +145,7 @@ test('Ручной выбор не делает чужих проб, метад�
       system:'secret',version:'C:\\secret',model_alias:'/home/secret'};
     if(url==='/slots') return [{is_processing:false,prompt:'secret'}];
   });
-  const local=await inspect(url,null,undefined,undefined,'openai');
+  const local=await inspect(url,undefined,undefined,'openai');
   assert.equal(local.details.server.default_generation_settings.temperature,0.7);
   assert.equal(local.context,32768);
   assert.ok(!JSON.stringify(local.details).includes('secret'));

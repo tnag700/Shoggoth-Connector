@@ -22,7 +22,7 @@ if($certificate) {
     if ((Get-AuthenticodeSignature -FilePath $exe).SignerCertificate.Thumbprint -ne $Thumbprint) {throw 'Executable signing failed'}
 }
 $node = (Get-Command node.exe).Source
-$files = @('Start.cmd','Stop.cmd','Plan.cmd','Control.cmd','Toggle.cmd','QUICKSTART.txt','connector.mjs','profiles.mjs','providers.mjs','metadata.mjs','chat.mjs','install.mjs')
+$files = @('Start.cmd','Stop.cmd','Plan.cmd','Control.cmd','Toggle.cmd','QUICKSTART.txt','connector.mjs','profiles.mjs','providers.mjs','metadata.mjs','chat.mjs')
 foreach ($file in $files) {
     Copy-Item -LiteralPath $file -Destination $stage
 }
