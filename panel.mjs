@@ -83,6 +83,8 @@ async function api(body) {
     el('authError').textContent='Сеанс завершён. Войдите заново.';
     throw Error('Проверьте ключ администратора.');
   }
+  if (r.status===409 && body?.accountId)
+    throw Error('Этот логин уже зарегистрирован заново. Закройте окно и проверьте список участников.');
   if (!r.ok) throw Error(r.status===404 ? 'Запись больше не существует.' : 'Ошибка шлюза · HTTP '+r.status);
   return r.json();
 }
@@ -194,13 +196,33 @@ function invitationRow(invite) {
   return group('item',group('',node('b','ID · '+id),node('small','До '+date(invite.until))),
     button('Отозвать',null,()=>revoke(invite.id,id),'danger'));
 }
+function deleteMember(a) {
+  const confirm=node('input');
+  confirm.id='confirm-login';
+  confirm.autocomplete='off';
+  confirm.autocapitalize='none';
+  confirm.spellcheck=false;
+  const label=node('label','Для подтверждения введите логин «'+a.name+'»');
+  label.htmlFor=confirm.id;
+  const remove=button('Удалить участника',null,()=>change(
+    {action:'delete_member',name:a.name,accountId:a.accountId,confirm:confirm.value},
+    'Участник '+a.name+' удалён. Логин свободен.'),'danger');
+  remove.disabled=true;
+  confirm.oninput=()=>{remove.disabled=confirm.value!==a.name;};
+  modal('Удалить участника?',
+    node('p','Все сеансы завершатся, ключи серверов будут отозваны. Активные генерации прервутся.'),
+    node('p','Логин освободится для новой регистрации. Записи в журнале сохранятся. Отменить удаление нельзя.'),
+    label,confirm,group('actions',button('Отмена',null,close),remove));
+  confirm.focus();
+}
 function accountRow(a) {
   const label=a.suspended?'Разблокировать':'Заблокировать';
+  const toggle=button(label,null,()=>modal(label+' участника?',node('p',a.suspended?
+    'Участник сможет войти и подключить свои устройства заново.':'Сеансы и ключи устройств будут отозваны. Активные генерации прервутся.'),
+    group('actions',button('Отмена',null,close),button(label,null,()=>change(
+      {action:'suspend',name:a.name,accountId:a.accountId,suspended:!a.suspended},'Настройки участника изменены'),'primary'))));
   return group('item',group('',node('b',a.name),node('small','Устройств: '+a.devices.length+' · '+date(a.created))),
-    button(label,null,()=>modal(label+' участника?',node('p',a.suspended?
-      'Участник сможет войти и подключить свои устройства заново.':'Сеансы и ключи устройств будут отозваны. Активные генерации прервутся.'),
-      group('actions',button('Отмена',null,close),button(label,null,()=>change(
-        {action:'suspend',name:a.name,suspended:!a.suspended},'Настройки участника изменены'),'primary')))));
+    group('actions',toggle,button('Удалить',null,()=>deleteMember(a),'danger')));
 }
 function fill(id,items,render,empty) {
   el(id).replaceChildren(...(items.length?items.map(render):[node('div',empty,'empty')]));

@@ -1,12 +1,15 @@
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { digest, isToken, secret } from './access.mjs';
 
 const derive = promisify(scrypt);
 const username = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
 const validName = name => /^[a-z0-9][a-z0-9_-]{2,31}$/.test(name) && !['admin','administrator','system','con','aux','nul'].includes(name);
+// Each registration gets a fresh salt, including a reused login. Expose only a
+// separate fingerprint so existing profiles need no migration or password data in the UI.
+const accountId = user => digest('member:'+user.salt).slice(0,24);
 const inviteKey = (link,code) => Buffer.from(digest('join:' + link + ':' + code),'hex').toString('base64url');
 
 export function issueInvite(keys) {
@@ -57,6 +60,12 @@ export function accounts({dir,keys,fail}) {
     try { return await derive(password,salt,32,{N:32768,r:8,p,maxmem:48*1024*1024}); }
     finally { deriving--; }
   }
+  function loginTarget(name,salt) {
+    // Password derivation yields to admin requests, including deletion and re-registration.
+    const user=profiles.get(name);
+    if (!user || user.suspended || user.salt!==salt) fail(401,'login_failed');
+    return user;
+  }
   async function signIn(body,register) {
     const name=username(body.name);
     if (!validName(name) || typeof body.password!=='string' || body.password.length<12 || body.password.length>256)
@@ -72,13 +81,14 @@ export function accounts({dir,keys,fail}) {
       if (profiles.has(name) || existsSync(path(name))) fail(409,'name_taken');
       keys.consumeInvite(credential);
       save({name,salt,kdf:2,hash:hash.toString('hex'),created:Date.now(),devices:[],suspended:false});
-    } else if (!previous || profiles.get(name)?.suspended ||
-               !timingSafeEqual(hash,Buffer.from(previous.hash,'hex'))) fail(401,'login_failed');
-    if(upgrade) {
-      const stronger=await passwordHash(body.password,salt);
-      const latest=profiles.get(name);
-      if(latest.suspended) fail(401,'login_failed');
-      save({...latest,kdf:2,hash:stronger.toString('hex')});
+    } else {
+      const user=loginTarget(name,salt);
+      if (!timingSafeEqual(hash,Buffer.from(user.hash,'hex'))) fail(401,'login_failed');
+      if (upgrade) {
+        const stronger=await passwordHash(body.password,salt);
+        const latest=loginTarget(name,salt);
+        save({...latest,kdf:2,hash:stronger.toString('hex')});
+      }
     }
     clean();
     const remember=body.remember===true;
@@ -163,13 +173,15 @@ export function accounts({dir,keys,fail}) {
   }
   function list() {
     const ids=new Set(keys.list());
-    return [...profiles.values()].map(({name,suspended,created,devices})=>({
-      name, suspended, created, devices:devices.filter(d=>ids.has('device-'+d))
+    return [...profiles.values()].map(user=>({
+      name:user.name, accountId:accountId(user), suspended:user.suspended, created:user.created,
+      devices:user.devices.filter(d=>ids.has('device-'+d))
     }));
   }
-  function suspend(name,suspended,revoke) {
+  function suspend(name,suspended,revoke,expectedId) {
     const user=profiles.get(name);
     if (!user || typeof suspended!=='boolean') fail(400,'invalid_account');
+    if (expectedId!==undefined && expectedId!==accountId(user)) fail(409,'account_changed');
     if (suspended) {
       for(const table of [sessions,codes])
         for(const [id,entry] of table) if(entry.name===name) table.delete(id);
@@ -178,5 +190,15 @@ export function accounts({dir,keys,fail}) {
     save({...user,suspended,desktopSessions:suspended ? [] : user.desktopSessions});
     return {ok:true};
   }
-  return {signIn,current,pair,enroll,attach,list,suspend,logout,endSession,desktopSessionsFor};
+  function remove({name,accountId:expectedId,confirm},revoke) {
+    if (typeof name!=='string' || confirm!==name || typeof expectedId!=='string' || !expectedId)
+      fail(400,'confirmation_required');
+    if (!profiles.has(name)) fail(404,'unknown_account');
+    // Persist the suspension first. A failed unlink must not restore sessions on restart.
+    suspend(name,true,revoke,expectedId);
+    unlinkSync(path(name));
+    profiles.delete(name);
+    return {ok:true};
+  }
+  return {signIn,current,pair,enroll,attach,list,suspend,remove,logout,endSession,desktopSessionsFor};
 }

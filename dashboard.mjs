@@ -97,10 +97,13 @@ export function dashboard({dir,keys,workers,pool,send,fail,retire,members}) {
     const invites = rows.filter(r=>r.id.startsWith('invite-') && r.until>Date.now());
     return {devices, invites, accounts:members.list(),models:pool.snapshot().models, time:Date.now()};
   }
+  function revokeDevice(id) {
+    update({action:'revoke',id:'device-'+id});
+  }
   function update(body) {
     if (body.action === 'invite') return issueInvite(keys);
-    if (body.action === 'suspend') return members.suspend(body.name,body.suspended,
-      id=>update({action:'revoke',id:'device-'+id}));
+    if (body.action === 'suspend') return members.suspend(body.name,body.suspended,revokeDevice,body.accountId);
+    if (body.action === 'delete_member') return members.remove(body,revokeDevice);
     if (body.action !== 'settings' && body.action !== 'revoke') fail(400,'invalid_action');
     const id = body.id;
     if (typeof id !== 'string' || !/^(device|invite)-[a-f0-9]{12}$/.test(id) || !keys.list().includes(id))

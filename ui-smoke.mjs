@@ -7,8 +7,10 @@ import assert from 'node:assert/strict';
 import { gatewayUrl,home } from './connector.mjs';
 import { credentials, secret,digest } from './access.mjs';
 import { gateway } from './server.mjs';
+import { issueInvite } from './accounts.mjs';
 
 const live=process.argv.includes('--live');
+const loginName='member-with-long-username-123456';
 const data=mkdtempSync(join(tmpdir(),'shoggoth-panel-'));
 const keys=credentials(data);
 const token=live ? readFileSync(join(home,'private','admin.txt'),'utf8').trim() : secret();
@@ -21,6 +23,9 @@ try {
     await once(server,'listening');
     base='http://127.0.0.1:'+server.address().port;
     keys.grant('admin',token);
+    const signup=await fetch(base+'/account/register',{method:'POST',
+      body:JSON.stringify({...issueInvite(keys),name:loginName,password:secret()})});
+    assert.equal(signup.status,201);
     const gpu=secret();
     keys.grant('device',gpu);
     writeFileSync(join(data,'policy-'+digest(gpu).slice(0,12)+'.json'),JSON.stringify({trust:'trusted'}));
@@ -83,11 +88,37 @@ try {
     await page.waitForSelector('#devices .empty');
     await page.locator('[data-filter=all]').click();
   }
+  const remove=page.locator('#accounts button.danger');
+  assert.equal(await remove.count(),await page.locator('#accounts .item').count());
   for(const [width,height] of [[1360,840],[860,860],[390,920],[320,760]]) {
     await page.setViewportSize({width,height});
     await page.waitForSelector('.grid .badge');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
-    if (!live) await page.screenshot({path:join(tmpdir(),'shoggoth-ui-'+width+'.png'),fullPage:true});
+    if (live) continue;
+    await page.screenshot({path:join(tmpdir(),'shoggoth-ui-'+width+'.png'),fullPage:true});
+    await remove.click();
+    const confirm=page.locator('#confirm-login');
+    const submit=page.locator('dialog .danger');
+    assert.ok(await submit.isDisabled());
+    await confirm.fill('wrong');
+    assert.ok(await submit.isDisabled());
+    await confirm.fill(loginName);
+    assert.ok(await submit.isEnabled());
+    assert.ok(await page.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await page.screenshot({path:join(tmpdir(),'shoggoth-confirm-'+width+'.png')});
+    await page.getByText('Отмена',{exact:true}).click();
+    await remove.waitFor();
+  }
+  if (!live) {
+    await page.getByText('Заблокировать',{exact:true}).click();
+    await page.locator('dialog .primary').click();
+    await page.getByText('Разблокировать',{exact:true}).waitFor();
+    await remove.click();
+    await page.fill('#confirm-login',loginName);
+    await page.locator('dialog .danger').click();
+    await page.waitForSelector('#accounts .empty');
+    await page.locator('summary').click();
+    await page.locator('#events .item').filter({hasText:'admin.delete_member'}).filter({hasText:loginName}).waitFor();
   }
   console.log('Panel:',live?'VPS':'local',await page.locator('#online').innerText(),'online');
   await page.click('#logout');

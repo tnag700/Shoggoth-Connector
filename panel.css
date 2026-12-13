@@ -74,6 +74,9 @@ dialog::backdrop{background:#152a3a66}
 dialog p{margin-top:12px;font-size:14px}
 dialog .actions{margin-top:24px;flex-wrap:wrap}
 dialog .danger{margin-right:auto}
+dialog .danger:disabled{cursor:not-allowed}
+dialog label{overflow-wrap:anywhere}
+#accounts .actions{flex-shrink:0;flex-wrap:wrap}
 #code,#link{font:14px/1.5 Consolas,monospace;overflow-wrap:anywhere;padding:12px;background:#f0f5f6;border-radius:10px;margin:12px 0;user-select:all}
 .people{margin-top:20px}
 #events .item{flex-wrap:wrap;overflow-wrap:anywhere}
@@ -110,6 +113,7 @@ summary{cursor:pointer}
   .grid:not(.headings){grid-template-columns:1fr 1fr;gap:18px;padding:17px}
   .grid>:nth-child(4){display:block}.grid>:nth-child(4):before{content:"Мест в очереди: "}
   .actions:not(dialog .actions){grid-column:1/-1;justify-content:flex-start}
+  #accounts .item{flex-direction:column;align-items:stretch}
   .section-head,.item{padding:16px}.section-head{min-height:0}
   .filters{max-width:100%;overflow:auto}.filters button{font-size:12px;padding:8px 10px}
   .bottom .section-head{flex-direction:row}#signin{padding:25px}nav,main{padding-inline:14px}

@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {once} from 'node:events';
 import {gateway} from './server.mjs';
+import {security} from './security.mjs';
 import {credentials,secret,digest} from './access.mjs';
 
 const info={gpu:'NVIDIA RTX',engine:'Basalt',model:'test',context:8192,vramMiB:16303,queue:{limit:2,reason:'basalt'}};
@@ -120,6 +121,65 @@ test('Снятие допуска прерывает выдачу, журнал 
   assert.ok(events.some(e=>e.action==='admin.settings'));
   const log=readFileSync(join(dir,'security.jsonl'),'utf8');
   for(const s of [token,consumer,device,'audit-canary']) assert.ok(!log.includes(s));
+});
+
+test('Удаление требует подтверждения, отзывает доступ и освобождает логин без потери истории',async t=>{
+  const {call,change,token,device,dir,consumer,primary,keys}=await setup(t);
+  const name='owner',password=secret();
+  const register=async password=>call('/account/register','',{...await change({action:'invite'}),name,password,remember:true});
+  const owner=await register(password);
+  const browser=await call('/account/login','',{name,password});
+  const pending=await call('/account/pair',owner.token,{});
+  const first=secret(),second=secret();
+  const {id}=await call('/account/connect',owner.token,{device:first});
+  await call('/account/connect',owner.token,{device:second});
+  await change({action:'settings',id:'device-'+id,trust:'trusted'});
+  await call('/worker/poll',first,info);
+  const state=()=>call('/admin/state',token);
+  const before=await state();
+  const {accountId}=before.accounts[0];
+  const remove={action:'delete_member',name,accountId,confirm:name};
+  assert.equal((await call('/admin/change',owner.token,remove)).status,401);
+  assert.equal((await change({...remove,confirm:undefined})).status,400);
+  assert.equal((await change({...remove,confirm:'other'})).status,400);
+  assert.equal((await change({...remove,accountId:undefined})).status,400);
+  assert.equal((await call('/worker/control',first,{})).trust,'trusted');
+  assert.equal((await call('/account/devices',browser.token,{})).devices.length,2);
+
+  const generating=call(postChat,consumer,chat);
+  const job=await call('/worker/poll',first,info);
+  assert.ok(job.id);
+  assert.equal((await change(remove)).status,200);
+  assert.equal((await generating).status,503);
+  assert.equal((await change(remove)).status,404);
+  const after=await state();
+  assert.deepEqual(after.accounts,[]);
+  assert.deepEqual(after.devices.map(d=>d.id),[digest(device).slice(0,12)]);
+  assert.deepEqual(after.models,[]);
+  assert.deepEqual(after.events.slice(-before.events.length),before.events);
+  const deletions=after.events.filter(e=>e.action==='admin.delete_member');
+  assert.equal(deletions.length,1);
+  assert.equal(deletions[0].subject,name);
+  assert.equal(deletions[0].actor,digest(primary).slice(0,12));
+  assert.ok(!existsSync(join(dir,'member-'+name+'.json')));
+  assert.ok(!existsSync(join(dir,'policy-'+id+'.json')));
+  for (const key of [first,second]) assert.equal((await call('/worker/control',key,{})).status,401);
+  assert.equal((await call('/worker/control',device,{})).status,200);
+  assert.ok(keys.allowed('consumer',consumer));
+  const history=security(dir,keys,assert.fail).recent;
+  assert.deepEqual(history,after.events.slice().reverse());
+
+  const next=await register(secret());
+  assert.equal(next.status,201);
+  assert.equal((await change(remove)).status,409);
+  assert.equal((await change({action:'suspend',name,accountId,suspended:true})).status,409);
+  assert.equal((await call('/account/login','',{name,password})).status,401);
+  for (const key of [owner.token,browser.token]) assert.equal((await call('/account/devices',key,{})).status,401);
+  assert.equal((await call('/enroll',pending.code,{device:secret()})).status,401);
+  assert.deepEqual((await call('/account/devices',next.token,{})).devices,[]);
+  const journal=readFileSync(join(dir,'security.jsonl'),'utf8');
+  assert.ok(journal.includes(JSON.stringify(deletions[0])));
+  for(const key of [password,owner.token,pending.code,first,second,token]) assert.ok(!journal.includes(key));
 });
 
 test('Шлюз проверяет параметры длины ответа до постановки в очередь',async t=>{

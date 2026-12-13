@@ -107,6 +107,22 @@ test('После новой привязки отозванного устрой
   assert.equal((await post('/account/revoke',{id:first.id},first.token)).status,404);
   assert.equal((await post('/worker/control',{},device)).status,200);
 });
+
+test('Удаление во время проверки пароля не выдаёт сеанс на освобождённый логин',async t=>{
+  const {dir,keys,post,invite}=await fixture(t);
+  const name='race', password=secret();
+  const user=await post('/account/register',{...await invite(),name,password,remember:true});
+  const reopen=()=>accounts({dir,keys,fail:(_,message)=>{throw Error(message)}});
+  const members=reopen();
+  const [profile]=members.list();
+  const signingIn=members.signIn({name,password,remember:true},false);
+  members.remove({...profile,confirm:name},()=>assert.fail('Нет привязанных серверов'));
+  await assert.rejects(signingIn,/login_failed/);
+  const restarted=reopen();
+  assert.deepEqual(restarted.list(),[]);
+  assert.throws(()=>restarted.current(user.token),/login_required/);
+});
+
 test('Вход из приложения переживает перезапуск, сеансы можно завершать по одному',async t=>{
   const {post,invite,dir,keys,admin}=await fixture(t);
   const credentials={name:'desktop',password:secret()};

@@ -217,7 +217,8 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
         const change = await readJson(req,2048);
         auth.current(token);
         const result=panel.update(change);
-        const subject=change.action==='invite'?'':change.action==='suspend'?change.name:result.id||change.id;
+        const memberAction=change.action==='suspend' || change.action==='delete_member';
+        const subject=memberAction ? change.name : change.action==='invite' ? '' : result.id||change.id;
         audit('admin.'+change.action,subject,actor);
         return send(res,200,result);
       }
