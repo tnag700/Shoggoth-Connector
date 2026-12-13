@@ -27,6 +27,78 @@ async function fixture(t) {
   return {dir,admin,keys,post,invite,get};
 }
 
+test('Обзор доступен участнику и допущенному устройству, без выдачи ключа и раскрытия чужих данных',async t=>{
+  const {post,invite,admin}=await fixture(t);
+  const register=async name=>(await post('/account/register',{...await invite(),name,password:secret()})).token;
+  const owner=await register('provider'), viewer=await register('viewer'), device=secret();
+  const {id}=await post('/account/connect',{device},owner);
+  const read=()=>post('/account/overview',{},viewer);
+  const info={model:'one',context:8192,engine:'Basalt',description:'Shared',
+    models:[{id:'one',context:8192},{id:'two',context:4096}],queue:{limit:2,reason:'basalt'},
+    details:{server:{name:'internal-detail'}}};
+  await post('/worker/poll',info,device);
+  assert.equal((await post('/account/overview',{})).status,401);
+  assert.equal((await post('/account/overview',{},device)).status,401);
+  assert.equal((await post('/worker/overview',{},device)).status,403);
+  assert.deepEqual((await read()).servers,[]);
+  await post('/admin/change',{action:'settings',id:'device-'+id,trust:'trusted',alias:'internal-alias'},admin);
+  const view=await read();
+  assert.equal(view.status,200);
+  assert.deepEqual(view.servers,[{id,owner:'provider',engine:'Basalt',description:'Shared',
+    models:info.models,available:true,queueLimit:2,active:null}]);
+  assert.deepEqual(view.queue,[]);
+  assert.deepEqual((await post('/worker/overview',{},device)).servers,view.servers);
+  assert.equal((await post('/account/devices',{},viewer)).hasHarnessKey,false);
+  const key=(await post('/account/harness-key',{},viewer)).key;
+  assert.equal((await post('/account/overview',{},key)).status,401);
+  const chat=model=>post('/v1/chat/completions',{model,messages:[{role:'user',content:'private prompt'}]},key);
+  const work=chat('two');
+  const {id:job}=await post('/worker/poll',info,device);
+  assert.ok(job);
+  const queued=chat('one');
+  let busy;
+  for(let i=0;i<30;i++) {
+    busy=await read();
+    if(busy.queue.length) break;
+    await new Promise(resolve=>setTimeout(resolve,10));
+  }
+  assert.equal(busy.servers.length,1);
+  assert.equal(busy.servers[0].available,false);
+  const active=busy.servers[0].active;
+  assert.ok(Number.isInteger(active.elapsedSeconds) && active.elapsedSeconds>=0);
+  assert.deepEqual(active,{model:'two',elapsedSeconds:active.elapsedSeconds});
+  assert.deepEqual(busy.queue,[{model:'one',elapsedSeconds:busy.queue[0].elapsedSeconds}]);
+  assert.ok(busy.queue[0].elapsedSeconds>=0);
+  for (const hidden of [job,key,owner,device,viewer,'viewer','private prompt','internal-detail','internal-alias'])
+    assert.ok(!JSON.stringify(busy).includes(hidden));
+  await post('/worker/control',{localPaused:true},device);
+  assert.deepEqual((await read()).servers,[]);
+  assert.equal((await queued).status,503);
+  await post('/account/revoke',{id},owner);
+  assert.equal((await work).status,503);
+  assert.equal((await post('/worker/overview',{},device)).status,401);
+  await post('/account/logout',{},viewer);
+  assert.equal((await read()).status,401);
+});
+
+test('Старое устройство без аккаунта не приписывает локальную нагрузку первому запросу шлюза',async t=>{
+  const {post,keys,admin}=await fixture(t);
+  const device=secret();
+  keys.grant('device',device);
+  const {id}=await post('/worker/control',{},device);
+  const settings={action:'settings',id:'device-'+id,trust:'trusted'};
+  await post('/admin/change',settings,admin);
+  const info={model:'qwen4',context:32768,engine:'Basalt',busy:true};
+  await post('/worker/poll',info,device);
+  const read=()=>post('/worker/overview',{},device);
+  assert.deepEqual((await read()).servers,[{id,owner:null,engine:'Basalt',description:'',
+    available:false,active:null,models:[{id:'qwen4',context:32768}],queueLimit:0}]);
+  await post('/admin/change',{...settings,paused:true},admin);
+  assert.deepEqual((await read()).servers,[]);
+  await post('/admin/change',{...settings,trust:'blocked'},admin);
+  assert.equal((await read()).status,403);
+});
+
 test('Ссылка и код образуют одну пару, гонка регистрации не создаёт вторую учётную запись',async t=>{
   const {post,invite,dir,keys}=await fixture(t);
   const a=await invite(),b=await invite();

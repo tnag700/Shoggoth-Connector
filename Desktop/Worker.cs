@@ -32,7 +32,7 @@ internal sealed class Worker : IDisposable
     private readonly string _root = AppContext.BaseDirectory;
     private readonly HttpClient _http = new(new HttpClientHandler {AllowAutoRedirect=false, UseCookies=false})
     {
-        BaseAddress = new Uri(Gateway), Timeout = TimeSpan.FromSeconds(8)
+        BaseAddress = new Uri(Gateway), Timeout = TimeSpan.FromSeconds(8), MaxResponseContentBufferSize=1024*1024
     };
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public string Profile { get; }
@@ -217,17 +217,17 @@ internal sealed class Worker : IDisposable
         if (IsRunning) throw new IOException("Коннектор ещё завершает запрос. Проверьте состояние через несколько секунд.");
     }
 
-    private async Task<HttpResponseMessage> Post(string url,string key,object body)
+    private async Task<HttpResponseMessage> Post(string url,string key,object body,CancellationToken ct=default)
     {
         using var request=new HttpRequestMessage(HttpMethod.Post,url){Content=JsonContent.Create(body)};
         request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",key);
-        var response=await _http.SendAsync(request);
+        var response=await _http.SendAsync(request,ct);
         if (response.IsSuccessStatusCode) return response;
         var status=response.StatusCode;
         response.Dispose();
         if (status==HttpStatusCode.Unauthorized)
             throw new UnauthorizedAccessException(url=="enroll" ? "Код устройства истёк или уже использован." : "Доступ отозван. Войдите в аккаунт и привяжите сервер заново.");
-        throw new HttpRequestException("Шлюз вернул HTTP "+(int)status);
+        throw new HttpRequestException("Шлюз вернул HTTP "+(int)status,null,status);
     }
 
     public async Task Attach(Account account)
@@ -266,6 +266,13 @@ internal sealed class Worker : IDisposable
         using var response=await Post("enroll",code,new {device});
         RequireConfirmation();
         Vault.Store("device",device,_directory);
+    }
+
+    public async Task<GatewayOverview> Overview(CancellationToken ct)
+    {
+        using var response=await Post("worker/overview",DeviceKey,new {},ct);
+        return await response.Content.ReadFromJsonAsync<GatewayOverview>(ct)
+            ?? throw new IOException("Пустой ответ шлюза.");
     }
 
     public async Task<DeviceState> Control(object? patch=null)

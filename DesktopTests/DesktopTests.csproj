@@ -7,6 +7,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Desktop/Account.cs;../Desktop/Vault.cs;../Desktop/Invitation.cs;../Desktop/Worker.cs" />
+    <Compile Include="../Desktop/Account.cs;../Desktop/Vault.cs;../Desktop/Invitation.cs;../Desktop/Worker.cs;../Desktop/GatewayOverview.cs" />
   </ItemGroup>
 </Project>

@@ -164,6 +164,7 @@ public partial class ConnectorWindow
         finally { MemberPassword.Clear(); }
         Registration(false);
         await RefreshAccount();
+        if (_returnToGateway) { SwitchPage(GatewayPage); return; }
         if (_returnToHarness) { SwitchPage(HarnessPage); return; }
         if (_worker.NeedsAddress) { ShowSettings(); return; }
         if (!_worker.Registered) await _worker.Attach(_account);

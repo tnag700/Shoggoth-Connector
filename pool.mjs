@@ -126,5 +126,21 @@ export function scheduler({ workers, send, timeout, waitMs, maxBytes, dispatch }
     });
     return { models, slots };
   }
-  return { admit, advance, snapshot };
+  // One row per server, even when it offers several models. Waiters belong to the pool,
+  // and have no assigned server yet. Never serialize jobs, clients or worker settings.
+  function overview(owners) {
+    const now=Date.now();
+    const elapsed=since=>Math.max(0,Math.floor((now-since)/1000));
+    const servers=active().map(w=>{
+      const {model,context,models,engine,description}=w.info;
+      return {
+        id:w.id,owner:owners.get(w.id) ?? null,engine,description:description ?? '',
+        models:models ?? [{id:model,context}],available:available(w),queueLimit:queueLimit(w),
+        active:w.job ? {model:w.job.model,elapsedSeconds:elapsed(w.lastUsed)} : null
+      };
+    });
+    const queue=waiters.map(job=>({model:job.model,elapsedSeconds:elapsed(job.expires-waitMs)}));
+    return {servers,queue};
+  }
+  return { admit, advance, snapshot, overview };
 }

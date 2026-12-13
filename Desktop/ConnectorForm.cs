@@ -91,6 +91,7 @@ public partial class ConnectorWindow : Window
                 SwitchPage(HarnessPage);
                 await Task.Delay(150);
                 Capture("harness");
+                await PreviewGateway();
                 ShowSettings();
                 await Task.Delay(180);
                 Capture("settings");
@@ -109,6 +110,7 @@ public partial class ConnectorWindow : Window
             else if (!_exiting) _timer.Start();
         };
         _timer.Tick+=(_,_)=>{
+            if (GatewayPage.IsVisible && !_executing && !_exiting) RefreshGateway();
             if(!_executing && !_exiting && _refresh.IsCompleted) _refresh=RefreshState();
             if(!_executing && !_exiting && !_updating && Primary.Options.AutoUpdate && _worker.Registered &&
                !_rejected && _state?.Busy==false && DateTime.UtcNow>=_nextCheck) _=CheckUpdates();
@@ -417,11 +419,15 @@ public partial class ConnectorWindow : Window
 
     private void SwitchPage(StackPanel page)
     {
-        if (page!=AccountPage) _returnToHarness=false;
+        if (page!=AccountPage) _returnToHarness=_returnToGateway=false;
+        Pill.Visibility=VisibleIf(page!=GatewayPage);
         if (page!=HarnessPage) HarnessFeedback.Text="";
         if (page!=SettingsPage) ApplyTheme(Primary.Options.Theme);
         PageScroll.ScrollToTop();
-        foreach(var (panel,button,title) in new[]{(Overview,OverviewNav,"Мой сервер"),(ServersPage,ServersNav,"Мои серверы"),(HarnessPage,HarnessNav,"Подключить Shoggoth"),(AccountPage,AccountNav,"Аккаунт"),(SettingsPage,SettingsNav,"Настройки"),(LogPage,LogNav,"События")})
+        foreach(var (panel,button,title) in new[]{
+            (Overview,OverviewNav,"Мой сервер"),(GatewayPage,GatewayNav,"Шлюз"),
+            (ServersPage,ServersNav,"Мои серверы"),(HarnessPage,HarnessNav,"Подключить Shoggoth"),
+            (AccountPage,AccountNav,"Аккаунт"),(SettingsPage,SettingsNav,"Настройки"),(LogPage,LogNav,"События")})
         {
             bool active=page==panel;
             panel.Visibility=VisibleIf(active);
@@ -559,6 +565,7 @@ public partial class ConnectorWindow : Window
     {
         if(_exiting) return;
         _exiting=true;
+        _poolRequest?.Cancel();
         _timer.Stop();
         _shutdown.Cancel();
         try

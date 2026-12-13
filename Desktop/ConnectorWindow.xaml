@@ -49,13 +49,14 @@
   <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0" Padding="14,25,14,16">
    <DockPanel>
     <StackPanel DockPanel.Dock="Top">
-     <StackPanel Orientation="Horizontal" Margin="7,0,0,32">
+     <StackPanel Orientation="Horizontal" Margin="7,0,0,22">
       <Border Width="37" Height="37" Background="{StaticResource Green}" CornerRadius="10">
        <Path Data="M 0 6 L 11 0 L 22 6 L 11 12 Z M 0 12 L 11 18 L 22 12" Stroke="White" StrokeThickness="2.2" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
       <StackPanel Margin="10,0,0,0"><TextBlock FontWeight="Bold" FontSize="17">Shoggoth</TextBlock><TextBlock Foreground="{DynamicResource Muted}" FontSize="12">Connector</TextBlock></StackPanel>
      </StackPanel>
      <Button x:Name="OverviewNav" Style="{StaticResource Nav}" Click="OverviewClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE80F;</TextBlock><TextBlock>Обзор</TextBlock></StackPanel></Button>
+     <Button x:Name="GatewayNav" Style="{StaticResource Nav}" Click="GatewayClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE753;</TextBlock><TextBlock>Шлюз</TextBlock></StackPanel></Button>
      <Button x:Name="ServersNav" Style="{StaticResource Nav}" Click="ServersClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE968;</TextBlock><TextBlock>Мои серверы</TextBlock></StackPanel></Button>
      <Button x:Name="HarnessNav" Style="{StaticResource Nav}" Click="HarnessClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE71B;</TextBlock><TextBlock>Для Shoggoth</TextBlock></StackPanel></Button>
      <Button x:Name="AccountNav" Style="{StaticResource Nav}" Click="AccountClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE77B;</TextBlock><TextBlock>Аккаунт</TextBlock></StackPanel></Button>
@@ -237,7 +238,7 @@
        <ScrollViewer MaxHeight="155" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Choices"/></ScrollViewer>
        <TextBlock Margin="0,12,0,6">Описание сервера</TextBlock>
        <TextBox x:Name="Description" MaxLength="200" AutomationProperties.Name="Описание сервера"/>
-       <TextBlock Style="{StaticResource Hint}">Описание и параметры моделей видны пользователям шлюза. Не указывайте пароли и ключи. Для платных API расходы несёт владелец ключа.</TextBlock>
+       <TextBlock Style="{StaticResource Hint}">Участники видят логин владельца, описание, модели и загрузку опубликованного сервера. Не указывайте пароли и ключи. Для платных API расходы несёт владелец ключа.</TextBlock>
       </StackPanel></Border>
       <Border Style="{StaticResource Card}"><StackPanel>
         <TextBlock Style="{StaticResource Label}">Оформление</TextBlock>
@@ -255,6 +256,103 @@
         <TextBlock Style="{StaticResource Hint}" Name="UpdateStatus" TextWrapping="Wrap">Установка при следующем запуске приложения.</TextBlock>
         <Button HorizontalAlignment="Left" Margin="0,8,0,0" x:Name="CheckUpdate" Click="CheckClick">Проверить обновления</Button>
       </StackPanel></Border>
+     </StackPanel>
+     <StackPanel x:Name="GatewayPage" Visibility="Collapsed" IsVisibleChanged="GatewayVisibilityChanged">
+      <DockPanel Margin="0,0,0,15">
+       <Button DockPanel.Dock="Right" Name="RefreshPool" Click="RefreshPoolClick" Padding="13,7">Обновить</Button>
+       <TextBlock Name="PoolFreshness" Style="{StaticResource Hint}" Margin="0,0,12,0" VerticalAlignment="Center"/>
+      </DockPanel>
+      <Border Name="PoolMessage" Style="{StaticResource Card}" Visibility="Collapsed">
+       <StackPanel>
+        <TextBlock Name="PoolReason" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        <Button Name="PoolLogin" Style="{StaticResource Primary}" HorizontalAlignment="Left" Margin="0,14,0,0" Click="PoolLoginClick">Войти в аккаунт</Button>
+       </StackPanel>
+      </Border>
+      <StackPanel Name="PoolContent" Visibility="Collapsed">
+       <Border Style="{StaticResource Card}" Padding="18,13">
+        <UniformGrid Columns="3">
+         <StackPanel>
+          <TextBlock Style="{StaticResource Hint}" Margin="0">Свободно серверов</TextBlock>
+          <TextBlock Name="PoolFree" Style="{StaticResource Value}" Foreground="{DynamicResource Accent}"/>
+         </StackPanel>
+         <StackPanel>
+          <TextBlock Style="{StaticResource Hint}" Margin="0">Разных моделей</TextBlock>
+          <TextBlock Name="PoolModels" Style="{StaticResource Value}"/>
+         </StackPanel>
+         <StackPanel>
+          <TextBlock Style="{StaticResource Hint}" Margin="0">Запросов в очереди</TextBlock>
+          <TextBlock Name="PoolWaiting" Style="{StaticResource Value}"/>
+         </StackPanel>
+        </UniformGrid>
+       </Border>
+       <Border Name="QueueCard" Style="{StaticResource Card}" Padding="18,14" Visibility="Collapsed">
+        <StackPanel>
+         <DockPanel>
+          <TextBlock DockPanel.Dock="Right" Foreground="{DynamicResource Muted}" FontSize="13">Ожидание</TextBlock>
+          <TextBlock Style="{StaticResource Label}">Очередь шлюза</TextBlock>
+         </DockPanel>
+         <ItemsControl Name="PoolQueue">
+          <ItemsControl.ItemTemplate><DataTemplate>
+           <DockPanel Margin="0,8,0,0">
+            <TextBlock DockPanel.Dock="Right" Margin="12,0,0,0" Foreground="{DynamicResource WaitingInk}" Text="{Binding Duration}"/>
+            <TextBlock Text="{Binding Model}" TextWrapping="Wrap"/>
+           </DockPanel>
+          </DataTemplate></ItemsControl.ItemTemplate>
+         </ItemsControl>
+        </StackPanel>
+       </Border>
+       <TextBlock Name="PoolEmpty" Style="{StaticResource Hint}" Visibility="Collapsed" Margin="0,0,0,14">Сейчас никто не делится моделями. Серверы появятся здесь автоматически.</TextBlock>
+       <ItemsControl Name="PoolServers">
+        <ItemsControl.ItemTemplate><DataTemplate>
+         <Border Style="{StaticResource Card}" Padding="18,14">
+          <StackPanel>
+           <DockPanel>
+            <Border DockPanel.Dock="Right" Padding="10,5" CornerRadius="12" Margin="12,0,0,0" VerticalAlignment="Center">
+             <Border.Style><Style TargetType="Border">
+              <Setter Property="Background" Value="{DynamicResource Soft}"/>
+              <Setter Property="TextElement.Foreground" Value="{DynamicResource Accent}"/>
+              <Style.Triggers><DataTrigger Binding="{Binding Available}" Value="False">
+               <Setter Property="Background" Value="{DynamicResource Waiting}"/>
+               <Setter Property="TextElement.Foreground" Value="{DynamicResource WaitingInk}"/>
+              </DataTrigger></Style.Triggers>
+             </Style></Border.Style>
+             <TextBlock Text="{Binding Status}" FontSize="13" FontWeight="SemiBold"/>
+            </Border>
+            <StackPanel>
+             <TextBlock Style="{StaticResource Label}" FontSize="17" Text="{Binding OwnerLabel}" TextWrapping="Wrap"/>
+             <WrapPanel Margin="0,3,0,0">
+              <TextBlock Style="{StaticResource Hint}" Margin="0,0,16,0" Text="{Binding ServerLabel}"/>
+              <TextBlock Style="{StaticResource Hint}" Margin="0" Text="{Binding QueueLabel}"/>
+             </WrapPanel>
+            </StackPanel>
+           </DockPanel>
+           <TextBlock Text="{Binding Description}" TextWrapping="Wrap">
+            <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource Hint}">
+             <Setter Property="Margin" Value="0,9,0,0"/>
+             <Style.Triggers><DataTrigger Binding="{Binding Description}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+            </Style></TextBlock.Style>
+           </TextBlock>
+           <Border Height="1" Background="{DynamicResource Line}" Margin="0,12,0,3"/>
+           <ItemsControl ItemsSource="{Binding Models}">
+            <ItemsControl.ItemTemplate><DataTemplate>
+             <DockPanel Margin="0,7,0,0">
+              <TextBlock DockPanel.Dock="Right" Style="{StaticResource Hint}" Margin="14,1,0,0" Text="{Binding ContextLabel}" ToolTip="Максимальный контекст модели"/>
+              <TextBlock Text="{Binding Id}" TextWrapping="Wrap"/>
+             </DockPanel>
+            </DataTemplate></ItemsControl.ItemTemplate>
+           </ItemsControl>
+           <TextBlock Text="{Binding ActiveLabel}" TextWrapping="Wrap" Foreground="{DynamicResource WaitingInk}">
+            <TextBlock.Style><Style TargetType="TextBlock">
+             <Setter Property="Margin" Value="0,8,0,0"/>
+             <Style.Triggers><DataTrigger Binding="{Binding Active}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+            </Style></TextBlock.Style>
+           </TextBlock>
+          </StackPanel>
+         </Border>
+        </DataTemplate></ItemsControl.ItemTemplate>
+       </ItemsControl>
+       <TextBlock Style="{StaticResource Hint}" Margin="0">Показаны серверы, принимающие запросы. Все модели одного сервера делят один слот. Время указано с момента назначения запроса или постановки в очередь.</TextBlock>
+      </StackPanel>
      </StackPanel>
      <StackPanel x:Name="HarnessPage" Visibility="Collapsed">
       <Border Style="{StaticResource Card}"><StackPanel>

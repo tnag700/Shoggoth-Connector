@@ -206,6 +206,14 @@ export function accounts({dir,keys,fail}) {
     keys.grant('device',device);
     return {id};
   }
+  // Only used to label live, shared servers. Avoid returning profiles or reading key files on every refresh.
+  function deviceOwners() {
+    const owners=new Map();
+    for (const user of profiles.values()) {
+      if (!user.suspended) for (const id of user.devices) owners.set(id,user.name);
+    }
+    return owners;
+  }
   function list() {
     const ids=new Set(keys.list());
     return [...profiles.values()].map(user=>({
@@ -237,5 +245,5 @@ export function accounts({dir,keys,fail}) {
     return {ok:true};
   }
   return {signIn,current,pair,enroll,attach,list,suspend,remove,logout,endSession,desktopSessionsFor,
-    allowsHarness,harnessKey,revokeHarnessKey};
+    allowsHarness,harnessKey,revokeHarnessKey,deviceOwners};
 }

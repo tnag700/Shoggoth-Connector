@@ -233,6 +233,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
         return send(res,registering ? 201 : 200,session);
       }
       const user=members.current(token);
+      if (route==='/account/overview') return send(res,200,pool.overview(members.deviceOwners()));
       if (route==='/account/logout') {
         members.logout(token);
         return send(res,200,{ok:true});
@@ -279,6 +280,12 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     if (route.startsWith('/worker/')) {
       if (!keys.allowed('device', token)) fail(401, 'unauthorized');
       const id = digest(token).slice(0,12);
+      if (post && route==='/worker/overview') {
+        await readJson(req,2048);
+        if (!keys.allowed('device',token)) fail(401,'unauthorized');
+        if (panel.settings(id).trust!=='trusted') fail(403,'not_trusted');
+        return send(res,200,pool.overview(members.deviceOwners()));
+      }
       if (post && (route === '/worker/control' || route === '/worker/poll')) {
         const info = await readJson(req,route === '/worker/poll' ? 80 * 1024 : 2048);
         if (!keys.allowed('device',token)) fail(401,'unauthorized');

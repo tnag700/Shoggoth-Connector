@@ -6,6 +6,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace ShoggothConnector;
@@ -40,7 +41,7 @@ internal sealed class Account : IDisposable
         _token=Vault.Load("account",_directory);
     }
 
-    private async Task<T> Post<T>(string route,object body,bool authenticated=true) where T:class
+    private async Task<T> Post<T>(string route,object body,bool authenticated=true,CancellationToken ct=default) where T:class
     {
         using var request=new HttpRequestMessage(HttpMethod.Post,route) {Content=JsonContent.Create(body)};
         if (authenticated)
@@ -48,7 +49,8 @@ internal sealed class Account : IDisposable
             if (!HasSession) throw new InvalidOperationException("Войдите в аккаунт.");
             request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",_token);
         }
-        using var response=await _http.SendAsync(request);
+        using var response=await _http.SendAsync(request,ct);
+        ct.ThrowIfCancellationRequested();
         if (!response.IsSuccessStatusCode)
         {
             if (authenticated && response.StatusCode==HttpStatusCode.Unauthorized)
@@ -68,6 +70,7 @@ internal sealed class Account : IDisposable
                 "session_limit"=>"Войдите без запоминания и завершите ненужные сеансы.",
                 "already_enrolled"=>"Этот сервер уже привязан к другому аккаунту.",
                 "unknown_session"=>"Сеанс уже завершён. Обновите список.",
+                "unknown_account_route" when route=="overview"=>"Этот шлюз ещё не поддерживает обзор. Нужна версия 1.6 или новее.",
                 _=>"Шлюз не принял запрос (HTTP "+(int)response.StatusCode+"). Обновите список или повторите попытку."
             });
         }
@@ -117,6 +120,7 @@ internal sealed class Account : IDisposable
         HasHarnessKey=false;
     }
 
+    public Task<GatewayOverview> Overview(CancellationToken ct) => Post<GatewayOverview>("overview",new {},ct:ct);
     public Task Attach(string device) => Post<object>("connect",new {device});
     public Task Revoke(string id) => Post<object>("revoke",new {id});
     public Task EndSession(string id) => Post<object>("end-session",new {id});

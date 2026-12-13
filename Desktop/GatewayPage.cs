@@ -1,0 +1,132 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+
+namespace ShoggothConnector;
+
+public partial class ConnectorWindow
+{
+    private bool _returnToGateway;
+    private CancellationTokenSource? _poolRequest;
+
+    private void GatewayClick(object sender,RoutedEventArgs e)
+    {
+        if (!_executing) SwitchPage(GatewayPage);
+    }
+
+    private void PoolLoginClick(object sender,RoutedEventArgs e)
+    {
+        if (_executing) return;
+        SwitchPage(AccountPage);
+        _returnToGateway=true;
+        MemberName.Focus();
+    }
+
+    private void RefreshPoolClick(object sender,RoutedEventArgs e) => RefreshGateway();
+
+    private void GatewayVisibilityChanged(object sender,DependencyPropertyChangedEventArgs e)
+    {
+        if (_preview || _exiting) return;
+        if (GatewayPage.IsVisible)
+        {
+            RefreshGateway();
+            return;
+        }
+        // A response from a previous visit must not repopulate the view after logout or a profile change.
+        _poolRequest?.Cancel();
+        _poolRequest=null;
+        PoolServers.ItemsSource=PoolQueue.ItemsSource=null;
+        PoolContent.Visibility=PoolMessage.Visibility=Visibility.Collapsed;
+    }
+
+    private void ShowPoolMessage(string text,bool signIn=false)
+    {
+        PoolFreshness.Text=signIn ? "Доступ к шлюзу" : "Нет актуальных данных · повторяем каждые 4 с";
+        PoolContent.Visibility=Visibility.Collapsed;
+        PoolServers.ItemsSource=PoolQueue.ItemsSource=null;
+        PoolReason.Text=text;
+        PoolLogin.Visibility=VisibleIf(signIn);
+        PoolMessage.Visibility=Visibility.Visible;
+    }
+
+    private async void RefreshGateway()
+    {
+        if (_poolRequest!=null || _exiting || !GatewayPage.IsVisible) return;
+        if (!_account.HasSession && !_worker.Registered)
+        {
+            ShowPoolMessage("Войдите, чтобы видеть серверы и очередь. Подключать свой сервер не требуется.",true);
+            return;
+        }
+        using var request=new CancellationTokenSource();
+        _poolRequest=request;
+        RefreshPool.IsEnabled=false;
+        if (PoolContent.Visibility!=Visibility.Visible) PoolFreshness.Text="Получаем данные шлюза…";
+        try
+        {
+            var snapshot=_account.HasSession
+                ? await _account.Overview(request.Token)
+                : await _worker.Overview(request.Token);
+            if (!request.IsCancellationRequested) ShowPool(snapshot);
+        }
+        catch (Exception ex)
+        {
+            if (request.IsCancellationRequested) return;
+            if (ex is UnauthorizedAccessException or HttpRequestException { StatusCode:HttpStatusCode.Forbidden })
+            {
+                RenderAccount();
+                ShowPoolMessage("Для просмотра нужен вход в аккаунт или допущенный администратором сервер.",true);
+            }
+            else if (ex is InvalidOperationException or InvalidDataException)
+                ShowPoolMessage(ex.Message);
+            else if (ex is HttpRequestException {StatusCode:HttpStatusCode.NotFound})
+                ShowPoolMessage("Этот шлюз ещё не поддерживает обзор. Нужна версия 1.6 или новее.");
+            else ShowPoolMessage("Не удалось получить состояние шлюза. Проверьте подключение к сети.");
+        }
+        finally
+        {
+            if (_poolRequest==request)
+            {
+                _poolRequest=null;
+                RefreshPool.IsEnabled=true;
+            }
+        }
+    }
+
+    private void ShowPool(GatewayOverview snapshot)
+    {
+        snapshot.Validate();
+        PoolFreshness.Text="Обновлено в "+DateTime.Now.ToString("HH:mm:ss")+"  ·  каждые 4 с";
+        PoolMessage.Visibility=Visibility.Collapsed;
+        PoolContent.Visibility=Visibility.Visible;
+        PoolFree.Text=$"{snapshot.Free} из {snapshot.Servers.Length}";
+        PoolModels.Text=snapshot.ModelCount.ToString();
+        PoolWaiting.Text=snapshot.Queue.Length.ToString();
+        PoolEmpty.Visibility=VisibleIf(snapshot.Servers.Length==0);
+        QueueCard.Visibility=VisibleIf(snapshot.Queue.Length>0);
+        PoolQueue.ItemsSource=snapshot.Queue;
+        var localIds=_workers.Where(w=>w.Registered).Select(w=>w.DeviceId).ToHashSet();
+        PoolServers.ItemsSource=snapshot.Servers.Select(s=>localIds.Contains(s.Id) ? s with {IsLocal=true} : s).ToArray();
+    }
+
+    private async Task PreviewGateway()
+    {
+        SwitchPage(GatewayPage);
+        ShowPool(new GatewayOverview([
+            new("0123456789ab","north","Basalt","Для задач с длинным контекстом.",
+                [new("qwen4-35b-a3b-nvfp4",500000)],true,2,null),
+            new("abcdef123456","river","Ollama","",
+                [new("qwen4:35b",65536),new("inkling-2-mini",32768)],false,1,new("inkling-2-mini",72))
+        ],[new("qwen4:35b",9)]));
+        foreach (var theme in new[]{"light","dark"})
+        {
+            ApplyTheme(theme);
+            await Task.Delay(150);
+            Capture("gateway-"+theme);
+        }
+    }
+}

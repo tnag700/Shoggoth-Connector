@@ -36,6 +36,28 @@ async Task<HttpStatusCode> Capacity(string key)
     return response.StatusCode;
 }
 Check(!account.HasHarnessKey,"Ключ появился без команды пользователя");
+var empty=await account.Overview(CancellationToken.None);
+empty.Validate();
+Check(empty.Servers.Length==0 && empty.Queue.Length==0 && !account.HasHarnessKey,"Неверный пустой обзор");
+try
+{
+    await account.Overview(new CancellationToken(true));
+    throw new Exception("Отмена обновления не сработала");
+}
+catch (OperationCanceledException) { }
+var multi=new GatewayOverview([
+    new("abcdef123456",null,"Basalt","",[new("a",4096),new("b",8192)],false,2,new("b",73)),
+    new("fedcba654321","user","OpenAI","",[new("a",2048)],true,0,null)
+],[new("a",7)]);
+multi.Validate();
+Check(multi.ModelCount==2 && multi.Free==1 && multi.Servers[0].Active!.Duration=="01:13" &&
+    multi.Queue[0].Duration=="00:07","Неверные счётчики или время запроса");
+try
+{
+    (multi with {Servers=[multi.Servers[0] with {Id="short"}]}).Validate();
+    throw new Exception("Принят некорректный ответ шлюза");
+}
+catch (InvalidDataException) { }
 var originalKey=await account.GetHarnessKey();
 Check(account.HasHarnessKey && await Capacity(originalKey)==HttpStatusCode.OK,"Не удалось получить слоты шлюза");
 using (var reopened=new Account(directory,new LocalGateway(url)))
@@ -83,12 +105,30 @@ try
     var devices=(await account.Refresh()).Devices;
     Check(devices.Length==2 && first.DeviceId!=second.DeviceId,"Ключи серверов совпали");
     await WaitFor(async ()=> (await account.Refresh()).Devices.All(d=>d.Online));
+    Check((await account.Overview(CancellationToken.None)).Servers.Length==0,"В обзоре видны недопущенные серверы");
+    using var login=new HttpRequestMessage(HttpMethod.Post,"admin/login"){Content=JsonContent.Create(new {})};
+    login.Headers.Authorization=new("Bearer",args[5]);
+    using var loginResponse=await http.SendAsync(login);
+    var session=(await loginResponse.Content.ReadFromJsonAsync<AdminSession>())!.Token;
+    foreach(var device in devices)
+    {
+        using var approve=new HttpRequestMessage(HttpMethod.Post,"admin/change"){
+            Content=JsonContent.Create(new {action="settings",id="device-"+device.Id,trust="trusted"})};
+        approve.Headers.Authorization=new("Bearer",session);
+        using var approved=await http.SendAsync(approve);
+        approved.EnsureSuccessStatusCode();
+    }
+    var overview=await account.Overview(CancellationToken.None);
+    overview.Validate();
+    Check(overview.Servers.Length==2 && overview.Servers.All(s=>s.Owner=="contributor") &&
+        overview.ModelCount==2 && overview.Free==2,"Обзор двух серверов");
     using var pause=new HttpRequestMessage(HttpMethod.Post,"worker/control"){Content=JsonContent.Create(new {localPaused=true})};
     pause.Headers.Authorization=new("Bearer",first.DeviceKey);
     using var response=await http.SendAsync(pause);
     response.EnsureSuccessStatusCode();
     var paused=await response.Content.ReadFromJsonAsync<DeviceState>();
     Check(paused!.LocalPaused,"Не удалось поставить на паузу");
+    Check((await account.Overview(CancellationToken.None)).Servers.Single().Id==second.DeviceId,"Пауза не отражена в обзоре");
     using var checkSecond=new HttpRequestMessage(HttpMethod.Post,"worker/control"){Content=JsonContent.Create(new {})};
     checkSecond.Headers.Authorization=new("Bearer",second.DeviceKey);
     using var secondResponse=await http.SendAsync(checkSecond);
@@ -121,6 +161,8 @@ static async Task WaitFor(Func<Task<bool>> condition)
     for (int i=0;i<90;i++) { if (await condition()) return; await Task.Delay(150); }
     throw new TimeoutException("Оба сервера не подключились");
 }
+
+sealed record AdminSession(string Token);
 
 sealed class LocalGateway(Uri origin) : DelegatingHandler(new HttpClientHandler {AllowAutoRedirect=false})
 {
