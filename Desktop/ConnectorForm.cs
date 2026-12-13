@@ -107,6 +107,9 @@ public partial class ConnectorWindow : Window
                 SwitchPage(HarnessPage);
                 await Task.Delay(150);
                 Capture("harness");
+                SwitchPage(OpenCodePage);
+                await Task.Delay(150);
+                Capture("opencode");
                 await PreviewGateway();
                 ShowConnection();
                 await Task.Delay(180);
@@ -193,7 +196,7 @@ public partial class ConnectorWindow : Window
     {
         if(_executing || _exiting) return;
         _executing=true;
-        AccountPage.IsEnabled=HarnessPage.IsEnabled=ServerList.IsEnabled=BindButton.IsEnabled=false;
+        AccountPage.IsEnabled=HarnessPage.IsEnabled=OpenCodePage.IsEnabled=ServerList.IsEnabled=BindButton.IsEnabled=false;
         Notify("");
         DiscoverButton.IsEnabled=SaveButton.IsEnabled=SaveAppButton.IsEnabled=false;
         ScanButton.IsEnabled=ConnectButton.IsEnabled=PairButton.IsEnabled=false;
@@ -209,7 +212,7 @@ public partial class ConnectorWindow : Window
         finally
         {
             _executing=false;
-            AccountPage.IsEnabled=HarnessPage.IsEnabled=ServerList.IsEnabled=BindButton.IsEnabled=true;
+            AccountPage.IsEnabled=HarnessPage.IsEnabled=OpenCodePage.IsEnabled=ServerList.IsEnabled=BindButton.IsEnabled=true;
             SaveButton.IsEnabled=SaveAppButton.IsEnabled=true;
             DiscoverButton.IsEnabled=!string.IsNullOrWhiteSpace(ServerUrl.Text);
             if (!_exiting) RenderState();
@@ -424,13 +427,14 @@ public partial class ConnectorWindow : Window
 
     private void SwitchPage(StackPanel page)
     {
-        if (page!=AccountPage) _returnToHarness=_returnToGateway=false;
+        if (page!=AccountPage) _returnToHarness=_returnToGateway=_returnToOpenCode=false;
         if (page!=HarnessPage) HarnessFeedback.Text="";
         if (page!=AppPage) ApplyTheme(Primary.Options.Theme);
         PageScroll.ScrollToTop();
         foreach(var (panel,button,title) in new[]{
             (Overview,OverviewNav,"Обзор"),(GatewayPage,GatewayNav,"Шлюз"),
             (ServersPage,ServersNav,"Мои подключения"),(HarnessPage,HarnessNav,"Подключить Shoggoth"),
+            (OpenCodePage,OpenCodeNav,"OpenCode"),
             (AccountPage,AccountNav,"Аккаунт"),(AppPage,SettingsNav,"Настройки приложения"),(LogPage,LogNav,"События")})
         {
             bool active=page==panel;

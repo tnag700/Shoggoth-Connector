@@ -106,7 +106,7 @@ internal sealed class Account : IDisposable
         return snapshot;
     }
 
-    // Only the explicit copy action requests a key. Never persist it in the connector.
+    // Only copying the key or explicitly connecting OpenCode may issue a personal key.
     public async Task<string> GetHarnessKey()
     {
         var result=await Post<HarnessAccess>("harness-key",new {});

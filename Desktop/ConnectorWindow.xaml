@@ -94,6 +94,9 @@
      <Button x:Name="HarnessNav"
              ToolTip="Здесь можно скопировать адрес шлюза и личный ключ для QwenShoggoth."
              Style="{StaticResource Nav}" Click="HarnessClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE71B;</TextBlock><TextBlock>Для Shoggoth</TextBlock></StackPanel></Button>
+     <Button x:Name="OpenCodeNav"
+             ToolTip="Добавить Киберколхоз и список доступных моделей в OpenCode на этом компьютере."
+             Style="{StaticResource Nav}" Click="OpenCodeClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE943;</TextBlock><TextBlock>Для OpenCode</TextBlock></StackPanel></Button>
      <Border Height="1" Background="{DynamicResource Line}" Margin="12,10,12,0"/>
      <TextBlock Style="{StaticResource NavGroup}">МОИ ПОДКЛЮЧЕНИЯ</TextBlock>
      <Button x:Name="OverviewNav"
@@ -584,6 +587,28 @@
        <TextBlock Style="{StaticResource Hint}" Margin="0">Показаны серверы, принимающие запросы. Все модели одного сервера делят один слот. Время указано с момента назначения запроса или постановки в очередь.</TextBlock>
       </StackPanel>
      </StackPanel>
+     <StackPanel x:Name="OpenCodePage" Visibility="Collapsed">
+      <Border Style="{StaticResource Card}"><StackPanel>
+       <TextBlock Style="{StaticResource Label}">Киберколхоз  ·  OpenCode 1.x и 2.x</TextBlock>
+       <TextBlock Style="{StaticResource Hint}">Добавим провайдера и модели шлюза в настройки OpenCode на этом ПК. Текущая модель и другие провайдеры сохранятся.</TextBlock>
+       <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0">Личный ключ Shoggoth будет храниться в отдельном файле вашего профиля Windows. Запросы и переданный код увидит участник, который их обработает.</TextBlock>
+       <Button Name="OpenCodeConnect" Style="{StaticResource Primary}" HorizontalAlignment="Left" Margin="0,16,0,0"
+               ToolTip="Получить список моделей и указать адрес шлюза и ссылку на ключ в глобальном файле настроек OpenCode. Повторное нажатие обновит список."
+               Click="OpenCodeConnectClick">Подключить Киберколхоз к OpenCode</Button>
+       <StackPanel>
+        <StackPanel.Style><Style TargetType="StackPanel"><Style.Triggers>
+         <DataTrigger Binding="{Binding Text,ElementName=OpenCodeStatus}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+        </Style.Triggers></Style></StackPanel.Style>
+        <TextBlock Name="OpenCodeStatus" Margin="0,10,0,0" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" AutomationProperties.LiveSetting="Polite"/>
+        <TextBlock Name="OpenCodeModels" Style="{StaticResource Hint}"/>
+       </StackPanel>
+      </StackPanel></Border>
+      <Border Style="{StaticResource Card}"><StackPanel>
+       <TextBlock Style="{StaticResource Label}">Как выбрать модель</TextBlock>
+       <TextBlock Style="{StaticResource Hint}">Перезапустите OpenCode. Откройте список моделей или введите /models в чате и найдите «Киберколхоз» (cyberkolkhoz).</TextBlock>
+       <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0">Если состав пула изменился, обновите список этой же кнопкой. Чтобы отозвать доступ на всех ПК, откройте «Для Shoggoth» → «Отозвать ключ».</TextBlock>
+      </StackPanel></Border>
+     </StackPanel>
      <StackPanel x:Name="HarnessPage" Visibility="Collapsed">
       <Border Style="{StaticResource Card}"><StackPanel>
        <TextBlock Style="{StaticResource Label}">1. Откройте настройки Shoggoth</TextBlock>
@@ -606,7 +631,7 @@
                 ToolTip="Скопировать личный ключ в буфер обмена. При первом обращении шлюз создаст его. Один ключ действует на всех ваших компьютерах."
                 Style="{StaticResource Primary}" Click="CopyHarnessKeyClick">Копировать ключ</Button>
         <Button Name="RevokeHarnessKey"
-                ToolTip="Все копии Shoggoth с этим ключом потеряют доступ к новым запросам через шлюз. После отзыва скопируйте новый ключ и замените старый на каждом ПК."
+                ToolTip="Все копии Shoggoth и OpenCode с этим ключом потеряют доступ к новым запросам. Для восстановления замените ключ в Shoggoth и подключите OpenCode заново."
                 Margin="10,0,0,0" Click="RevokeHarnessKeyClick">Отозвать ключ</Button>
        </WrapPanel>
        <TextBlock x:Name="HarnessFeedback" TextWrapping="Wrap" Foreground="{DynamicResource Accent}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>

@@ -144,6 +144,7 @@ public partial class ConnectorWindow
         if (!_preview && NeedsLogin && AccountPage.Visibility!=Visibility.Visible) SwitchPage(AccountPage);
         else RenderNavigation();
         RenderHarness();
+        RenderOpenCode();
         InviteStart.Visibility=VisibleIf(!_account.HasSession && !Registering);
         if (!_account.HasSession) Welcome.Visibility=Visibility.Collapsed;
         LoginPanel.Visibility=VisibleIf(!_account.HasSession);
@@ -257,6 +258,7 @@ public partial class ConnectorWindow
         await RefreshAccount();
         if (_returnToGateway) { SwitchPage(GatewayPage); return; }
         if (_returnToHarness) { SwitchPage(HarnessPage); return; }
+        if (_returnToOpenCode) { SwitchPage(OpenCodePage); return; }
         if (!_worker.Registered && _worker.Options.Server.Length==0) { SwitchPage(GatewayPage); return; }
         if (!_worker.Registered) await _worker.Attach(_account);
         SwitchPage(Overview);

@@ -149,6 +149,7 @@ try
         overview.ModelCount==2 && overview.Free==2,"Обзор двух серверов");
     var listed=overview.Servers.Single(s=>s.Id==first.DeviceId);
     Check(listed.Description=="Сервер 0" && listed.Models.Single().Description=="Ревью 0","Описание потеряно");
+    await OpenCodeTests.Run(args[1],url,account,args[5..]);
     first.Configure(first.Options with { Description="Изменено",ModelDescriptions=new() {["model-0"]="Код"} },"",false);
     await WaitFor(async ()=> (await account.Overview(CancellationToken.None)).Servers
         .Any(s=>s.Id==first.DeviceId && s.Description=="Изменено" && s.Models.Single().Description=="Код"));

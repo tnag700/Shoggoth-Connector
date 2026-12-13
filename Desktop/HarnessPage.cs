@@ -46,11 +46,13 @@ public partial class ConnectorWindow
     });
 
     private async void RevokeHarnessKeyClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{
-        if (MessageBox.Show(this,"Все копии Shoggoth с этим ключом потеряют доступ к новым запросам через шлюз. "+
-            "Чтобы подключиться снова, скопируйте новый ключ и укажите его в Shoggoth.",
+        if (MessageBox.Show(this,"Shoggoth и OpenCode на всех ваших ПК потеряют доступ к новым запросам через шлюз. "+
+            "Чтобы вернуть доступ, замените ключ в Shoggoth и заново подключите OpenCode.",
             "Отозвать ключ харнеса?",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
         HarnessFeedback.Text="";
         await _account.RevokeHarnessKey();
+        OpenCodeStatus.Text="Ключ отозван. Подключите OpenCode заново.";
+        OpenCodeModels.Text="";
         HarnessFeedback.Text="Ключ отозван. При копировании вы получите новый.";
     });
 
