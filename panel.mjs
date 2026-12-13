@@ -107,13 +107,13 @@ async function refresh() {
 }
 el('signin').onsubmit=async e=>{
   e.preventDefault();
-  const admin=el('key').value.trim(),code=el('otp').value;
-  el('key').value=el('otp').value='';
+  const admin=el('key').value.trim();
+  el('key').value='';
   el('authError').textContent='';
   try {
     const r=await fetch('login',{method:'POST',redirect:'error',
-      headers:{Authorization:'Bearer '+admin,'Content-Type':'application/json'},body:JSON.stringify({code})});
-    if(!r.ok) throw Error(r.status===429?'Слишком много попыток. Подождите минуту.':'Проверьте ключ и введите новый код из приложения.');
+      headers:{Authorization:'Bearer '+admin,'Content-Type':'application/json'},body:'{}'});
+    if(!r.ok) throw Error(r.status===429?'Слишком много попыток. Проверьте ключ администратора.':'Проверьте ключ администратора.');
     key=(await r.json()).token;
     await refresh();
   } catch(e) { el('authError').textContent=e.message; }

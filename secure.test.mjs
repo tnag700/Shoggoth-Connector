@@ -1,23 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,writeFileSync,rmSync,readFileSync} from 'node:fs';
+import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {once} from 'node:events';
 import {gateway} from './server.mjs';
 import {credentials,secret,digest} from './access.mjs';
-import {newFactor,otp} from './security.mjs';
 
 const info={gpu:'NVIDIA RTX',engine:'Basalt',model:'test',context:8192,vramMiB:16303,queue:{limit:2,reason:'basalt'}};
 const chat={model:'test',messages:[{role:'user',content:'audit-canary'}],max_tokens:5};
 const postChat='/v1/chat/completions';
 async function setup(t) {
   const dir=mkdtempSync(join(tmpdir(),'gateway-policy-'));
-  const keys=credentials(dir),primary=secret(),seed=newFactor(),consumer=secret(),device=secret();
+  const keys=credentials(dir),primary=secret(),consumer=secret(),device=secret();
   keys.grant('admin',primary);
   keys.grant('device',device);
   keys.grant('consumer',consumer);
-  writeFileSync(join(dir,'admin.totp'),seed);
   const server=gateway({dir,hold:15});
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
@@ -28,23 +26,43 @@ async function setup(t) {
       body:body&&JSON.stringify(body),signal:AbortSignal.timeout(3500)});
     return {status:response.status,...await response.json()};
   };
-  const code=otp(seed);
-  const {token}=await call('/admin/login',primary,{code});
+  const {token,until,status}=await call('/admin/login',primary,{});
+  assert.equal(status,200);
   const change=body=>call('/admin/change',token,body);
   const id=digest(device).slice(0,12);
   const set=trust=>change({action:'settings',id:'device-'+id,trust});
   const create=(extra={})=>change({action:'project-create',name:'test',devices:[id],requests:2,tokens:10,seconds:10,...extra});
-  return {dir,call,primary,device,consumer,id,code,token,change,set,create,keys};
+  return {dir,call,primary,device,consumer,id,token,until,change,set,create,keys};
 }
 
-test('Второй фактор по RFC 6238, повтор кода и отозванный сеанс',async t=>{
-  assert.equal(otp('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',1),'287082');
-  const {call,primary,code,token}=await setup(t);
+test('Ключ администратора открывает часовой сеанс, выход и отзыв закрывают доступ',async t=>{
+  const {call,primary,token,until,keys,device,consumer}=await setup(t);
+  assert.notEqual(token,primary);
+  assert.ok(until>Date.now()+3590000 && until<=Date.now()+3600000);
   assert.equal((await call('/admin/state',primary)).status,401);
-  assert.equal((await call('/admin/login',primary,{code})).status,401);
+  for(const key of [device,consumer,token,'']) {
+    assert.equal((await call('/admin/login',key,{})).status,401);
+  }
   assert.equal((await call('/admin/state',token)).status,200);
   assert.equal((await call('/admin/logout',token,{})).status,200);
   assert.equal((await call('/admin/state',token)).status,401);
+  const next=await call('/admin/login',primary,{});
+  assert.equal(next.status,200);
+  assert.notEqual(next.token,token);
+  keys.revoke('admin-'+digest(primary).slice(0,12));
+  assert.equal((await call('/admin/state',next.token)).status,401);
+  assert.equal((await call('/admin/login',primary,{})).status,401);
+});
+
+test('Ограничение ошибочных входов не блокирует владельца и не пишет ключ в журнал',async t=>{
+  const {call,primary,dir}=await setup(t);
+  const invalid=secret();
+  for(let i=0;i<5;i++) assert.equal((await call('/admin/login',invalid,{})).status,401);
+  assert.equal((await call('/admin/login',invalid,{})).status,429);
+  assert.equal((await call('/admin/login',primary,{})).status,200);
+  const journal=readFileSync(join(dir,'security.jsonl'),'utf8');
+  assert.equal(journal.split('admin.denied').length-1,5);
+  assert.ok(!journal.includes(primary) && !journal.includes(invalid));
 });
 
 test('Карантин, допуск конкретного проекта, обновление прав в очереди и отзыв ключа',async t=>{

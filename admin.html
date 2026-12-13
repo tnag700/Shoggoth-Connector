@@ -26,11 +26,9 @@
   <p>Подключайте видеокарты и управляйте очередью генерации.</p>
   <label for="key">Ключ администратора</label>
   <input id="key" type="password" placeholder="Вставьте ключ" autocomplete="off" required maxlength="80">
-  <label for="otp">Код из приложения-аутентификатора</label>
-  <input id="otp" placeholder="6 цифр" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required>
   <p class="error" id="authError" role="alert"></p>
   <button class="primary">Войти в панель</button>
-  <small>Сеанс действует в этой вкладке до часа. Повторно использовать тот же код нельзя.</small>
+  <small>Сеанс действует в этой вкладке до часа.</small>
 </form>
 </main>
 <main id="dashboard" hidden>

@@ -1,6 +1,5 @@
 import {launchBrowser} from './browser-test.mjs';
 import { readFileSync, mkdtempSync, rmSync,writeFileSync } from 'node:fs';
-import {newFactor,otp} from './security.mjs';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import { join } from 'node:path';
@@ -12,9 +11,6 @@ import { gateway } from './server.mjs';
 const live=process.argv.includes('--live');
 const data=mkdtempSync(join(tmpdir(),'shoggoth-panel-'));
 const keys=credentials(data);
-const seed=live?null:newFactor();
-const liveCode=live?readFileSync(0,'utf8').trim():null;
-if(!live) writeFileSync(join(data,'admin.totp'),seed);
 const token=live ? readFileSync(join(home,'private','admin.txt'),'utf8').trim() : secret();
 const browser=await launchBrowser();
 const server=gateway({dir:data,hold:20,ttl:60000});
@@ -39,12 +35,15 @@ try {
   page.on('pageerror',e=>errors.push(e.message));
   const login=async key=>{
     await page.fill('#key',key);
-    await page.fill('#otp',live?liveCode:otp(seed));
     await page.click('#signin button');
   };
   await page.goto(base+'/admin');
-  await login(secret());
-  await page.waitForSelector('#authError:not(:empty)');
+  assert.equal(await page.locator('#signin input').count(),1);
+  assert.equal(await page.locator('#key').getAttribute('type'),'password');
+  if (!live) {
+    await login(secret());
+    await page.waitForSelector('#authError:not(:empty)');
+  }
   await login(token);
   await page.waitForSelector('.grid .badge');
   assert.equal(await page.locator('#key').inputValue(),'');
@@ -81,7 +80,7 @@ try {
     await page.setViewportSize({width,height});
     await page.waitForSelector('.grid .badge');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
-    await page.screenshot({path:join(tmpdir(),'shoggoth-ui-'+width+'.png'),fullPage:true});
+    if (!live) await page.screenshot({path:join(tmpdir(),'shoggoth-ui-'+width+'.png'),fullPage:true});
   }
   console.log('Panel:',live?'VPS':'local',await page.locator('#online').innerText(),'online');
   await page.click('#logout');

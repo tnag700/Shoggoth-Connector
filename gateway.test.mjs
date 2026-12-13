@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync,writeFileSync } from 'node:fs';
-import {newFactor,otp} from './security.mjs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
@@ -39,10 +38,9 @@ async function setup(t, options = {}) {
       body:body ? JSON.stringify(body):undefined, signal:AbortSignal.timeout(3000), ...extra });
   }
   const slots = async () => (await (await call('/v1/capacity')).json()).slots;
-  const primary=secret(),seed=newFactor();
-  writeFileSync(join(dir,'admin.totp'),seed);
+  const primary=secret();
   keys.grant('admin',primary);
-  const {token:admin}=await (await call('/admin/login',primary,{code:otp(seed)})).json();
+  const {token:admin}=await (await call('/admin/login',primary,{})).json();
   return { base, api, gpu, keys, call, slots, admin };
 }
 

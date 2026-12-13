@@ -178,7 +178,10 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
       return download(res,route.endsWith('/zip'));
     }
     if (route.startsWith('/admin/')) {
-      if(post && route==='/admin/login') return send(res,200,auth.login(token,(await readJson(req,512)).code));
+      if(post && route==='/admin/login') {
+        await readJson(req,512);
+        return send(res,200,auth.login(token));
+      }
       const actor=auth.current(token);
       if(post && route==='/admin/logout') {
         auth.logout(token);

@@ -63,7 +63,7 @@
 
 | Метод | Путь | Доступ |
 |---|---|---|
-| POST | `/admin/login` | Bearer admin и JSON с полем `code` из 6 цифр TOTP. Возвращает `token` и `until` на час. Повтор кода запрещён |
+| POST | `/admin/login` | Заголовок `Authorization: Bearer <admin>` и JSON `{}`. Возвращает `token` и `until` для сеанса на один час. Используйте этот токен в остальных запросах панели |
 | POST | `/admin/logout` | Отзывает текущий сеанс администратора |
 | GET | `/admin/state` | По сеансу администратора возвращает `devices`, `accounts`, `invites`, `models`, `projects`, `events` и `time`. Секреты и тексты диалогов в ответ не входят |
 | POST | `/admin/change` | Требует сеанс администратора. Изменяет состояние по полю `action`. До 2048 байт JSON |
