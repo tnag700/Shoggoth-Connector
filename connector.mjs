@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createInterface } from 'node:readline/promises';
-import { hardware, inspect, profile, discover, serverAddress } from './profiles.mjs';
+import { hardware, inspect, profile, discover, serverAddress, engineLabel } from './profiles.mjs';
 import { chatResponse } from './providers.mjs';
 import { chatError } from './chat.mjs';
 
@@ -202,7 +202,7 @@ async function localServers() {
   const found = await Promise.all(ports.map(async port=>{
     try {
       const {protocol,list} = await discover(port);
-      return {address:serverAddress(port),protocol,models:list.map(m=>m.id)};
+      return {address:serverAddress(port),protocol,engine:engineLabel(protocol,list[0]),models:list.map(m=>m.id)};
     } catch { return null; }
   }));
   return found.filter(Boolean);
@@ -262,7 +262,7 @@ async function main() {
   const models = local?.models.map(m=>m.id) || [];
   if (action === 'info') {
     console.log(JSON.stringify({ gpu:card?.gpu || '', memory:card?.vramMiB || 0, free:card?.freeMiB || 0,
-      engine:local?.engine || plan.engine, model:local?.model || (plan.family+' '+plan.quant), models,
+      engine:local ? local.displayEngine : plan.engine, model:local?.model || (plan.family+' '+plan.quant), models,
       context:local ? Math.min(...local.models.map(m=>m.context)) : plan.context, origin:local?.origin || '',
       queue:local?.queue?.limit || 0, disk:plan?.disk || 0, ram:plan?.ram || 0, registered:existsSync(file('device.dpapi')) }));
     return;

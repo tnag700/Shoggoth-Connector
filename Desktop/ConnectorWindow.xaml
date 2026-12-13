@@ -142,14 +142,32 @@
          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
          <Border Background="{DynamicResource Soft}" CornerRadius="10" Width="48" Height="48"><TextBlock FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{DynamicResource Accent}" FontSize="24">&#xE950;</TextBlock></Border>
          <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="14,0,6,0">
-          <TextBlock x:Name="Endpoint" Text="Ищем сервер…" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+          <TextBlock x:Name="EngineName" Text="Ищем сервер…" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          <Button x:Name="CopyAddress" Click="CopyAddressClick" AutomationProperties.Name="Скопировать адрес сервера"
+                  Visibility="Collapsed" HorizontalAlignment="Left" Background="Transparent" BorderBrush="Transparent"
+                  Foreground="{DynamicResource Accent}" Margin="-5,3,0,0" Padding="4,3" FontWeight="Normal">
+           <DockPanel>
+            <TextBlock x:Name="CopyIcon" DockPanel.Dock="Right" FontFamily="Segoe MDL2 Assets" Text="&#xE8C8;"
+                       VerticalAlignment="Center" Margin="8,0,0,0"/>
+            <TextBlock x:Name="Endpoint" TextTrimming="CharacterEllipsis"/>
+           </DockPanel>
+          </Button>
           <TextBlock x:Name="Model" Style="{StaticResource Hint}" Text="Локальный сервер"/>
          </StackPanel>
          <Button Grid.Column="2" x:Name="ScanButton" Content="Обновить" Click="ScanClick" VerticalAlignment="Center" Padding="12,7" FontSize="13"/>
         </Grid>
         <TextBlock Name="ServerNote" Style="{StaticResource Hint}" Visibility="Collapsed"/>
-        <Button HorizontalAlignment="Left" Click="SettingsClick" Margin="0,12,0,0" Padding="12,6">Настроить сервер</Button>
-        <Separator Margin="0,17,0,11" Background="{DynamicResource Line}"/>
+        <WrapPanel>
+         <Button Name="OpenEngine" Visibility="Collapsed" Click="OpenEngineClick" AutomationProperties.Name="Открыть движок в браузере"
+                 Margin="0,12,10,0" Padding="12,6">
+          <StackPanel Orientation="Horizontal">
+           <TextBlock Text="Открыть движок"/>
+           <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8A7;" Margin="8,0,0,0" VerticalAlignment="Center"/>
+          </StackPanel>
+         </Button>
+         <Button Click="SettingsClick" Margin="0,12,0,0" Padding="12,6">Настроить сервер</Button>
+        </WrapPanel>
+        <Separator Margin="0,14,0,9" Background="{DynamicResource Line}"/>
         <UniformGrid Columns="3">
           <StackPanel><TextBlock Style="{StaticResource Hint}">Моделей</TextBlock><TextBlock Style="{StaticResource Value}" x:Name="ModelCount">—</TextBlock></StackPanel>
           <StackPanel><TextBlock Style="{StaticResource Hint}">Мин. контекст</TextBlock><TextBlock Style="{StaticResource Value}" x:Name="Context">—</TextBlock></StackPanel>
@@ -169,14 +187,14 @@
         </Expander>
        </StackPanel>
       </Border>
-      <Border Style="{StaticResource Card}" x:Name="ControlBox">
+      <Border Style="{StaticResource Card}" x:Name="ControlBox" Padding="20,16">
        <StackPanel>
         <DockPanel>
          <CheckBox x:Name="Available" AutomationProperties.Name="Принимать задачи" Style="{StaticResource Toggle}" DockPanel.Dock="Right" Click="PauseClick"/>
          <StackPanel Margin="0,0,14,0"><TextBlock Style="{StaticResource Label}">Принимать задачи</TextBlock>
          <TextBlock Style="{StaticResource Hint}" x:Name="PauseHint">На паузе текущий ответ завершится.</TextBlock></StackPanel>
         </DockPanel>
-        <Separator Margin="0,17" Background="{DynamicResource Line}"/>
+        <Separator Margin="0,14" Background="{DynamicResource Line}"/>
         <DockPanel>
          <CheckBox x:Name="Queue" AutomationProperties.Name="Очередь запросов" Style="{StaticResource Toggle}" DockPanel.Dock="Right" Click="QueueClick"/>
          <StackPanel Margin="0,0,14,0"><TextBlock Style="{StaticResource Label}">Очередь запросов</TextBlock>
@@ -184,7 +202,7 @@
         </DockPanel>
        </StackPanel>
       </Border>
-      <Border Style="{StaticResource Card}" x:Name="StatusBox">
+      <Border Style="{StaticResource Card}" x:Name="StatusBox" Margin="0" Padding="20,16">
        <StackPanel>
         <TextBlock x:Name="Activity" Style="{StaticResource Label}" TextWrapping="Wrap">Проверяем подключение</TextBlock>
         <TextBlock x:Name="Detail" Style="{StaticResource Hint}"/>

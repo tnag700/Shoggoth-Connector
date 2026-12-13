@@ -49,6 +49,33 @@ async function checkChat(local) {
   assert.equal(chunks.at(-1).usage.total_tokens,12);
 }
 
+test('Карточка показывает движок по метаданным и сохраняет префикс адреса',async t=>{
+  let props,owner;
+  const {url,calls}=await serve(t,({url})=>{
+    if (url==='/llm/v1/models') return {data:[{id:'llama-3',owned_by:owner}]};
+    if (url==='/llm/props') return props;
+  });
+  for (const [metadata,ownedBy,title] of [
+    [{build_info:'PolyStrata 0.2.20'},'strata','PolyStrata'],
+    [{build_info:'Strata 0.1.76'},null,'Strata'],
+    [{basalt:{version:'0.7.3'}},null,'Basalt'],
+    [null,'basalt','Basalt'],
+    [{engine:'Seppia'},null,'Seppia'],
+    [null,'llamacpp','llama.cpp'],
+    [{build_info:'llama.cpp b123'},null,'llama.cpp'],
+    [null,'vllm','vLLM'],
+    [{build_info:'untrusted title'},'private owner','OpenAI-совместимый сервер']
+  ]) {
+    props=metadata;
+    owner=ownedBy;
+    const local=await inspect(url+'/llm/v1/',null,undefined,'local-secret','openai');
+    assert.equal(local.displayEngine,title);
+    assert.equal(local.origin,url+'/llm');
+    assert.ok(['OpenAI','Basalt'].includes(local.engine));
+  }
+  assert.ok(calls.every(c=>['/llm/v1/models','/llm/props','/llm/slots'].includes(c.url)));
+});
+
 test('Ollama. Обнаружение, активный контекст, NDJSON и функции',async t=>{
   const model='local:7b';
   const message={role:'assistant',content:'Привет',tool_calls:[{function:{name:'weather',arguments:{a:1}}}]};
@@ -62,6 +89,7 @@ test('Ollama. Обнаружение, активный контекст, NDJSON 
   });
   const local=await inspect(url,null);
   assert.equal(local.protocol,'ollama');
+  assert.equal(local.displayEngine,'Ollama');
   assert.equal(local.details.server.version,'1.2.3');
   assert.equal(local.details.models[0].loaded,true);
   assert.equal(local.context,32768);
@@ -99,6 +127,7 @@ test('Anthropic. Выбор протокола по авторизации, tool
   });
   const local=await inspect(url,null,undefined,'client-secret');
   assert.equal(local.protocol,'anthropic');
+  assert.equal(local.displayEngine,'Anthropic Messages');
   assert.equal(local.context,100000);
   assert.ok(!JSON.stringify(local.details).includes('client-secret'));
   await checkChat(local);

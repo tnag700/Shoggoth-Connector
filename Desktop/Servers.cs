@@ -81,6 +81,7 @@ public partial class ConnectorWindow
     private async Task SelectServer(Worker worker,bool configure)
     {
         _worker=worker;
+        ShowEngine("Ищем сервер…");
         _rejected=false;
         _plan=null;
         _state=null;
@@ -152,7 +153,7 @@ public partial class ConnectorWindow
             var key=CanonicalAddress(server.Address);
             if (_workers.Any(w=>KnownAddress(w) is string address && CanonicalAddress(address)==key)) continue;
             added++;
-            ServerList.Children.Add(AccountRow(server.Address,server.Protocol+" · "+string.Join(", ",server.Models),
+            ServerList.Children.Add(AccountRow(server.Engine,server.Address+" · "+string.Join(", ",server.Models),
                 "Настроить",()=>{
                     AddServer(server);
                     return Task.CompletedTask;
@@ -178,6 +179,7 @@ public partial class ConnectorWindow
             AddWorker(worker);
         }
         _worker=worker;
+        ShowEngine("Ищем сервер…");
         _plan=null;
         _suggestion=server;
         _rejected=false;

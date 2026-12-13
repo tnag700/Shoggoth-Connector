@@ -32,7 +32,7 @@ try {
     engines.push(await start(createServer((req,res)=>{
       if(req.headers.authorization!=='Bearer engine-'+i) return res.writeHead(401).end();
       if(req.url!=='/v1/models') return res.writeHead(404).end();
-      res.end(JSON.stringify({data:[{id:'model-'+i,context_length:32768}]}));
+      res.end(JSON.stringify({data:[{id:'model-'+i,context_length:32768,owned_by:i===0?'basalt':'llamacpp'}]}));
     })));
   }
   await run(['build','DesktopTests/DesktopTests.csproj','-c','Release','-o',bin,'-v','quiet']);

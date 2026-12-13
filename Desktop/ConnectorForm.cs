@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
@@ -20,6 +22,8 @@ public partial class ConnectorWindow : Window
     private readonly Forms.ToolStripMenuItem _toggle;
     private readonly DispatcherTimer _timer = new() { Interval=TimeSpan.FromSeconds(4) };
     private readonly Queue<string> _lines = new();
+    private readonly DispatcherTimer _copyFeedback = new() { Interval=TimeSpan.FromSeconds(1.7) };
+    private Uri? _enginePage;
     private DevicePlan? _plan;
     private ServerSuggestion? _suggestion;
     private DeviceState? _state;
@@ -34,6 +38,7 @@ public partial class ConnectorWindow : Window
     public ConnectorWindow(bool preview,bool tray,string? invitation=null)
     {
         InitializeComponent();
+        _copyFeedback.Tick+=(_,_)=>ResetCopyFeedback();
         LoadServers();
         _invitation=invitation;
         ApplyTheme(_worker.Options.Theme);
@@ -106,7 +111,7 @@ public partial class ConnectorWindow : Window
         };
         StateChanged+=(_,_)=>{ if(WindowState==WindowState.Minimized) Hide(); };
         Closing+=ClosingWindow;
-        Closed+=(_,_)=>{_timer.Stop();_tray.Visible=false;_tray.Dispose();menu.Dispose();_icon.Dispose();_account.Dispose();foreach(var w in _workers) w.Dispose();};
+        Closed+=(_,_)=>{_timer.Stop();_copyFeedback.Stop();_tray.Visible=false;_tray.Dispose();menu.Dispose();_icon.Dispose();_account.Dispose();foreach(var w in _workers) w.Dispose();};
         RenderState();
     }
 
@@ -210,10 +215,61 @@ public partial class ConnectorWindow : Window
         }
     }
 
+    private void ResetCopyFeedback()
+    {
+        _copyFeedback.Stop();
+        CopyIcon.Text="\uE8C8";
+        Endpoint.Text=_enginePage?.OriginalString ?? "";
+    }
+
+    private void ShowEngine(string title,string? address=null)
+    {
+        EngineName.Text=title;
+        // Only the validated local API base may go to the browser. Never append credentials.
+        _enginePage=Uri.TryCreate(address,UriKind.Absolute,out var uri) && uri.Scheme is "http" or "https" &&
+            uri.Host.Length>0 && uri.UserInfo.Length==0 && uri.Query.Length==0 && uri.Fragment.Length==0 ? uri : null;
+        ResetCopyFeedback();
+        CopyAddress.Visibility=OpenEngine.Visibility=VisibleIf(_enginePage!=null);
+        CopyAddress.ToolTip="Скопировать адрес · "+Endpoint.Text;
+        OpenEngine.ToolTip="Открыть в браузере · "+Endpoint.Text;
+    }
+
+    private void CopyAddressClick(object sender,RoutedEventArgs e)
+    {
+        if (_enginePage==null) return;
+        try
+        {
+            Clipboard.SetText(_enginePage.OriginalString);
+            CopyIcon.Text="\uE73E";
+            Endpoint.Text="Скопировано";
+            _copyFeedback.Stop();
+            _copyFeedback.Start();
+        }
+        catch (ExternalException)
+        {
+            ResetCopyFeedback();
+            Notify("Буфер обмена занят. Попробуйте скопировать адрес ещё раз.");
+        }
+    }
+
+    private void OpenEngineClick(object sender,RoutedEventArgs e)
+    {
+        if (_enginePage==null) return;
+        try
+        {
+            string url=_enginePage.AbsoluteUri.TrimEnd('/')+"/";
+            using var browser=Process.Start(new ProcessStartInfo(url) { UseShellExecute=true });
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            Notify("Не удалось открыть браузер. Скопируйте адрес сервера и откройте его вручную.");
+        }
+    }
+
     private async Task Inspect()
     {
         _plan=null;
-        Endpoint.Text="Укажите адрес сервера";
+        ShowEngine("Укажите адрес сервера");
         Model.Text="Готовый сервер работает с любым оборудованием.";
         ModelCount.Text=Context.Text="—";
         ServerNote.Text=_worker.Options.Description;
@@ -225,16 +281,15 @@ public partial class ConnectorWindow : Window
             _suggestion=result.Suggestion;
             if (_suggestion!=null)
             {
-                Endpoint.Text=_suggestion.Address;
-                Model.Text=$"Найден {_suggestion.Protocol}. В настройках выберите модели для публикации.";
+                ShowEngine(_suggestion.Engine,_suggestion.Address);
+                Model.Text="В настройках выберите модели для публикации.";
                 ModelCount.Text=_suggestion.Models.Length.ToString();
             }
             return;
         }
         _plan=result;
         bool found=_plan.Origin.Length>0;
-        Endpoint.Text=found ? _plan.Origin : "Автоустановка · "+_plan.Engine;
-        Endpoint.ToolTip=Endpoint.Text;
+        ShowEngine(found ? _plan.Engine : "Автоустановка · "+_plan.Engine,_plan.Origin);
         Model.Text=found ? string.Join(", ",_plan.Models) : _plan.Model+" · "+_plan.Gpu;
         ModelCount.Text=found ? _plan.Models.Length.ToString() : "1";
         Context.Text=_plan.Context.ToString("N0");
@@ -244,6 +299,7 @@ public partial class ConnectorWindow : Window
     private async Task Poll()
     {
         if (!_worker.Registered || _rejected) return;
+        bool wasOnline=_state?.Online==true;
         try
         {
             _state=await _worker.Control();
@@ -261,6 +317,9 @@ public partial class ConnectorWindow : Window
             _state=null;
             Notify("Нет связи со шлюзом. Повторяем подключение.");
         }
+        // A newly installed engine only has an address after it starts serving.
+        if (!wasOnline && _state?.Online==true && _worker.IsRunning && _plan?.Origin.Length==0)
+            await Inspect();
     }
 
     private void RenderState()
@@ -303,8 +362,7 @@ public partial class ConnectorWindow : Window
         if (!running && _plan?.Origin.Length==0)
             Detail.Text=_worker.Options.Server.Length==0 ? $"Для установки потребуется {_plan.Disk} ГБ на диске и {_plan.Ram} ГБ ОЗУ." : "Проверьте порт и ключ локального сервера.";
         else if (online || !running)
-            Detail.Text=string.IsNullOrEmpty(_plan?.Origin) ? "Подключение через HTTPS" :
-                _plan.Origin+"   ·   "+(_state?.Id ?? "Локальный сервер");
+            Detail.Text=_state?.Id is string id ? "ID сервера · "+id : "Подключение через HTTPS";
     }
 
     private void Start()

@@ -47,6 +47,8 @@ try
         Check(!w.Confirmed,"Публикация без подтверждения");
         var plan=await w.Inspect();
         Check(plan.Model=="model-"+i,"Профили перепутаны");
+        Check(plan.Engine==(i==0 ? "Basalt" : "llama.cpp"),"Неверное имя движка в обзоре");
+        Check(plan.Origin==address,"Неверный адрес для копирования и открытия");
         w.Start(plan);
     }
     var devices=(await account.Refresh()).Devices;

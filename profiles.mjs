@@ -141,6 +141,29 @@ export async function catalog(address,apiKey,mode) {
   return (await discover(address,apiKey,mode)).list;
 }
 
+// UI labels are independent of the gateway's engine enum. A model name or a
+// GPU installation profile does not identify a server that is already running.
+export function engineLabel(protocol,model,props) {
+  if (protocol==='ollama') return 'Ollama';
+  if (props?.basalt) return 'Basalt';
+  for (const value of [props?.build_info,props?.engine,props?.server_name,model?.owned_by]) {
+    if (typeof value!=='string') continue;
+    const name=value.trim().split(/\s+/,1)[0].toLowerCase();
+    switch (name) {
+      case 'basalt': return 'Basalt';
+      case 'polystrata': return 'PolyStrata';
+      case 'strata': return 'Strata';
+      case 'seppia': return 'Seppia';
+      case 'llamacpp': case 'llama.cpp': case 'llama-server': return 'llama.cpp';
+      case 'ollama': return 'Ollama';
+      case 'vllm': return 'vLLM';
+      case 'sglang': return 'SGLang';
+      case 'lmstudio': case 'lm-studio': return 'LM Studio';
+    }
+  }
+  return protocol==='anthropic' ? 'Anthropic Messages' : 'OpenAI-совместимый сервер';
+}
+
 export async function inspect(address, plan, forcedModel, apiKey, mode=plan?'openai':'auto', previous) {
   const origin = serverAddress(address);
   const {headers,request,list,protocol} = await discover(address,apiKey,mode,false);
@@ -197,6 +220,7 @@ export async function inspect(address, plan, forcedModel, apiKey, mode=plan?'ope
     return { id:m.id, context };
   });
   return { origin, headers, protocol, details, extras, metadataUntil, model:model.id, context:models[0].context, models, busy, queue,
+    displayEngine:engineLabel(protocol,model,props),
     engine: ollama ? 'Ollama' : protocol==='anthropic' ? 'Anthropic' :
       model.owned_by === 'basalt' || props?.basalt ? 'Basalt' : plan?.engine ?? 'OpenAI' };
 }
