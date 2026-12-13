@@ -24,13 +24,48 @@ function clearCode() {
   el('token').textContent='';
   el('pairing').hidden=true;
 }
+async function prepareDownload() {
+  const build=el('build'), button=el('download');
+  const fetchRelease=async (suffix='')=>{
+    const r=await fetch('../releases/windows-x64'+suffix,{cache:'no-store',redirect:'error',
+      headers:{Authorization:'Bearer '+session}});
+    if(!r.ok) throw Error('Сборка временно недоступна. Обновите страницу позднее.');
+    return r;
+  };
+  try {
+    const m=await (await fetchRelease()).json();
+    if(/^\d+\.\d+\.\d+$/.test(m.version))
+      el('releasePage').href='https://github.com/tnag700/Shoggoth-Connector/releases/tag/v'+m.version;
+    const info='Версия '+m.version+' · '+Math.ceil(m.size/1048576)+' МБ';
+    build.textContent=info;
+    el('digest').textContent=m.sha256;
+    button.disabled=false;
+    button.onclick=async()=>{
+      button.disabled=true;
+      try {
+        build.textContent='Скачиваем и проверяем архив…';
+        const bytes=await (await fetchRelease('/zip')).arrayBuffer();
+        const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+        if(bytes.byteLength!==m.size || Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('')!==m.sha256)
+          throw Error('Контрольная сумма изменилась. Обновите страницу и повторите загрузку.');
+        const link=document.createElement('a');
+        link.download='Shoggoth-Connector-Windows-x64.zip';
+        link.href=URL.createObjectURL(new Blob([bytes],{type:'application/zip'}));
+        link.click();
+        setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+        build.textContent=info+' · SHA-256 проверен';
+      } catch(e) {build.textContent=e.message;}
+      finally {button.disabled=false;}
+    };
+  } catch(e) {build.textContent=e.message;}
+}
 function deviceRow(d) {
   const row=document.createElement('div');
   row.className='item';
   const label=document.createElement('div');
   label.textContent=d.alias || d.info?.gpu || 'Новая карта';
   const meta=document.createElement('small');
-  meta.textContent=[d.id,d.info?.model,!d.online?'Офлайн':!d.accepting?'Пауза':d.busy?'В работе':'Свободна'].filter(Boolean).join(' · ');
+  meta.textContent=[d.id,d.info?.model,!d.online?'Офлайн':d.trust==='blocked'?'Ожидает допуска администратора':!d.accepting?'Пауза':d.busy?'В работе':'Свободна'].filter(Boolean).join(' · ');
   label.append(meta);
   const revoke=document.createElement('button');
   revoke.className='danger';
@@ -83,6 +118,7 @@ el('form').onsubmit=async e=>{
     el('password').value=el('code').value='';
     el('auth').hidden=true;
     el('cabinet').hidden=el('logout').hidden=false;
+    void prepareDownload();
     await refresh();
     if(registering) await pair();
   } catch(e){el(session?'warning':'error').textContent=e.message;}

@@ -60,11 +60,14 @@ function logout() {
   el('dashboard').hidden=el('session').hidden=true;
   el('login').hidden=false;
   el('key').value='';
-  for (const id of ['devices','models','invites','accounts']) el(id).replaceChildren();
+  for (const id of ['devices','models','invites','accounts','events','projects']) el(id).replaceChildren();
   close();
   el('key').focus();
 }
-el('logout').onclick=logout;
+el('logout').onclick=()=>{
+  void fetch('logout',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+key}}).catch(()=>{});
+  logout();
+};
 
 async function api(body) {
   const session=key;
@@ -77,7 +80,7 @@ async function api(body) {
   if (session!==key) throw Error('Сеанс завершён.');
   if (r.status===401) {
     logout();
-    el('authError').textContent='Ключ не принят. Нужен отдельный ключ администратора.';
+    el('authError').textContent='Сеанс завершён. Войдите заново.';
     throw Error('Проверьте ключ администратора.');
   }
   if (!r.ok) throw Error(r.status===404 ? 'Запись больше не существует.' : 'Ошибка шлюза · HTTP '+r.status);
@@ -104,10 +107,16 @@ async function refresh() {
 }
 el('signin').onsubmit=async e=>{
   e.preventDefault();
-  key=el('key').value.trim();
-  el('key').value='';
+  const admin=el('key').value.trim(),code=el('otp').value;
+  el('key').value=el('otp').value='';
   el('authError').textContent='';
-  await refresh();
+  try {
+    const r=await fetch('login',{method:'POST',redirect:'error',
+      headers:{Authorization:'Bearer '+admin,'Content-Type':'application/json'},body:JSON.stringify({code})});
+    if(!r.ok) throw Error(r.status===429?'Слишком много попыток. Подождите минуту.':'Проверьте ключ и введите новый код из приложения.');
+    key=(await r.json()).token;
+    await refresh();
+  } catch(e) { el('authError').textContent=e.message; }
 };
 async function change(body,feedback) {
   await api(body);
@@ -128,6 +137,10 @@ function edit(d) {
   const name=node('input'); name.value=d.alias; name.maxLength=48; name.id='alias';
   name.placeholder=d.info?.gpu ?? d.id;
   const nameLabel=node('label','Название устройства'); nameLabel.htmlFor='alias';
+  const trust=node('select');trust.id='trust';
+  for(const [id,title] of Object.entries(trustNames)) trust.add(new Option(title,id));
+  trust.value=d.trust;
+  const trustLabel=node('label','Доступ к генерации');trustLabel.htmlFor='trust';
   const limit=node('select'); limit.id='limit';
   for(let i=0;i<=8;i++) limit.add(new Option(i?String(i):'Без очереди',String(i)));
   limit.value=String(d.limit);
@@ -137,11 +150,63 @@ function edit(d) {
   for (const option of limit.options) {
     if (queue && Number(option.value) > queue.limit && Number(option.value)!==d.limit) option.disabled=true;
   }
-  modal('Настройки подключения',node('small','ID '+d.id),nameLabel,name,limitLabel,limit,node('p',note+
+  modal('Настройки подключения',node('small','ID '+d.id),nameLabel,name,trustLabel,trust,limitLabel,limit,node('p',note+
     (d.noQueue?' Участник отключил очередь.':'')),
     group('actions',button('Отозвать доступ',null,()=>revoke(id,d.alias||d.info?.gpu||d.id),'danger'),
       button('Отмена',null,close),
-      button('Сохранить',null,()=>change({action:'settings',id,alias:name.value,limit:Number(limit.value)},'Настройки сохранены'),'primary')));
+      button('Сохранить',null,()=>change({action:'settings',id,alias:name.value,trust:trust.value,limit:Number(limit.value)},'Настройки сохранены'),'primary')));
+}
+const trustNames={blocked:'Ожидает допуска',project:'Только выбранные проекты',trusted:'Доверенная'};
+function editProject(p) {
+  const items=[];
+  function field(id,title,value,max,min=0) {
+    const label=node('label',title),input=node('input');
+    input.id=id; label.htmlFor=id; input.value=value;
+    if(max) { input.type='number'; input.min=min; input.max=max; input.required=true; }
+    else {input.maxLength=48;input.required=true;}
+    items.push(label,input);
+    return input;
+  }
+  const name=field('projectName','Название проекта',p?.name||'');
+  const requests=field('requests','Запросов в сутки · 0 без лимита',p?.requests??1000,1000000);
+  const tokens=field('tokens','Бюджет выходных токенов в сутки · 0 без лимита',p?.tokens??0,1000000000);
+  const seconds=field('seconds','Время генерации в секундах',p?.seconds??600,600,1);
+  items.push(node('small','Списываем указанный в запросе максимум токенов при приёме. При бюджете нужен max_tokens или max_completion_tokens.'));
+  const selected=[];
+  if(p?.devices===null) items.push(node('p','Общий ключ использует все доверенные устройства.'));
+  else {
+    items.push(node('p','Отметьте разрешённые карты. Устройствам нужно дать допуск в настройках подключения.'));
+    for (const d of state.devices){
+      const box=node('input');box.type='checkbox';box.value=d.id;box.checked=!!p?.devices.includes(d.id);
+      selected.push(box);
+      const label=node('label',undefined,'choice');
+      label.append(box,node('span',(d.alias||d.info?.gpu||d.id)+' · '+d.id+' · '+trustNames[d.trust]));
+      items.push(label);
+    }
+  }
+  const save=async()=>{
+    for(const input of [name,requests,tokens,seconds]) if(!input.reportValidity()) return;
+    const devices=p?.devices===null?null:selected.filter(x=>x.checked).map(x=>x.value);
+    const result=await api({action:p?'project-edit':'project-create',id:p?.id,name:name.value.trim(),devices,
+      requests:Number(requests.value),tokens:Number(tokens.value),seconds:Number(seconds.value)});
+    if(result.token) {
+      const code=node('code',result.token);code.id='projectKey';
+      modal('Ключ проекта',node('p','Сохраните его сейчас. Вставьте в поле «Ключ харнеса» в настройках шлюза.'),code,
+        group('actions',button('Копировать',null,()=>copy(result.token),'primary'),button('Закрыть',null,close)));
+    } else close();
+    await refresh();
+  };
+  modal(p?'Настройки проекта':'Новый ключ проекта',...items,
+    group('actions',button('Отмена',null,close),button(p?'Сохранить':'Создать',null,save,'primary')));
+}
+el('newProject').onclick=()=>editProject();
+function projectRow(p) {
+  return group('item',group('',node('b',p.name),node('small',p.id+' · '+(p.devices===null?'Доверенные карты':'Карт выбрано '+p.devices.length)),
+    node('small','Запросы '+p.usedRequests+' / '+(p.requests||'∞')+' · Токены '+p.usedTokens+' / '+(p.tokens||'∞')+' · '+p.seconds+' с')),
+    group('actions',button('Настроить',null,()=>editProject(p)),button('Отозвать',null,()=>{
+      if(confirm('Отозвать ключ «'+p.name+'»? Подключённые харнесы потеряют доступ.'))
+        return change({action:'project-revoke',id:p.id},'Ключ отозван');
+    },'danger')));
 }
 function deviceRow(d) {
   const info=d.info;
@@ -151,7 +216,7 @@ function deviceRow(d) {
   const status=!d.online?'Офлайн':d.localPaused?'Пауза участника':d.paused?'На паузе':d.busy?'Занята':'Свободна';
   const sub=!d.online && d.lastSeen?date(d.lastSeen):d.inFlight?'Генерация':d.paused&&d.localPaused?'И пауза шлюза':'';
   return group('grid',
-    group('',node('b',name),node('small',caption)),
+    group('',node('b',name),node('small',caption),node('small',trustNames[d.trust])),
     group('',node('b',info?.model||'—'),node('small',info?info.engine+' · '+fmt(info.context)+' ток.':'')),
     group('',node('span',status,'badge '+(!d.online?'':!d.accepting?'paused':d.busy?'busy':'on')),node('small',sub)),
     group('',node('b',String(d.phantom)),node('small',d.noQueue?'Выкл. участником':d.limit?'Авто · до '+d.limit:'Отключена')),
@@ -189,6 +254,8 @@ function fill(id,items,render,empty) {
   el(id).replaceChildren(...(items.length?items.map(render):[node('div',empty,'empty')]));
 }
 function draw() {
+  fill('projects',state.projects,projectRow,'Нет активных ключей');
+  fill('events',state.events,e=>group('item',node('small',date(e.time)),node('b',e.action),node('span',e.subject),node('small',e.actor)),'Событий пока нет');
   const {devices,models,invites}=state;
   const sum=k=>models.reduce((n,m)=>n+m[k],0);
   el('online').textContent=devices.filter(d=>d.online).length;

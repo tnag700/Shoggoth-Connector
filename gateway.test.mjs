@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync,writeFileSync } from 'node:fs';
+import {newFactor,otp} from './security.mjs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
@@ -27,13 +28,22 @@ async function setup(t, options = {}) {
   const keys = credentials(dir);
   const api = secret(), gpu = secret();
   keys.grant('consumer',api);
+  const grant=keys.grant;
+  keys.grant=(kind,value)=>{
+    grant(kind,value);
+    if(kind==='device') writeFileSync(join(dir,'policy-'+digest(value).slice(0,12)+'.json'),JSON.stringify({trust:'trusted'}));
+  };
   keys.grant('device',gpu);
   function call(path, key=api, body, extra={}) {
     return fetch(base + path, { method:body ? 'POST':'GET', headers:{authorization:'Bearer '+key},
       body:body ? JSON.stringify(body):undefined, signal:AbortSignal.timeout(3000), ...extra });
   }
   const slots = async () => (await (await call('/v1/capacity')).json()).slots;
-  return { base, api, gpu, keys, call, slots };
+  const primary=secret(),seed=newFactor();
+  writeFileSync(join(dir,'admin.totp'),seed);
+  keys.grant('admin',primary);
+  const {token:admin}=await (await call('/admin/login',primary,{code:otp(seed)})).json();
+  return { base, api, gpu, keys, call, slots, admin };
 }
 
 test('Выбор профиля по фактической памяти, архитектуре и модели', () => {
@@ -54,8 +64,8 @@ test('Выбор профиля по фактической памяти, арх
 });
 
 test('Одно приглашение выдаёт один отзывной ключ без прав клиента', async t => {
-  const { call, api, keys } = await setup(t);
-  const admin=adminKey(keys), device=secret();
+  const { call, api, keys,admin } = await setup(t);
+  const device=secret();
   const {link,code}=await (await call('/admin/change',admin,{action:'invite'})).json();
   const {token}=await (await call('/account/register',undefined,{name:'test-user',password:secret(),link,code})).json();
   const {code:invite}=await (await call('/account/pair',token,{})).json();
@@ -139,11 +149,6 @@ async function until(check) {
   }
   assert.fail('Ожидаемое состояние не наступило');
 }
-const adminKey = keys => {
-  const key = secret();
-  keys.grant('admin',key);
-  return key;
-};
 const submission = (call,api,n,extra) => call('/v1/chat/completions',api,{...chat,seed:n},extra);
 const answer = (call,gpu,job) => call('/worker/result',gpu,{seed:job.request.seed},{
   headers:{authorization:'Bearer '+gpu,'x-job-id':job.id,'x-engine-status':'200'}
@@ -240,8 +245,8 @@ test('Ожидание использует освободившуюся кар�
 });
 
 test('Участник и администратор независимо управляют паузой. Ключи и запросы скрыты',async t=>{
-  const {call,api,gpu,keys,slots}=await setup(t);
-  const admin=adminKey(keys), id='device-'+digest(gpu).slice(0,12);
+  const {call,api,gpu,keys,slots,admin}=await setup(t);
+  const id='device-'+digest(gpu).slice(0,12);
   const set=patch=>call('/admin/change',admin,{action:'settings',id,...patch});
   const control=patch=>call('/worker/control',gpu,patch);
   for (const k of [gpu,api,secret()]) {
@@ -280,8 +285,7 @@ test('Участник и администратор независимо упр
 });
 
 test('Приглашение видно один раз, отзыв ключа карты закрывает текущий запрос',async t=>{
-  const {call,keys,gpu,api}=await setup(t);
-  const admin=adminKey(keys);
+  const {call,keys,gpu,api,admin}=await setup(t);
   const change=body=>call('/admin/change',admin,body);
   const {code,link}=await (await change({action:'invite'})).json();
   const state=await (await call('/admin/state',admin)).json();

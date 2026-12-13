@@ -26,9 +26,11 @@
   <p>Подключайте видеокарты и управляйте очередью генерации.</p>
   <label for="key">Ключ администратора</label>
   <input id="key" type="password" placeholder="Вставьте ключ" autocomplete="off" required maxlength="80">
+  <label for="otp">Код из приложения-аутентификатора</label>
+  <input id="otp" placeholder="6 цифр" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required>
   <p class="error" id="authError" role="alert"></p>
   <button class="primary">Войти в панель</button>
-  <small>Ключ действует в этой вкладке до обновления страницы.</small>
+  <small>Сеанс действует в этой вкладке до часа. Повторно использовать тот же код нельзя.</small>
 </form>
 </main>
 <main id="dashboard" hidden>
@@ -53,6 +55,11 @@
       <p class="note">Ссылка и код видны один раз. Передайте их по разным каналам.</p></section>
   </div>
   <section class="people"><div class="section-head"><h2>Участники</h2></div><div id="accounts"></div></section>
+  <section class="people"><div class="section-head"><h2>Ключи проектов и лимиты</h2><button id="newProject">Создать ключ</button></div>
+    <div id="projects"></div>
+    <p class="note">Общий ключ видит доверенные карты. Для отдельных проектов выдайте свой ключ и выберите карты. Счётчики сбрасываются в полночь UTC.</p>
+  </section>
+  <section class="people"><details><summary class="section-head">Журнал безопасности · последние 100 событий</summary><div id="events"></div></details></section>
 </main>
 <dialog id="modal"><div id="content"></div></dialog>
 <div id="toast" role="status" hidden></div>

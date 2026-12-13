@@ -1,5 +1,7 @@
 import {launchBrowser} from './browser-test.mjs';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import {createHash,generateKeyPairSync,sign} from 'node:crypto';
+import {payload} from './downloads.mjs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
@@ -9,11 +11,21 @@ import { gateway } from './server.mjs';
 import { issueInvite } from './accounts.mjs';
 const browser=await launchBrowser();
 const dir=mkdtempSync(join(tmpdir(),'account-ui-'));
-const server=gateway({dir,hold:20});
+const {publicKey,privateKey}=generateKeyPairSync('rsa',{modulusLength:2048});
+const zip=Buffer.from('PK-TEST');
+const manifest={size:zip.length,sha256:createHash('sha256').update(zip).digest('hex'),version:'1.2.3'};
+manifest.signature=sign('sha256',payload(manifest),privateKey).toString('base64');
+const folder=join(dir,'release');
+mkdirSync(folder);
+writeFileSync(join(folder,'latest.json'),JSON.stringify(manifest));
+writeFileSync(join(folder,manifest.sha256+'.zip'),zip);
+const server=gateway({dir,hold:20,releaseKey:publicKey});
 try {
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
   const base='http://127.0.0.1:'+server.address().port;
+  const url=base+'/releases/windows-x64/zip';
+  assert.equal((await fetch(url)).status,401);
   const {link,code}=issueInvite(credentials(dir));
   const page=await browser.newPage({viewport:{width:1200,height:760}});
   const errors=[];
@@ -35,10 +47,26 @@ try {
   await page.click('#submit');
   await page.waitForSelector('#token:not(:empty)');
   const pairing=await page.locator('#token').innerText();
+  const downloaded=page.waitForEvent('download');
+  await page.click('#download');
+  assert.deepEqual(readFileSync(await (await downloaded).path()),zip);
+  assert.equal(await page.getAttribute('#releasePage','href'),'https://github.com/tnag700/Shoggoth-Connector/releases/tag/v1.2.3');
+  for(const width of [320,390,1280]){
+    await page.setViewportSize({width,height:860});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+  }
+  assert.equal((await fetch(url,{headers:{authorization:'Bearer '+pairing}})).status,401);
   assert.equal(pairing.length,43);
   const device=secret();
   const r=await fetch(base+'/enroll',{method:'POST',headers:{authorization:'Bearer '+pairing},body:JSON.stringify({device})});
   assert.equal(r.status,201);
+  const byDevice=()=>fetch(url,{headers:{authorization:'Bearer '+device}});
+  assert.equal((await byDevice()).status,200);
+  writeFileSync(join(folder,'latest.json'),JSON.stringify({...manifest,version:'9.9.9'}));
+  assert.equal((await byDevice()).status,503);
+  writeFileSync(join(folder,'latest.json'),JSON.stringify(manifest));
+  writeFileSync(join(folder,manifest.sha256+'.zip'),'modified');
+  assert.equal((await byDevice()).status,503);
   await page.click('#refresh');
   await page.waitForSelector('#devices button');
   assert.equal(await page.isVisible('#token'),false);
@@ -51,6 +79,7 @@ try {
   page.on('dialog',d=>d.accept());
   await page.click('#devices button');
   await page.waitForSelector('#devices .empty');
+  assert.equal((await byDevice()).status,401);
   assert.deepEqual(errors,[]);
   console.log('Registration, invalid code, pairing, signout, login, revocation OK');
 } finally {await browser.close();server.closeAllConnections();server.close();rmSync(dir,{recursive:true,force:true});}

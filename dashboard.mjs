@@ -30,13 +30,13 @@ export function staticPage(route, res) {
   return true;
 }
 
-export function dashboard({dir,keys,workers,pool,send,fail,retire,members}) {
+export function dashboard({dir,keys,workers,pool,send,fail,retire,members,projects}) {
   const policies = new Map();
   const path = id => join(dir,'policy-'+id+'.json');
   function settings(id) {
     if (!policies.has(id)) {
       const current = existsSync(path(id)) ? JSON.parse(readFileSync(path(id),'utf8')) : {};
-      policies.set(id,{ alias:'', paused:false, localPaused:false, noQueue:false, limit:2, ...current });
+      policies.set(id,{ alias:'', trust:'blocked',paused:false, localPaused:false, noQueue:false, limit:2, ...current });
     }
     return policies.get(id);
   }
@@ -55,7 +55,7 @@ export function dashboard({dir,keys,workers,pool,send,fail,retire,members}) {
   function describe(id) {
     const s = settings(id);
     const w = workers.get(id);
-    return { id, alias:s.alias, paused:s.paused, localPaused:s.localPaused, noQueue:s.noQueue,
+    return { id, alias:s.alias,trust:s.trust, paused:s.paused, localPaused:s.localPaused, noQueue:s.noQueue,
       limit:s.limit, online:!!w, accepting:!!w && accepts(w), busy:!!w && !available(w),
       inFlight:!!w?.job, lastSeen:w?.seen || s.lastSeen || null, info:w?.info || s.lastInfo || null,
       phantom:w ? queueLimit(w) : 0 };
@@ -90,9 +90,14 @@ export function dashboard({dir,keys,workers,pool,send,fail,retire,members}) {
     const rows = keys.records();
     const devices = rows.filter(r=>r.id.startsWith('device-')).map(r=>describe(r.id.slice(7)));
     const invites = rows.filter(r=>r.id.startsWith('invite-') && r.until>Date.now());
-    return {devices, invites, accounts:members.list(), models:pool.snapshot().models, time:Date.now()};
+    return {devices, invites, accounts:members.list(),projects:projects.list(),models:pool.snapshot().models, time:Date.now()};
   }
   function update(body) {
+    if(['project-create','project-edit','project-revoke'].includes(body.action)) {
+      const result=projects.change(body);
+      pool.advance();
+      return result;
+    }
     if (body.action === 'invite') return issueInvite(keys);
     if (body.action === 'suspend') return members.suspend(body.name,body.suspended,
       id=>update({action:'revoke',id:'device-'+id}));
@@ -103,6 +108,7 @@ export function dashboard({dir,keys,workers,pool,send,fail,retire,members}) {
     if (body.action === 'revoke') {
       keys.revoke(id);
       if (id.startsWith('device-')) {
+        projects.forgetDevice(short);
         const w = workers.get(short);
         if (w) retire(w,'access_revoked');
         policies.delete(short);
@@ -113,6 +119,10 @@ export function dashboard({dir,keys,workers,pool,send,fail,retire,members}) {
     }
     if (!id.startsWith('device-') || body.action !== 'settings') fail(400,'invalid_action');
     const patch = {};
+    if ('trust' in body) {
+      if (!['blocked','project','trusted'].includes(body.trust)) fail(400,'invalid_trust');
+      patch.trust=body.trust;
+    }
     if ('alias' in body) {
       if (typeof body.alias !== 'string' || body.alias.length>48 || /[\u0000-\u001f]/.test(body.alias))
         fail(400,'invalid_alias');

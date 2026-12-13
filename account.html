@@ -24,7 +24,20 @@
 </form>
 </section>
 <div id="cabinet" hidden>
-<div class="head"><div><h1>Мои устройства</h1><p id="identity"></p></div><button id="pair" class="primary">Подключить устройство</button></div>
+<div class="head"><div><h1>Мои устройства</h1><p id="identity"></p></div></div>
+<section class="setup">
+  <div><span class="tag">Шаг 1</span><h2>Скачайте коннектор</h2>
+    <p>Распакуйте ZIP целиком и запустите <strong>ShoggothConnector.exe</strong>.</p>
+    <button id="download" class="primary" disabled>Скачать для Windows x64</button>
+    <small id="build" role="status">Проверяем версию…</small>
+    <a id="releasePage" target="_blank" rel="noopener noreferrer" href="https://github.com/tnag700/Shoggoth-Connector/releases/latest">Страница релиза на GitHub ↗</a>
+    <details><summary>Проверить SHA-256</summary><code id="digest"></code></details>
+  </div>
+  <div><span class="tag">Шаг 2</span><h2>Подключите видеокарту</h2>
+    <p>Вставьте код в приложение. Он действует 10 минут. Если карта уже в списке, повторная привязка не нужна.</p>
+    <button id="pair">Получить код устройства</button>
+  </div>
+</section>
 <section id="pairing" hidden><h2>Одноразовый код устройства</h2>
 <p>Откройте Shoggoth Connector на компьютере с видеокартой. Вставьте этот код на экране подключения.</p>
 <code id="token"></code>

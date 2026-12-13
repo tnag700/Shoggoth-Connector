@@ -25,12 +25,16 @@ public partial class ConnectorWindow : Window
     private DeviceState? _state;
     private bool _executing, _exiting, _canClose, _rejected;
     private Task _refresh = Task.CompletedTask;
+    private readonly System.Threading.CancellationTokenSource _shutdown=new();
+    private DateTime _nextCheck;
+    private bool _updating;
     private readonly bool _preview;
     private readonly Drawing.Icon _icon;
 
     public ConnectorWindow(bool preview,bool tray)
     {
         InitializeComponent();
+        AppVersion.Text="Версия "+Updates.Current.ToString(3);
         _preview=preview;
         _icon=TrayIcon.Create();
         Icon=System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(_icon.Handle,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
@@ -72,6 +76,8 @@ public partial class ConnectorWindow : Window
         };
         _timer.Tick+=(_,_)=>{
             if(!_executing && !_exiting && _refresh.IsCompleted) _refresh=RefreshState();
+            if(!_exiting && !_updating && _worker.Options.AutoUpdate && _worker.Registered &&
+               !_rejected && _state?.Busy==false && DateTime.UtcNow>=_nextCheck) _=CheckUpdates();
         };
         StateChanged+=(_,_)=>{ if(WindowState==WindowState.Minimized) Hide(); };
         Closing+=ClosingWindow;
@@ -114,6 +120,30 @@ public partial class ConnectorWindow : Window
         Notice.Visibility=VisibleIf(text.Length>0);
         Message.Text=text;
         if (text.Length>0 && (_lines.Count==0 || !Journal.Text.EndsWith(text))) Log(text);
+    }
+
+    private async void CheckClick(object sender,RoutedEventArgs e) => await CheckUpdates();
+    private async Task CheckUpdates()
+    {
+        if (_updating || _preview) return;
+        if (!_worker.Registered) { UpdateStatus.Text="Сначала привяжите устройство.";return; }
+        _updating=true;
+        CheckUpdate.IsEnabled=false;
+        UpdateStatus.Text="Проверяем обновления…";
+        try
+        {
+            UpdateStatus.Text=await Updates.StageAsync(_shutdown.Token);
+            _nextCheck=DateTime.UtcNow.AddHours(12);
+        }
+        catch(Exception) {
+            UpdateStatus.Text="Не удалось загрузить или проверить обновление. Текущая версия сохранена.";
+            _nextCheck=DateTime.UtcNow.AddMinutes(30);
+        }
+        finally {
+            _updating=false;
+            CheckUpdate.IsEnabled=true;
+            if(!_exiting) Log(UpdateStatus.Text);
+        }
     }
 
     private async Task RefreshState()
@@ -183,11 +213,12 @@ public partial class ConnectorWindow : Window
         bool registered=_worker.Registered && !_rejected;
         bool running=_worker.IsRunning;
         bool online=running && _state?.Online==true;
+        bool pending=_state?.Trust=="blocked";
         bool paused=_state is { LocalPaused:true } or { Paused:true };
         bool ready=_plan is not null;
         bool busy=_state?.Busy==true;
         string status=!ready?"Диагностика":!registered?"Нужна привязка":!running?"Отключено":!online?
-            "Подключение":paused?"Пауза":busy?"Занята":"На связи";
+            "Подключение":pending?"Ждём допуска":paused?"Пауза":busy?"Занята":"На связи";
         StateText.Text="●  "+status;
         _tray.Text="Shoggoth · "+status;
         Pill.Background=Paint(!online?"#E3ECEF":paused?"#FFF0D3":"#DCF5E9");
@@ -208,7 +239,7 @@ public partial class ConnectorWindow : Window
         QueueHint.Text=_state?.NoQueue==true?"Ожидание отключено для этой карты.":
             _plan?.Queue==0?"Поддержка очереди не подтверждена.":"Ожидание на шлюзе. Одна генерация за раз.";
         ConnectButton.Content=running ? "Отключиться" : _plan?.Origin.Length==0 && _worker.Options.Port==0 ? "Установить и подключить" : "Подключиться";
-        Activity.Text=!running?"Карта отключена":!online?"Ожидаем подключения":paused?
+        Activity.Text=!running?"Карта отключена":!online?"Ожидаем подключения":pending?"Администратор должен разрешить генерацию для этой карты.":paused?
             (_state!.InFlight?"Завершаем текущий ответ":"Новые запросы приостановлены"):
             busy?"Идёт генерация":"Готова принимать запросы";
         Progress.Visibility=VisibleIf(running && !online);
@@ -285,6 +316,7 @@ public partial class ConnectorWindow : Window
         HiddenStart.IsChecked=settings.StartHidden;
         CloseToTray.IsChecked=settings.HideOnClose;
         Automatic.IsChecked=settings.ConnectOnLaunch;
+        AutoUpdate.IsChecked=settings.AutoUpdate;
         SwitchPage(SettingsPage);
     }
 
@@ -297,7 +329,7 @@ public partial class ConnectorWindow : Window
         bool changed=port!=current.Port || model!=current.Model || EngineKey.Password.Length>0 || ClearKey.IsChecked==true;
         if(changed && _worker.IsRunning) throw new InvalidOperationException("Отключите карту перед изменением локального сервера.");
         _worker.Configure(new Settings(port,model,LoginStart.IsChecked==true,HiddenStart.IsChecked==true,
-            CloseToTray.IsChecked==true,Automatic.IsChecked==true),EngineKey.Password.Trim(),ClearKey.IsChecked==true);
+            CloseToTray.IsChecked==true,Automatic.IsChecked==true,AutoUpdate.IsChecked==true),EngineKey.Password.Trim(),ClearKey.IsChecked==true);
         EngineKey.Clear();
         SwitchPage(Overview);
         Log("Настройки сохранены");
@@ -324,6 +356,7 @@ public partial class ConnectorWindow : Window
         if(_exiting) return;
         _exiting=true;
         _timer.Stop();
+        _shutdown.Cancel();
         try
         {
             await _refresh;

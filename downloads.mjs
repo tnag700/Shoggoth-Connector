@@ -1,0 +1,37 @@
+import {createHash,verify} from 'node:crypto';
+import {createReadStream,readFileSync,statSync} from 'node:fs';
+import {join} from 'node:path';
+import {pipeline} from 'node:stream/promises';
+
+const publicKey=readFileSync(new URL('./signer.pem',import.meta.url));
+export const archive='Shoggoth-Connector-Windows-x64.zip';
+export const payload=m=>Buffer.from(['Shoggoth-Connector-Windows-x64',m.version,m.size,m.sha256].join('\n'));
+
+export function release(dir,send,fail,key=publicKey) {
+  const folder=join(dir,'release');
+  let checked;
+  async function check(m,path) {
+    const hash=createHash('sha256');
+    for await(const part of createReadStream(path)) hash.update(part);
+    if(hash.digest('hex')!==m.sha256) fail(503,'invalid_release');
+  }
+  return async function download(res,zip) {
+    let m;
+    try {m=JSON.parse(readFileSync(join(folder,'latest.json'),'utf8'));}
+    catch {fail(503,'release_unavailable');}
+    if(!/^\d+\.\d+\.\d+$/.test(m.version)||!Number.isSafeInteger(m.size)||m.size<1||m.size>256*1024*1024||
+      !/^[a-f0-9]{64}$/.test(m.sha256)||!verify('sha256',payload(m),key,Buffer.from(m.signature||'','base64')))
+      fail(503,'invalid_release');
+    const path=join(folder,m.sha256+'.zip');
+    const stat=statSync(path,{throwIfNoEntry:false});
+    if(!stat || stat.size!==m.size) fail(503,'release_unavailable');
+    const identity=m.sha256+':'+stat.mtimeMs+':'+stat.ino;
+    if(checked?.identity!==identity) checked={identity,ready:check(m,path)};
+    await checked.ready;
+    if(!zip) return send(res,200,{version:m.version,size:m.size,sha256:m.sha256,signature:m.signature});
+    res.writeHead(200,{'Content-Type':'application/zip','Cache-Control':'private, no-store',
+      'Content-Disposition':'attachment; filename="'+archive+'"','Content-Length':m.size,
+      'X-Content-Type-Options':'nosniff','X-Accel-Buffering':'no'});
+    await pipeline(createReadStream(path),res);
+  };
+}

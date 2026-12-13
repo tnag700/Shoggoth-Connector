@@ -12,6 +12,9 @@
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
-    <Version>1.0.0</Version>
+    <Version>1.1.1</Version>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../signer.pem" LogicalName="release-key" />
+  </ItemGroup>
 </Project>

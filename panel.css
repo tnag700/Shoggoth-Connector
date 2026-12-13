@@ -76,6 +76,12 @@ dialog .actions{margin-top:24px;flex-wrap:wrap}
 dialog .danger{margin-right:auto}
 #code,#link{font:14px/1.5 Consolas,monospace;overflow-wrap:anywhere;padding:12px;background:#f0f5f6;border-radius:10px;margin:12px 0;user-select:all}
 .people{margin-top:20px}
+#events .item,#projects .item{flex-wrap:wrap;overflow-wrap:anywhere}
+#projects .item>div{max-width:100%}
+summary{cursor:pointer}
+.choice{display:flex;align-items:center;gap:8px;margin:9px 0;overflow-wrap:anywhere}
+.choice input{width:auto}
+#projectKey{display:block;user-select:all;overflow-wrap:anywhere;margin:16px 0;padding:16px;background:#eff6f5}
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);padding:13px 20px;color:white;background:#19343c;border-radius:10px;box-shadow:0 6px 24px #132f4130;max-width:92vw;z-index:2}
 @media(max-width:1000px){
   nav,main{padding-inline:20px}.grid{grid-template-columns:1fr 1fr .8fr .64fr 140px;gap:10px;padding-inline:16px}

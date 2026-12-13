@@ -44,13 +44,13 @@ export function accounts({dir,keys,fail}) {
   // Scrypt is memory intensive. Bound parallel calculations on the small VPS.
   let deriving=0;
   let budget=24, refill=Date.now();
-  async function passwordHash(password,salt) {
+  async function passwordHash(password,salt,p=3) {
     const now=Date.now();
     budget=Math.min(24,budget+(now-refill)/2000);
     refill=now;
     if (budget<1 || deriving>=3) fail(429,'retry_later');
     budget--; deriving++;
-    try { return await derive(password,salt,32,{N:32768,r:8,p:1,maxmem:48*1024*1024}); }
+    try { return await derive(password,salt,32,{N:32768,r:8,p,maxmem:48*1024*1024}); }
     finally { deriving--; }
   }
   async function signIn(body,register) {
@@ -60,15 +60,22 @@ export function accounts({dir,keys,fail}) {
     if (register) verify(body.link,body.code);
     const previous=profiles.get(name);
     const salt=(!register && previous?.salt) || secret();
-    const hash=await passwordHash(body.password,salt);
+    const upgrade=!register && previous && !previous.kdf;
+    const hash=await passwordHash(body.password,salt,upgrade?1:3);
     if (register) {
       // Recheck after the asynchronous derivation. Only one registration consumes this pair.
       const credential=verify(body.link,body.code);
       if (profiles.has(name) || existsSync(path(name))) fail(409,'name_taken');
       keys.consumeInvite(credential);
-      save({name,salt,hash:hash.toString('hex'),created:Date.now(),devices:[],suspended:false});
+      save({name,salt,kdf:2,hash:hash.toString('hex'),created:Date.now(),devices:[],suspended:false});
     } else if (!previous || profiles.get(name)?.suspended ||
                !timingSafeEqual(hash,Buffer.from(previous.hash,'hex'))) fail(401,'login_failed');
+    if(upgrade) {
+      const stronger=await passwordHash(body.password,salt);
+      const latest=profiles.get(name);
+      if(latest.suspended) fail(401,'login_failed');
+      save({...latest,kdf:2,hash:stronger.toString('hex')});
+    }
     clean();
     const token=secret(), until=Date.now()+8*3600000;
     sessions.set(digest(token),{name,until});

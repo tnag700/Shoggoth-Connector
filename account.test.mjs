@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readdirSync, readFileSync,writeFileSync } from 'node:fs';
+import {newFactor,otp} from './security.mjs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
@@ -14,12 +15,14 @@ async function fixture(t) {
   await once(server,'listening');
   t.after(()=>{server.closeAllConnections();server.close();rmSync(dir,{recursive:true,force:true});});
   const base='http://127.0.0.1:'+server.address().port;
-  const keys=credentials(dir),admin=secret();
-  keys.grant('admin',admin);
+  const keys=credentials(dir),primary=secret(),seed=newFactor();
+  keys.grant('admin',primary);
+  writeFileSync(join(dir,'admin.totp'),seed);
   async function post(path,body,token='') {
     const r=await fetch(base+path,{method:'POST',headers:{authorization:'Bearer '+token},body:JSON.stringify(body)});
     return {status:r.status,...await r.json()};
   }
+  const {token:admin}=await post('/admin/login',{code:otp(seed)},primary);
   const invite=()=>post('/admin/change',{action:'invite'},admin);
   return {dir,admin,keys,post,invite};
 }

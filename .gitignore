@@ -5,6 +5,11 @@ node_modules/
 *.user
 *.log
 private/
+*.totp
+*.dpapi
+*.pfx
+*.key
+*.jsonl
 *.zip
 *.exe
 known_hosts

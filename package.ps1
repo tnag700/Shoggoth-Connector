@@ -1,5 +1,14 @@
+param([string]$Thumbprint)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
+$certificate=$null
+if ($Thumbprint) {
+    $certificate=Get-Item -LiteralPath "Cert:\CurrentUser\My\$Thumbprint"
+    $rsa=[Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($certificate)
+    if ($rsa.ExportSubjectPublicKeyInfoPem().Trim().Replace("`r","") -cne (Get-Content signer.pem -Raw).Trim().Replace("`r","")) {
+        throw 'Certificate does not match pinned update key'
+    }
+}
 $stage = Join-Path $env:TEMP ('Shoggoth-Connector-' + [guid]::NewGuid().ToString('N'))
 $runtime = Join-Path $stage 'runtime'
 New-Item -ItemType Directory -Path $runtime | Out-Null
@@ -7,6 +16,11 @@ $publish = Join-Path $PSScriptRoot 'Desktop/bin/publish'
 dotnet publish Desktop/Connector.csproj -c Release -r win-x64 --self-contained true -o $publish --nologo
 if ($LASTEXITCODE) {throw 'Desktop publish failed'}
 Copy-Item -LiteralPath (Join-Path $publish 'ShoggothConnector.exe') -Destination $stage
+if($certificate) {
+    $exe=Join-Path $stage 'ShoggothConnector.exe'
+    $signed=Set-AuthenticodeSignature -FilePath $exe -Certificate $certificate -HashAlgorithm SHA256
+    if ((Get-AuthenticodeSignature -FilePath $exe).SignerCertificate.Thumbprint -ne $Thumbprint) {throw 'Executable signing failed'}
+}
 $node = (Get-Command node.exe).Source
 $files = @('Start.cmd','Stop.cmd','Plan.cmd','Control.cmd','Toggle.cmd','QUICKSTART.txt','connector.mjs','profiles.mjs','chat.mjs','install.mjs')
 foreach ($file in $files) {
@@ -18,6 +32,16 @@ $files += 'ShoggothConnector.exe'
 $zip = Join-Path (Split-Path $PSScriptRoot) 'Shoggoth-Connector-Windows-x64.zip'
 Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
 Get-FileHash $zip | Format-List
+if ($certificate) {
+    $version=([xml](Get-Content Desktop/Connector.csproj -Raw)).Project.PropertyGroup.Version
+    $size=(Get-Item $zip).Length
+    $hash=(Get-FileHash $zip).Hash.ToLowerInvariant()
+    $bytes=[Text.Encoding]::UTF8.GetBytes("Shoggoth-Connector-Windows-x64`n$version`n$size`n$hash")
+    $sig=$rsa.SignData($bytes,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $rsa.Dispose()
+    $manifest=@{version=$version;size=$size;sha256=$hash;signature=[Convert]::ToBase64String($sig)}
+    $manifest | ConvertTo-Json -Compress | Set-Content -Encoding utf8NoBOM -LiteralPath "$zip.json"
+}
 $check = Join-Path $stage 'check'
 Expand-Archive -LiteralPath $zip -DestinationPath $check
 $actual = Get-ChildItem -LiteralPath $check -File -Recurse

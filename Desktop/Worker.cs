@@ -15,12 +15,12 @@ using Microsoft.Win32;
 namespace ShoggothConnector;
 
 internal sealed record Settings(int Port = 0, string Model = "", bool LaunchAtLogin = false,
-    bool StartHidden = false, bool HideOnClose = true, bool ConnectOnLaunch = true);
+    bool StartHidden = false, bool HideOnClose = true, bool ConnectOnLaunch = true, bool AutoUpdate = true);
 
 internal sealed record DevicePlan(string Gpu, int Memory, int Free, string Engine, string Model,
     int Context, string Origin, int Queue, int Disk, int Ram, bool Registered);
 internal sealed record DeviceState(string Id, bool Paused, bool LocalPaused, bool NoQueue,
-    bool Online, bool Accepting, bool Busy, bool InFlight, int Phantom, int Limit);
+    bool Online, bool Accepting, bool Busy, bool InFlight, int Phantom, int Limit,string? Trust);
 
 internal sealed class Worker : IDisposable
 {
@@ -41,14 +41,16 @@ internal sealed class Worker : IDisposable
     }
     private Process? _process;
     public Settings Options { get; private set; }
-    public bool Registered => Read("device.txt").Length == 43;
-    public bool HasEngineKey => Read("engine-key.txt").Length != 0;
+    public bool Registered => File.Exists(Private("device.dpapi"));
+    public bool HasEngineKey => File.Exists(Private("engine-key.dpapi"));
     public event Action<string>? Log;
 
     public Worker()
     {
         if (!File.Exists(Path.Combine(_root,"connector.mjs")))
             throw new FileNotFoundException("Распакуйте архив целиком. Рядом с приложением нужен connector.mjs.");
+        Vault.Migrate("device");
+        Vault.Migrate("engine-key");
         try { Options = JsonSerializer.Deserialize<Settings>(Read("ui.json"),Json) ?? new(); }
         catch (JsonException) { Options = new(); }
     }
@@ -65,8 +67,7 @@ internal sealed class Worker : IDisposable
             if(next.LaunchAtLogin) run.SetValue("ShoggothConnector","\""+Environment.ProcessPath+"\""+(next.StartHidden?" --tray":""));
             else run.DeleteValue("ShoggothConnector",false);
         }
-        if (clearKey) File.Delete(Private("engine-key.txt"));
-        if (password.Length>0) Save("engine-key.txt",password);
+        if (clearKey || password.Length>0) Vault.Store("engine-key",password);
         Save("ui.json",JsonSerializer.Serialize(next,Json));
         Options=next;
     }
@@ -165,12 +166,12 @@ internal sealed class Worker : IDisposable
         if (IsRunning) throw new InvalidOperationException("Сначала отключите устройство.");
         string device=Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+','-').Replace('/','_');
         using var response=await Post("enroll",code,new {device});
-        Save("device.txt",device);
+        Vault.Store("device",device);
     }
 
     public async Task<DeviceState> Control(object? patch=null)
     {
-        using var response=await Post("worker/control",Read("device.txt"),patch ?? new {});
+        using var response=await Post("worker/control",Vault.Load("device"),patch ?? new {});
         return await response.Content.ReadFromJsonAsync<DeviceState>() ?? throw new IOException("Пустой ответ шлюза.");
     }
 

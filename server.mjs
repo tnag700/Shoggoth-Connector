@@ -6,6 +6,9 @@ import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 import { credentials, digest } from './access.mjs';
 import { accounts } from './accounts.mjs';
+import { release } from './downloads.mjs';
+import { security } from './security.mjs';
+import { projects as createProjects,consumerId } from './policy.mjs';
 import { chatError, modelPattern } from './chat.mjs';
 
 const MiB = 1024 * 1024;
@@ -50,16 +53,21 @@ function validateInfo(info) {
 }
 
 export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
-    waitMs = 75000, maxBytes = 24 * MiB }) {
+    waitMs = 75000, maxBytes = 24 * MiB, releaseKey }) {
   const keys = credentials(dir);
+  const auth=security(dir,keys,fail);
+  const {audit}=auth;
   const workers = new Map();
-  const pool = scheduler({workers,send,dispatch,timeout,waitMs,maxBytes});
+  const projects=createProjects(dir,keys,fail);
+  const pool = scheduler({workers,send,dispatch,timeout,waitMs,maxBytes,projects});
   const members = accounts({dir,keys,fail});
-  const panel = dashboard({dir,keys,workers,pool,send,fail,retire,members});
+  const download=release(dir,send,fail,releaseKey);
+  const panel = dashboard({dir,keys,workers,pool,send,fail,retire,members,projects});
   function retire(w, message) {
     if (w.waiting) send(w.waiting, 200, { retry: true });
     if (w.job) send(w.job.client, 503, { error: { message } });
     workers.delete(w.id);
+    audit(message,w.id);
   }
   function sweep() {
     const now = Date.now();
@@ -93,6 +101,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     if (!w) {
       w = { id, hash, lastUsed: 0, settings:panel.settings(id) };
       workers.set(id, w);
+      audit('device.online',id);
     }
     if (w.waiting) send(w.waiting, 200, { retry: true });
     w.waiting = null;
@@ -164,13 +173,27 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     if (route === '/health' && req.method === 'GET') return send(res, 200, { status: 'ok' });
     const token = /^Bearer ([\w-]{43})$/.exec(req.headers.authorization || '')?.[1];
     if (req.method === 'GET' && staticPage(route,res)) return;
+    if (req.method==='GET' && ['/releases/windows-x64','/releases/windows-x64/zip'].includes(route)) {
+      if (!keys.allowed('device',token)) members.current(token);
+      return download(res,route.endsWith('/zip'));
+    }
     if (route.startsWith('/admin/')) {
-      if (!keys.allowed('admin',token)) fail(401,'unauthorized');
-      if (req.method === 'GET' && route === '/admin/state') return send(res,200,panel.state());
+      if(post && route==='/admin/login') return send(res,200,auth.login(token,(await readJson(req,512)).code));
+      const actor=auth.current(token);
+      if(post && route==='/admin/logout') {
+        auth.logout(token);
+        audit('admin.logout',actor);
+        return send(res,200,{ok:true});
+      }
+      if (req.method === 'GET' && route === '/admin/state')
+        return send(res,200,{...panel.state(),events:auth.recent.slice().reverse()});
       if (post && route === '/admin/change') {
         const change = await readJson(req,2048);
-        if (!keys.allowed('admin',token)) fail(401,'unauthorized');
-        return send(res,200,panel.update(change));
+        auth.current(token);
+        const result=panel.update(change);
+        const subject=change.action==='invite'?'':change.action==='suspend'?change.name:result.id||change.id;
+        audit('admin.'+change.action,subject,actor);
+        return send(res,200,result);
       }
       fail(404,'unknown_admin_route');
     }
@@ -178,7 +201,9 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
       const body=await readJson(req,2048);
       if (route==='/account/register' || route==='/account/login') {
         const registering=route==='/account/register';
-        return send(res,registering ? 201 : 200,await members.signIn(body,registering));
+        const session=await members.signIn(body,registering);
+        audit(registering?'member.register':'member.login',session.name);
+        return send(res,registering ? 201 : 200,session);
       }
       const user=members.current(token);
       if (route==='/account/logout') {
@@ -190,13 +215,18 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
         const devices=panel.state().devices.filter(d=>user.devices.includes(d.id));
         return send(res,200,{name:user.name,devices});
       }
-      if (route==='/account/revoke' && user.devices.includes(body.id))
-        return send(res,200,panel.update({action:'revoke',id:'device-'+body.id}));
+      if (route==='/account/revoke' && user.devices.includes(body.id)) {
+        const result=panel.update({action:'revoke',id:'device-'+body.id});
+        audit('member.revoke',body.id,user.name);
+        return send(res,200,result);
+      }
       fail(404,'unknown_account_route');
     }
     if (post && route === '/enroll') {
       const body = await readJson(req, 512);
-      return send(res,201,members.enroll(token,body.device));
+      const enrolled=members.enroll(token,body.device);
+      audit('device.enroll',enrolled.id);
+      return send(res,201,enrolled);
     }
     if (route.startsWith('/worker/')) {
       if (!keys.allowed('device', token)) fail(401, 'unauthorized');
@@ -216,11 +246,12 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
       fail(404, 'unknown_worker_route');
     }
     if (!keys.allowed('consumer', token)) fail(401, 'unauthorized');
+    const consumer=consumerId(token);
     const scope = /^\/p\/([a-zA-Z0-9_-]+)(\/.*)$/.exec(route);
     const selected = scope && Buffer.from(scope[1], 'base64url').toString();
     if (scope) route = scope[2];
     if (req.method === 'GET') {
-      const {models,slots} = pool.snapshot(selected);
+      const {models,slots} = pool.snapshot(selected,consumer);
       if (route === '/v1/capacity') return send(res, 200, { models, slots });
       if (route === '/v1/models') return send(res, 200, { object: 'list',
         data: models.filter(m => url.searchParams.get('available') !== 'true' || m.free_slots) });
@@ -239,7 +270,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
       if (error) fail(400, error);
       sweep();
       if (scope && selected !== body.model) fail(503,'model_offline');
-      return pool.admit(body,res);
+      return pool.admit(body,res,consumer);
     }
     fail(404, 'not_found');
   }

@@ -63,7 +63,7 @@
     <StackPanel VerticalAlignment="Bottom">
      <Button Style="{StaticResource Nav}" Click="AccountClick">Мой кабинет  ↗</Button>
      <Button Style="{StaticResource Nav}" Click="TrayClick">Свернуть в трей</Button>
-     <TextBlock Margin="14,12,0,0" Foreground="#65808A" FontSize="12">Версия 1.0</TextBlock>
+     <TextBlock x:Name="AppVersion" Margin="14,12,0,0" Foreground="#65808A" FontSize="12"/>
     </StackPanel>
    </DockPanel>
   </Border>
@@ -153,6 +153,9 @@
         <CheckBox x:Name="HiddenStart">Запускать свёрнутым в трей</CheckBox>
         <CheckBox x:Name="Automatic">Подключать привязанную карту при запуске</CheckBox>
         <CheckBox x:Name="CloseToTray">При закрытии окна оставлять приложение в трее</CheckBox>
+        <CheckBox x:Name="AutoUpdate">Загружать подписанные обновления автоматически</CheckBox>
+        <TextBlock Style="{StaticResource Hint}" Name="UpdateStatus" TextWrapping="Wrap">Установка при следующем запуске приложения.</TextBlock>
+        <Button HorizontalAlignment="Left" Margin="0,8,0,0" x:Name="CheckUpdate" Click="CheckClick">Проверить обновления</Button>
       </StackPanel></Border>
       <StackPanel Orientation="Horizontal"><Button Style="{StaticResource Primary}" Click="SaveClick">Сохранить</Button><Button Margin="10,0,0,0" Click="OverviewClick">Отмена</Button></StackPanel>
      </StackPanel>

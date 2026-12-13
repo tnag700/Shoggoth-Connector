@@ -1,4 +1,11 @@
 main{max-width:980px;padding-top:8vh;padding-bottom:48px}
+.setup{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(295px,100%),1fr));margin-bottom:20px}
+.setup>div{padding:24px;min-width:0}.setup>div:first-child{background:#edf8f5}
+.setup h2{margin:14px 0 7px}.setup p{min-height:62px;overflow-wrap:anywhere}
+.setup button{margin:12px 0 8px;max-width:100%;white-space:normal;height:auto}
+.setup details{font-size:12px;color:#516964;margin-top:8px;cursor:pointer}
+#digest{display:block;overflow-wrap:anywhere;user-select:all;margin-top:7px}
+#releasePage{display:inline-block;margin-top:10px;font-size:14px;color:#076e60;text-underline-offset:3px}
 #auth{display:grid;grid-template-columns:1fr 1.15fr;box-shadow:0 12px 40px #173a3908}
 .intro,form{padding:42px}
 .intro{background:#e5f4ef;color:#144841;display:flex;flex-direction:column;justify-content:center}

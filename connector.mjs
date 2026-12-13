@@ -12,6 +12,31 @@ export const gatewayUrl = 'https://cyberkolkhoz.2-26-19-137.sslip.io/gpu';
 export const home = join(process.env.LOCALAPPDATA || '.', 'ShoggothGateway');
 const file = name => join(home, 'private', name);
 const read = name => existsSync(file(name)) ? readFileSync(file(name),'utf8').trim() : '';
+// Use the Windows user context shared with the desktop application. Pass
+// key material over private pipes, never in arguments or environment variables.
+function protect(bytes,action) {
+  const shell=join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+  const script="$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security; "+
+    "$bytes=[Convert]::FromBase64String([Console]::In.ReadToEnd()); "+
+    "$result=[Security.Cryptography.ProtectedData]::"+action+"($bytes,$null,'CurrentUser'); "+
+    "[Console]::Write([Convert]::ToBase64String($result))";
+  try {
+    return Buffer.from(execFileSync(shell,['-NoProfile','-NonInteractive','-Command',script],
+      {windowsHide:true,input:bytes.toString('base64'),encoding:'utf8',stdio:['pipe','pipe','pipe']}),'base64');
+  } catch {throw Error('Не удалось прочитать или сохранить ключ Windows. Проверьте профиль пользователя.');}
+}
+function saveSecret(name,value) {
+  writeFileSync(file(name+'.dpapi'),protect(Buffer.from(value),'Protect'),{flag:'wx'});
+}
+function loadSecret(name) {
+  const path=file(name+'.dpapi'),legacy=read(name+'.txt');
+  if(legacy && !existsSync(path)) saveSecret(name,legacy);
+  if(!existsSync(path)) return '';
+  const value=protect(readFileSync(path),'Unprotect').toString();
+  if(legacy && legacy!==value) throw Error('Ключ прежней установки изменился.');
+  if(legacy) remove(name+'.txt');
+  return value;
+}
 const remove = name => { if (existsSync(file(name))) unlinkSync(file(name)); };
 const bearer = key => ({ Authorization: 'Bearer ' + key });
 const json = { 'Content-Type': 'application/json' };
@@ -43,13 +68,14 @@ async function ask(text) {
 }
 
 async function pair(signal) {
-  if (read('device.txt')) return read('device.txt');
+  const previous=loadSecret('device');
+  if (previous) return previous;
   console.log('Карта будет обрабатывать текст и вызовы инструментов участников шлюза. Входящие порты не нужны.');
   const invite = await ask('Вставьте код устройства из кабинета участника и нажмите Enter: ');
   if (!/^[\w-]{43}$/.test(invite)) throw Error('Неверный формат приглашения.');
   const key = randomBytes(32).toString('base64url');
   await exchange(gatewayUrl, '/enroll', invite, { device: key }, signal);
-  writeFileSync(file('device.txt'), key, { flag: 'wx', mode: 0o600 });
+  saveSecret('device',key);
   return key;
 }
 
@@ -114,7 +140,7 @@ export async function connect({ base, key, local, card, signal, log = console.lo
         }
       } catch (e) {
         if (signal.aborted) break;
-        if (e.status === 401) throw Error('Доступ отозван. Запросите новое приглашение и запустите Start.cmd reset.');
+        if (e.status === 401) throw Error('Доступ отозван. Получите код устройства в кабинете и заново привяжите карту.');
         if (e.status === 400) throw Error('Шлюз не принял описание модели.');
         log(e.message + ' Повтор через ' + retry/1000 + ' с.');
         await sleep(retry, undefined, { signal }).catch(() => {});
@@ -140,7 +166,7 @@ function printState(s) {
 }
 
 async function controls(action) {
-  const key = read('device.txt');
+  const key = loadSecret('device');
   if (!key) throw Error('Сначала зарегистрируйте коннектор через Start.cmd.');
   const change = patch => exchange(gatewayUrl,'/worker/control',key,patch,AbortSignal.timeout(12000));
   let state = await change({});
@@ -179,7 +205,7 @@ async function main() {
   const port = Number(process.env.GPU_PORT);
   if (port && (!Number.isInteger(port) || port < 1 || port > 65535)) throw Error('Некорректный GPU_PORT');
   const model = port ? process.env.GPU_MODEL : undefined;
-  const apiKey = port ? read('engine-key.txt') : undefined;
+  const apiKey = port ? loadSecret('engine-key') : undefined;
   let local;
   for (const candidate of port ? [port] : [19281,8081,8080,8003]) {
     local = await inspect(candidate, plan, model, apiKey).catch(() => null);
@@ -190,7 +216,7 @@ async function main() {
     console.log(JSON.stringify({ gpu:card.gpu, memory:card.vramMiB, free:card.freeMiB,
       engine:local?.engine || plan.engine, model:local?.model || (plan.family+' '+plan.quant),
       context:local?.context || plan.context, origin:local?.origin || '', queue:local?.queue?.limit || 0,
-      disk:plan.disk, ram:plan.ram, registered:!!read('device.txt') }));
+      disk:plan.disk, ram:plan.ram, registered:existsSync(file('device.dpapi')) }));
     return;
   }
   console.log(card.gpu + ' · ' + card.vramMiB + ' МиБ, свободно ' + card.freeMiB + ' МиБ.');
@@ -216,8 +242,8 @@ async function main() {
   process.on('SIGINT', () => stop.abort());
   process.on('SIGTERM', () => stop.abort());
   try {
-    if (action === 'reset') remove('device.txt');
-    if (action === 'desktop' && !read('device.txt')) throw Error('Подключите устройство через личный кабинет.');
+    if (action === 'reset') {remove('device.dpapi');remove('device.txt');}
+    if (action === 'desktop' && !existsSync(file('device.dpapi'))) throw Error('Подключите устройство через личный кабинет.');
     const key = await pair(stop.signal);
     if (!local) {
       if (action === 'desktop' && process.env.GPU_INSTALL !== plan.engine + '/' + plan.quant)
