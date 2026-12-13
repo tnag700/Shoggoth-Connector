@@ -103,25 +103,27 @@ public partial class ConnectorWindow
             var models=options.Models is {Length:>0} ? options.Models : worker.DetectedModels;
             var body=new StackPanel();
             body.Children.Add(AccountRow(address,state+(worker==_worker ? " · Выбран" : ""),"Открыть",
-                ()=>SelectServer(worker,false)));
+                "Перейти к этому подключению и его переключателям приёма задач и очереди.",()=>SelectServer(worker,false)));
             if (models.Length>0) body.Children.Add(Hint(string.Join(", ",models)));
             if (!string.IsNullOrWhiteSpace(options.Description)) body.Children.Add(Hint(options.Description));
             var buttons=new WrapPanel { Margin=new Thickness(0,12,0,0) };
-            void Add(string label,Func<Task> action)
+            void Add(string label,string hint,Func<Task> action)
             {
-                var button=new Button { Content=label, Padding=new Thickness(12,6,12,6), Margin=new Thickness(0,0,8,4) };
+                var button=new Button { Content=label, ToolTip=hint, Padding=new Thickness(12,6,12,6), Margin=new Thickness(0,0,8,4) };
                 button.Click+=async (_,_)=>await Execute(action);
                 buttons.Children.Add(button);
             }
-            Add("Настроить",()=>SelectServer(worker,true));
+            Add("Настроить","Изменить параметры и описания этого подключения.",()=>SelectServer(worker,true));
             if (worker.IsRunning)
-                Add("Отключить",async ()=>{await worker.Stop(); DrawServers();});
+                Add("Отключить","Запрос на этом сервере может прерваться. Другие подключения продолжат работу.",
+                    async ()=>{await worker.Stop(); DrawServers();});
             else
             {
                 if (worker.Registered && options.Server.Length>0)
-                    Add("Подключить",async ()=>{await SelectServer(worker,false); if (!_rejected) Start();});
+                    Add("Подключить","Предоставить выбранные модели участникам через шлюз.",
+                        async ()=>{await SelectServer(worker,false); if (!_rejected) Start();});
                 else if (!worker.Registered && worker!=Primary)
-                    Add("Удалить",async ()=>{
+                    Add("Удалить","Удалить настройки подключения с этого ПК. Движок и файлы моделей останутся.",async ()=>{
                         if (MessageBox.Show(this,"Удалить локальные настройки этого сервера?","Удаление",
                             MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes) return;
                         worker.RemoveLocal();
@@ -154,7 +156,7 @@ public partial class ConnectorWindow
             if (_workers.Any(w=>KnownAddress(w) is string address && CanonicalAddress(address)==key)) continue;
             added++;
             ServerList.Children.Add(AccountRow(server.Engine,server.Address+" · "+string.Join(", ",server.Models),
-                "Настроить",()=>{
+                "Настроить","Проверить найденный адрес и выбрать модели для общего доступа.",()=>{
                     AddServer(server);
                     return Task.CompletedTask;
                 }));

@@ -391,13 +391,16 @@ public partial class ConnectorWindow : Window
         QueueHint.Text=_state?.NoQueue==true?"Ожидание отключено для этого сервера.":
             _server?.Queue==0?"Поддержка очереди не подтверждена.":"Ожидание на шлюзе. Одна генерация за раз.";
         ConnectButton.Content=running ? "Отключиться" : "Подключиться";
+        ConnectButton.ToolTip=running ? "Разорвать связь этого движка со шлюзом. Запрос может прерваться. Чтобы дождаться ответа, сначала выключите «Принимать задачи»." :
+            ready ? "Разрешить шлюзу направлять запросы участников на выбранные модели. Если включена пауза, она сохранится." :
+            "Запустите движок, проверьте адрес и модели через «Настроить», затем нажмите «Обновить».";
         Activity.Text=!running?"Отключено от шлюза":!online?"Ожидаем подключения":pending?"Администратор должен разрешить генерацию для этого сервера.":paused?
             (_state!.InFlight?"Завершаем текущий ответ":"Новые запросы приостановлены"):
             busy || _state!.InFlight ? "Идёт генерация" :
-            _state.Accepting ? "Готов принимать запросы" : "Ожидаем разрешения на приём запросов";
+            _state.Accepting ? "Готов принимать запросы участников шлюза" : "Ожидаем разрешения на приём запросов";
         Progress.Visibility=VisibleIf(running && !online);
         if (!running && !ready)
-            Detail.Text=_worker.Options.Server.Length==0 ? "Выберите адрес и модели в настройках." : "Проверьте адрес и ключ API.";
+            Detail.Text=_worker.Options.Server.Length==0 ? "Нажмите «Настроить» и выберите адрес и модели." : "Проверьте адрес и ключ API.";
         else if (online || !running)
             Detail.Text=_state?.Id is string id ? "ID сервера · "+id : "Подключение через HTTPS";
     }
@@ -525,10 +528,12 @@ public partial class ConnectorWindow : Window
         foreach (var id in ids)
         {
             var box=new CheckBox { Content=new TextBlock { Text=id, TextWrapping=TextWrapping.Wrap },
+                ToolTip="После подключения отмеченные модели будут доступны участникам шлюза. Можно выбрать от 1 до 16 моделей.",
                 Tag=id, IsChecked=selected.Contains(id) || ids.Length==1 };
             Choices.Children.Add(box);
             var note=new TextBox { MaxLength=200, Text=_modelNotes.GetValueOrDefault(id,""),
-                ToolTip="Описание модели · роли и ограничения", Margin=new Thickness(20,0,4,6),
+                ToolTip="Здесь укажите специализацию и ограничения только этой модели. До 200 знаков. Подсказку может увидеть внешняя модель директора.",
+                Margin=new Thickness(20,0,4,6),
                 Visibility=VisibleIf(box.IsChecked==true) };
             System.Windows.Automation.AutomationProperties.SetName(note,"Описание модели "+id);
             note.TextChanged+=(_,_)=>_modelNotes[id]=note.Text;

@@ -29,6 +29,7 @@ public partial class ConnectorWindow
         DeviceEntry.Visibility=VisibleIf(NeedsLogin);
         Pill.Visibility=VisibleIf(!welcome && (_worker.Registered || _worker.Options.Server.Length>0 ||
             Overview.Visibility==Visibility.Visible || ServersPage.Visibility==Visibility.Visible));
+        RefreshHelp();
     }
 
     private void GatewayResponded(bool online)
@@ -66,28 +67,47 @@ public partial class ConnectorWindow
 
     private void RenderConnection()
     {
-        string gateway=_gatewayOnline switch { true=>"На связи",false=>"Нет связи",null=>"Проверка…" };
+        var (gateway,hint)=_gatewayOnline switch {
+            true=>("На связи","Шлюз отвечает. Чтобы использовать модели участников, достаточно войти в аккаунт. Предоставлять собственную модель необязательно."),
+            false=>("Нет связи","Шлюз не ответил. Проверьте подключение к интернету. Коннектор повторит проверку сам."),
+            null=>("Проверка…","Проверяем связь со шлюзом. Запускать свой движок для этого не нужно.")
+        };
+        GatewayBadge.ToolTip=hint;
         Badge(GatewayBadge,GatewayStatus,gateway,
             _gatewayOnline switch { true=>"Green",false=>"Disconnected",null=>"Offline" },
             _gatewayOnline.HasValue ? "StatusInk" : "Muted");
 
-        var (label,background,ink)=ServerConnection();
+        var (label,background,ink,tip)=ServerConnection();
+        Pill.ToolTip=tip;
         Badge(Pill,StateText,label,background,ink);
+        RefreshHelp();
         string trayStatus=_worker.Registered && _gatewayOnline!=false ? label : "Шлюз · "+gateway;
         _tray.Text=Title+" · "+trayStatus;
     }
 
-    private (string Label,string Background,string Ink) ServerConnection()
+    private (string Label,string Background,string Ink,string Tip) ServerConnection()
     {
-        if (_rejected) return ("Нет доступа","Warn","WarnInk");
-        if (!_worker.Registered) return ("Не подключён","Offline","Muted");
-        if (!_worker.IsRunning) return ("Отключён","Offline","Muted");
-        if (_gatewayOnline==false) return ("Нет связи","Warn","WarnInk");
-        if (_state?.Online!=true) return ("Подключение…","Waiting","WaitingInk");
-        if (_state.Trust=="blocked") return ("Ждёт допуска","Waiting","WaitingInk");
-        if (_state.Paused || _state.LocalPaused) return ("На паузе","Waiting","WaitingInk");
-        if (_state.Busy || _state.InFlight) return ("Генерация","Soft","Accent");
-        if (!_state.Accepting) return ("Не принимает","Waiting","WaitingInk");
-        return ("В пуле","Soft","Accent");
+        if (_rejected) return ("Нет доступа","Warn","WarnInk",
+            "Шлюз отклонил ключ устройства. В «Обзоре» привяжите подключение заново.");
+        if (!_worker.Registered) return ("Не подключён","Offline","Muted",
+            "Чтобы делиться моделями, привяжите подключение в «Обзоре». Для работы с чужими моделями достаточно войти в аккаунт.");
+        if (!_worker.IsRunning) return ("Отключён","Offline","Muted",
+            "Шлюз не отправляет сюда запросы. Запустите движок и нажмите «Подключиться» в «Обзоре».");
+        if (_gatewayOnline==false) return ("Нет связи","Warn","WarnInk",
+            "Пока нет ответа шлюза, нельзя проверить доступность вашего сервера для участников.");
+        if (_state?.Online!=true) return ("Подключение…","Waiting","WaitingInk",
+            "Ждём подтверждения от шлюза. Если статус не меняется, проверьте журнал в разделе «События».");
+        if (_state.Trust=="blocked") return ("Ждёт допуска","Waiting","WaitingInk",
+            "Администратор шлюза должен разрешить этому серверу принимать запросы. ID сервера указан в «Обзоре».");
+        if (_state.Paused) return ("На паузе","Waiting","WaitingInk",
+            "Администратор приостановил выдачу задач. Обратитесь к нему, чтобы снять ограничение.");
+        if (_state.LocalPaused) return ("На паузе","Waiting","WaitingInk",
+            "Шлюз не выдаёт новых задач. Чтобы снова получать запросы участников, включите «Принимать задачи» в «Обзоре».");
+        if (_state.Busy || _state.InFlight) return ("Генерация","Soft","Accent",
+            "Сервер обрабатывает запрос. Чтобы закончить ответ и не получать новых задач, выключите «Принимать задачи».");
+        if (!_state.Accepting) return ("Не принимает","Waiting","WaitingInk",
+            "Подключение установлено, но шлюз пока не выдаёт задач. Проверьте «Обзор» и последние события.");
+        return ("В пуле","Soft","Accent",
+            "Ваш сервер свободен. Шлюз может направить запросы других участников на выбранные вами модели.");
     }
 }

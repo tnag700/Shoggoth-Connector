@@ -155,12 +155,12 @@ public partial class ConnectorWindow
 
     private TextBlock Hint(string text) => new() {Text=text, Style=(Style)FindResource("Hint")};
 
-    private DockPanel AccountRow(string title,string subtitle,string? action=null,Func<Task>? click=null)
+    private DockPanel AccountRow(string title,string subtitle,string? action=null,string? hint=null,Func<Task>? click=null)
     {
         var row=new DockPanel { Margin=new Thickness(0,14,0,2) };
         if (click!=null)
         {
-            var button=new Button { Content=action, Margin=new Thickness(10,0,0,0),
+            var button=new Button { Content=action, ToolTip=hint, Margin=new Thickness(10,0,0,0),
                 Padding=new Thickness(10,6,10,6), VerticalAlignment=VerticalAlignment.Center };
             DockPanel.SetDock(button,Dock.Right);
             button.Click+=async (_,_)=>await Execute(click);
@@ -190,7 +190,8 @@ public partial class ConnectorWindow
                 !device.Accepting ? "Пауза" : device.Busy ? "Занят" : "Свободен";
             string title=device.Alias.Length>0 ? device.Alias : device.Info?.Model ?? device.Id;
             string description=state+" · "+device.Id+(local!=null ? " · Этот ПК" : "");
-            MemberDevices.Children.Add(AccountRow(title,description,"Отвязать",async ()=>{
+            MemberDevices.Children.Add(AccountRow(title,description,"Отвязать",
+                "Отвязка прервёт активную генерацию. Для перерыва выключите «Принимать задачи» в «Обзоре».",async ()=>{
                 if (MessageBox.Show(this,"Отозвать доступ сервера "+device.Id+"? Активная генерация прервётся.",
                     "Отвязать сервер",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes) return;
                 await _account.Revoke(device.Id);
@@ -209,7 +210,8 @@ public partial class ConnectorWindow
             string until=DateTimeOffset.FromUnixTimeMilliseconds(session.Until).LocalDateTime.ToString("g");
             string title=(session.Current ? "Этот сеанс" : "Вход "+session.Id[..6])+" · "+date;
             MemberSessions.Children.Add(session.Current ? AccountRow(title,"До "+until) :
-                AccountRow(title,"До "+until,"Завершить",async ()=>{
+                AccountRow(title,"До "+until,"Завершить",
+                    "На том устройстве потребуется снова войти в аккаунт. Привязанные движки продолжат работу.",async ()=>{
                     await _account.EndSession(session.Id);
                     await RefreshAccount();
                 }));
