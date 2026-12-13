@@ -210,7 +210,7 @@ function deleteMember(a) {
   remove.disabled=true;
   confirm.oninput=()=>{remove.disabled=confirm.value!==a.name;};
   modal('Удалить участника?',
-    node('p','Все сеансы завершатся, ключи серверов будут отозваны. Активные генерации прервутся.'),
+    node('p','Все сеансы завершатся. Личный ключ Shoggoth и ключи серверов будут отозваны. Генерации на этих серверах прервутся.'),
     node('p','Логин освободится для новой регистрации. Записи в журнале сохранятся. Отменить удаление нельзя.'),
     label,confirm,group('actions',button('Отмена',null,close),remove));
   confirm.focus();
@@ -218,10 +218,10 @@ function deleteMember(a) {
 function accountRow(a) {
   const label=a.suspended?'Разблокировать':'Заблокировать';
   const toggle=button(label,null,()=>modal(label+' участника?',node('p',a.suspended?
-    'Участник сможет войти и подключить свои устройства заново.':'Сеансы и ключи устройств будут отозваны. Активные генерации прервутся.'),
+    'Участник сможет войти, получить новый ключ Shoggoth и подключить свои устройства заново.':'Завершатся все сеансы. Личный ключ Shoggoth и ключи устройств будут отозваны. Генерации на этих устройствах прервутся.'),
     group('actions',button('Отмена',null,close),button(label,null,()=>change(
       {action:'suspend',name:a.name,accountId:a.accountId,suspended:!a.suspended},'Настройки участника изменены'),'primary'))));
-  return group('item',group('',node('b',a.name),node('small','Устройств: '+a.devices.length+' · '+date(a.created))),
+  return group('item',group('',node('b',a.name),node('small','Устройств: '+a.devices.length+' · '+date(a.created)+(a.hasHarnessKey?' · Ключ Shoggoth выдан':''))),
     group('actions',toggle,button('Удалить',null,()=>deleteMember(a),'danger')));
 }
 function fill(id,items,render,empty) {

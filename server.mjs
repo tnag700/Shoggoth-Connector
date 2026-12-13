@@ -237,6 +237,16 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
         members.logout(token);
         return send(res,200,{ok:true});
       }
+      if (route==='/account/harness-key') {
+        const key=members.harnessKey(user);
+        audit(user.harnessNonce?'harness.copy':'harness.issue',user.name);
+        return send(res,200,{key});
+      }
+      if (route==='/account/revoke-harness-key') {
+        members.revokeHarnessKey(user);
+        audit('harness.revoke',user.name);
+        return send(res,200,{ok:true});
+      }
       if (route==='/account/connect') {
         if (body.device===token) fail(400,'invalid_device');
         const result=members.attach(user,body.device,true);
@@ -250,7 +260,8 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
       if (route==='/account/pair') return send(res,201,members.pair(user));
       if (route==='/account/devices') {
         const devices=panel.state().devices.filter(d=>user.devices.includes(d.id));
-        return send(res,200,{name:user.name,devices,sessions:members.desktopSessionsFor(user,token)});
+        return send(res,200,{name:user.name,devices,sessions:members.desktopSessionsFor(user,token),
+          hasHarnessKey:!!user.harnessNonce});
       }
       if (route==='/account/revoke' && user.devices.includes(body.id)) {
         const result=panel.update({action:'revoke',id:'device-'+body.id});
@@ -282,7 +293,8 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
       }
       fail(404, 'unknown_worker_route');
     }
-    if (!keys.allowed('consumer', token)) fail(401, 'unauthorized');
+    const canUseModels=()=>members.allowsHarness(token) || keys.allowed('consumer',token);
+    if (!canUseModels()) fail(401,'unauthorized');
     const scope = /^\/p\/([a-zA-Z0-9_-]+)(\/.*)$/.exec(route);
     const selected = scope && Buffer.from(scope[1], 'base64url').toString();
     if (scope) route = scope[2];
@@ -306,6 +318,8 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     }
     if (post && route === '/v1/chat/completions') {
       const body = await readJson(req);
+      // A member can lose access while the request body is still arriving.
+      if (!canUseModels()) fail(401,'unauthorized');
       const error = chatError(body);
       if (error) fail(400, error);
       sweep();

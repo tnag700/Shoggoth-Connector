@@ -59,6 +59,7 @@ public partial class ConnectorWindow : Window
         _tray=new Forms.NotifyIcon {Icon=_icon,Text="Shoggoth Connector",ContextMenuStrip=menu,Visible=!preview};
         _tray.DoubleClick+=(_,_)=>Restore();
         GatewayAddress.Text=Worker.Gateway;
+        HarnessUrl.Text=Worker.HarnessUrl;
         bool firstRun=!_workers.Any(w=>w.Registered) && !_account.HasSession;
         SwitchPage(firstRun || invitation!=null ? AccountPage : Overview);
         Loaded+=async (_,_)=>{
@@ -87,6 +88,9 @@ public partial class ConnectorWindow : Window
                 DrawServers();
                 await Task.Delay(150);
                 Capture("servers");
+                SwitchPage(HarnessPage);
+                await Task.Delay(150);
+                Capture("harness");
                 ShowSettings();
                 await Task.Delay(180);
                 Capture("settings");
@@ -192,7 +196,7 @@ public partial class ConnectorWindow : Window
     {
         if(_executing || _exiting) return;
         _executing=true;
-        AccountPage.IsEnabled=ServerList.IsEnabled=BindButton.IsEnabled=false;
+        AccountPage.IsEnabled=HarnessPage.IsEnabled=ServerList.IsEnabled=BindButton.IsEnabled=false;
         Notify("");
         DiscoverButton.IsEnabled=SaveButton.IsEnabled=false;
         ScanButton.IsEnabled=ConnectButton.IsEnabled=PairButton.IsEnabled=false;
@@ -208,7 +212,7 @@ public partial class ConnectorWindow : Window
         finally
         {
             _executing=false;
-            AccountPage.IsEnabled=ServerList.IsEnabled=BindButton.IsEnabled=true;
+            AccountPage.IsEnabled=HarnessPage.IsEnabled=ServerList.IsEnabled=BindButton.IsEnabled=true;
             SaveButton.IsEnabled=true;
             DiscoverButton.IsEnabled=!string.IsNullOrWhiteSpace(ServerUrl.Text);
             if (!_exiting) RenderState();
@@ -413,9 +417,11 @@ public partial class ConnectorWindow : Window
 
     private void SwitchPage(StackPanel page)
     {
+        if (page!=AccountPage) _returnToHarness=false;
+        if (page!=HarnessPage) HarnessFeedback.Text="";
         if (page!=SettingsPage) ApplyTheme(Primary.Options.Theme);
         PageScroll.ScrollToTop();
-        foreach(var (panel,button,title) in new[]{(Overview,OverviewNav,"Мой сервер"),(ServersPage,ServersNav,"Мои серверы"),(AccountPage,AccountNav,"Аккаунт"),(SettingsPage,SettingsNav,"Настройки"),(LogPage,LogNav,"События")})
+        foreach(var (panel,button,title) in new[]{(Overview,OverviewNav,"Мой сервер"),(ServersPage,ServersNav,"Мои серверы"),(HarnessPage,HarnessNav,"Подключить Shoggoth"),(AccountPage,AccountNav,"Аккаунт"),(SettingsPage,SettingsNav,"Настройки"),(LogPage,LogNav,"События")})
         {
             bool active=page==panel;
             panel.Visibility=VisibleIf(active);

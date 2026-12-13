@@ -1,4 +1,4 @@
-import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { existsSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,11 +21,40 @@ export function issueInvite(keys) {
 export function accounts({dir,keys,fail}) {
   const day=86400000;
   const sessions=new Map(), codes=new Map(), profiles=new Map();
+  // A member can copy the same key on another PC. The random per-issuance
+  // nonce is in the profile, the derivation secret stays on the gateway.
+  const harnessHashes=new Set();
+  const seedPath=join(dir,'harness-seed');
+  let seed;
+  function deriveHarnessKey(user) {
+    if (!seed) {
+      if (!existsSync(seedPath)) writeFileSync(seedPath,randomBytes(32),{mode:0o600,flag:'wx'});
+      const stored=readFileSync(seedPath);
+      if (stored.length!==32) throw Error('Invalid harness seed');
+      seed=stored;
+    }
+    return createHmac('sha256',seed).update('shoggoth:v1:'+user.salt+':'+user.harnessNonce).digest('base64url');
+  }
+  function allowsHarness(token) {
+    return isToken(token) && harnessHashes.has(digest(token));
+  }
+  function harnessKey(user) {
+    if (user.harnessNonce) return deriveHarnessKey(user);
+    const updated={...user,harnessNonce:secret()};
+    const key=deriveHarnessKey(updated);
+    save(updated);
+    return key;
+  }
+  function revokeHarnessKey(user) {
+    if (user.harnessNonce) save({...user,harnessNonce:undefined});
+  }
+
   const path = name => join(dir,'member-'+name+'.json');
   for(const entry of readdirSync(dir)) {
     if (!/^member-[a-z0-9_-]+\.json$/.test(entry)) continue;
     const user = JSON.parse(readFileSync(join(dir,entry),'utf8'));
     profiles.set(user.name,user);
+    if (!user.suspended && user.harnessNonce) harnessHashes.add(digest(deriveHarnessKey(user)));
     if (!user.suspended) for (const entry of user.desktopSessions ?? []) {
       if (entry.until>Date.now()) sessions.set(entry.hash,{name:user.name,until:entry.until});
     }
@@ -35,6 +64,12 @@ export function accounts({dir,keys,fail}) {
     const file=path(user.name);
     writeFileSync(file+'.new',JSON.stringify(user),{mode:0o600});
     renameSync(file+'.new',file);
+    // Only change live permissions after the profile update has committed.
+    const previous=profiles.get(user.name);
+    if (previous?.harnessNonce!==user.harnessNonce) {
+      if (previous?.harnessNonce) harnessHashes.delete(digest(deriveHarnessKey(previous)));
+      if (user.harnessNonce && !user.suspended) harnessHashes.add(digest(deriveHarnessKey(user)));
+    }
     profiles.set(user.name,user);
   }
   function clean() {
@@ -153,7 +188,7 @@ export function accounts({dir,keys,fail}) {
     return result;
   }
   function attach(user,device,retry=false) {
-    if (!isToken(device)) fail(400,'invalid_device');
+    if (!isToken(device) || allowsHarness(device) || keys.allowed('consumer',device)) fail(400,'invalid_device');
     const id=digest(device).slice(0,12);
     if (keys.allowed('device',device)) {
       if (retry && user.devices.includes(id)) return {id};
@@ -174,7 +209,7 @@ export function accounts({dir,keys,fail}) {
   function list() {
     const ids=new Set(keys.list());
     return [...profiles.values()].map(user=>({
-      name:user.name, accountId:accountId(user), suspended:user.suspended, created:user.created,
+      name:user.name, accountId:accountId(user), hasHarnessKey:!!user.harnessNonce, suspended:user.suspended, created:user.created,
       devices:user.devices.filter(d=>ids.has('device-'+d))
     }));
   }
@@ -187,7 +222,8 @@ export function accounts({dir,keys,fail}) {
         for(const [id,entry] of table) if(entry.name===name) table.delete(id);
       for(const id of user.devices) if(keys.list().includes('device-'+id)) revoke(id);
     }
-    save({...user,suspended,desktopSessions:suspended ? [] : user.desktopSessions});
+    save({...user,suspended,harnessNonce:suspended ? undefined : user.harnessNonce,
+      desktopSessions:suspended ? [] : user.desktopSessions});
     return {ok:true};
   }
   function remove({name,accountId:expectedId,confirm},revoke) {
@@ -200,5 +236,6 @@ export function accounts({dir,keys,fail}) {
     profiles.delete(name);
     return {ok:true};
   }
-  return {signIn,current,pair,enroll,attach,list,suspend,remove,logout,endSession,desktopSessionsFor};
+  return {signIn,current,pair,enroll,attach,list,suspend,remove,logout,endSession,desktopSessionsFor,
+    allowsHarness,harnessKey,revokeHarnessKey};
 }

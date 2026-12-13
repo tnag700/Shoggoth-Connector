@@ -23,7 +23,8 @@ async function fixture(t) {
   }
   const {token:admin}=await post('/admin/login',{},primary);
   const invite=()=>post('/admin/change',{action:'invite'},admin);
-  return {dir,admin,keys,post,invite};
+  const get=(path,token)=>fetch(base+path,{headers:{authorization:'Bearer '+token}});
+  return {dir,admin,keys,post,invite,get};
 }
 
 test('Ссылка и код образуют одну пару, гонка регистрации не создаёт вторую учётную запись',async t=>{
@@ -170,4 +171,72 @@ test('Прямая привязка без кода не отменяет код
   assert.equal((await post('/account/devices',{},token)).devices.length,2);
   assert.equal((await post('/account/revoke',{id:grant.id},token)).status,200);
   assert.equal((await post('/worker/control',{},device)).status,401);
+});
+
+test('У каждого участника свой ключ Shoggoth до отзыва. Права устройств и сеансов не смешиваются',async t=>{
+  const {post,invite,get,dir,admin,keys}=await fixture(t);
+  const credentials1={name:'member1',password:secret()};
+  const a=await post('/account/register',{...await invite(),...credentials1});
+  const b=await post('/account/register',{...await invite(),name:'member2',password:secret()});
+  const issue=token=>post('/account/harness-key',{},token);
+  const capacity=async token=>(await get('/v1/capacity',token)).status;
+  const first=await issue(a.token);
+  assert.equal(first.status,200);
+  assert.match(first.key,/^[\w-]{43}$/);
+  const second=await issue(b.token);
+  assert.notEqual(first.key,second.key);
+  assert.equal((await issue(a.token)).key,first.key);
+  assert.equal((await get('/v1/models',first.key)).status,200);
+  assert.equal((await get('/v1/servers',second.key)).status,200);
+  assert.equal(await capacity(a.token),401);
+  assert.equal((await post('/account/connect',{device:first.key},a.token)).status,400);
+  assert.equal((await post('/worker/control',{},first.key)).status,401);
+  assert.equal((await post('/account/devices',{},first.key)).status,401);
+  assert.equal((await get('/admin/state',first.key)).status,401);
+  const device=secret();
+  assert.equal((await post('/account/connect',{device},a.token)).status,201);
+  for(const token of [device,admin,first.key,secret()]) {
+    assert.equal((await issue(token)).status,401);
+    assert.equal((await post('/account/revoke-harness-key',{},token)).status,401);
+  }
+  assert.equal((await post('/account/logout',{},a.token)).status,200);
+  assert.equal((await issue(a.token)).status,401);
+  assert.equal(await capacity(first.key),200);
+  const again=await post('/account/login',credentials1);
+  assert.equal((await issue(again.token)).key,first.key);
+  const reopened=accounts({dir,keys,fail:()=>{throw Error('expired')}});
+  assert.equal(reopened.allowsHarness(first.key),true);
+  assert.equal((await post('/account/devices',{},again.token)).hasHarnessKey,true);
+  const state=await (await get('/admin/state',admin)).json();
+  assert.ok(!JSON.stringify(state).includes(first.key));
+  for (const file of readdirSync(dir))
+    assert.ok(!readFileSync(join(dir,file)).includes(first.key),'key persisted in '+file);
+  assert.equal((await post('/account/revoke-harness-key',{},again.token)).status,200);
+  assert.equal((await post('/account/devices',{},again.token)).hasHarnessKey,false);
+  assert.equal(await capacity(first.key),401);
+  assert.equal(await capacity(second.key),200);
+  assert.notEqual((await issue(again.token)).key,first.key);
+});
+
+test('Блокировка, удаление и повторная регистрация не возвращают старый ключ Shoggoth',async t=>{
+  const {post,get,invite,admin}=await fixture(t);
+  const login={name:'member',password:secret()};
+  const register=async()=>post('/account/register',{...await invite(),...login});
+  const a=await register();
+  const issue=async token=>(await post('/account/harness-key',{},token)).key;
+  const capacity=async token=>(await get('/v1/capacity',token)).status;
+  const first=await issue(a.token);
+  assert.equal(await capacity(first),200);
+  const {accounts:[{accountId,name}]}=await (await get('/admin/state',admin)).json();
+  const change=body=>post('/admin/change',{accountId,name,...body},admin);
+  assert.equal((await change({action:'suspend',suspended:true})).status,200);
+  assert.equal(await capacity(first),401);
+  assert.equal((await change({action:'suspend',suspended:false})).status,200);
+  const second=await issue((await post('/account/login',login)).token);
+  assert.equal(await capacity(first),401);
+  assert.equal(await capacity(second),200);
+  assert.equal((await change({action:'delete_member',confirm:name})).status,200);
+  const next=await issue((await register()).token);
+  assert.equal(await capacity(second),401);
+  assert.equal(await capacity(next),200);
 });

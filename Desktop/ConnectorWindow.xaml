@@ -57,6 +57,7 @@
      </StackPanel>
      <Button x:Name="OverviewNav" Style="{StaticResource Nav}" Click="OverviewClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE80F;</TextBlock><TextBlock>Обзор</TextBlock></StackPanel></Button>
      <Button x:Name="ServersNav" Style="{StaticResource Nav}" Click="ServersClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE968;</TextBlock><TextBlock>Мои серверы</TextBlock></StackPanel></Button>
+     <Button x:Name="HarnessNav" Style="{StaticResource Nav}" Click="HarnessClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE71B;</TextBlock><TextBlock>Для Shoggoth</TextBlock></StackPanel></Button>
      <Button x:Name="AccountNav" Style="{StaticResource Nav}" Click="AccountClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE77B;</TextBlock><TextBlock>Аккаунт</TextBlock></StackPanel></Button>
      <Button x:Name="SettingsNav" Style="{StaticResource Nav}" Click="SettingsClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE713;</TextBlock><TextBlock>Настройки</TextBlock></StackPanel></Button>
      <Button x:Name="LogNav" Style="{StaticResource Nav}" Click="LogClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE9D2;</TextBlock><TextBlock>События</TextBlock></StackPanel></Button>
@@ -255,13 +256,38 @@
         <Button HorizontalAlignment="Left" Margin="0,8,0,0" x:Name="CheckUpdate" Click="CheckClick">Проверить обновления</Button>
       </StackPanel></Border>
      </StackPanel>
+     <StackPanel x:Name="HarnessPage" Visibility="Collapsed">
+      <Border Style="{StaticResource Card}"><StackPanel>
+       <TextBlock Style="{StaticResource Label}">1. Откройте настройки Shoggoth</TextBlock>
+       <TextBlock Style="{StaticResource Hint}">Серверы (LLM) → Шлюз GPU → Подключить или сменить шлюз</TextBlock>
+       <TextBlock Style="{StaticResource Label}" Margin="0,18,0,8">2. Вставьте URL шлюза</TextBlock>
+       <DockPanel>
+        <Button DockPanel.Dock="Right" Margin="10,0,0,0" Click="CopyHarnessUrlClick" Padding="12,7">Копировать URL</Button>
+        <TextBox Name="HarnessUrl" IsReadOnly="True" TextWrapping="Wrap" AutomationProperties.Name="URL шлюза для Shoggoth"/>
+       </DockPanel>
+       <TextBlock Style="{StaticResource Label}" Margin="0,18,0,0">3. Вставьте ключ харнеса</TextBlock>
+       <TextBlock Style="{StaticResource Hint}">Вставьте ключ без слова Bearer. Ключ локального движка и код привязки устройства здесь не подходят.</TextBlock>
+       <TextBlock Name="HarnessIdentity" Style="{StaticResource Hint}" Margin="0,10,0,0"/>
+       <WrapPanel Margin="0,12,0,0">
+        <Button Name="HarnessLogin" Style="{StaticResource Primary}" Click="HarnessLoginClick">Войти в аккаунт</Button>
+        <Button Name="CopyHarnessKey" Style="{StaticResource Primary}" Click="CopyHarnessKeyClick">Копировать ключ</Button>
+        <Button Name="RevokeHarnessKey" Margin="10,0,0,0" Click="RevokeHarnessKeyClick">Отозвать ключ</Button>
+       </WrapPanel>
+       <TextBlock x:Name="HarnessFeedback" TextWrapping="Wrap" Foreground="{DynamicResource Accent}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
+      </StackPanel></Border>
+      <Border Style="{StaticResource Card}"><StackPanel>
+       <TextBlock Style="{StaticResource Label}">4. Нажмите «Проверить и подключить»</TextBlock>
+       <TextBlock Style="{StaticResource Hint}">После проверки станут доступны «Через шлюз» и «Оба способа». Модели и свободные слоты появятся автоматически.</TextBlock>
+       <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0">Шлюз и сервер участника, который обрабатывает запрос, получат его содержимое. Для локальных задач выберите «Напрямую».</TextBlock>
+      </StackPanel></Border>
+     </StackPanel>
      <StackPanel x:Name="LogPage" Visibility="Collapsed">
       <Border Style="{StaticResource Card}"><StackPanel>
        <TextBlock Style="{StaticResource Label}">Журнал подключения</TextBlock>
        <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,15">Последние события этого запуска. Содержимое диалогов не записывается.</TextBlock>
        <TextBox Name="Journal" FontFamily="Consolas" FontSize="13" Height="360" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="{DynamicResource Field}"/>
       </StackPanel></Border>
-      <TextBlock Text="Адрес шлюза" Style="{StaticResource Label}"/>
+      <TextBlock Text="Адрес службы коннектора" Style="{StaticResource Label}"/>
       <TextBlock Name="GatewayAddress" Style="{StaticResource Hint}"/>
      </StackPanel>
     </Grid>

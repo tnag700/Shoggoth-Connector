@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using ShoggothConnector;
@@ -26,6 +27,26 @@ Check((await account.Refresh()).Name=="contributor","Сеанс не восст�
 using var first=new Worker(storage:directory);
 using var second=new Worker(Guid.NewGuid().ToString("N"),directory);
 using var http=new HttpClient { BaseAddress=url };
+Check(Worker.HarnessUrl==Worker.Gateway+"v1","Неверный URL подключения харнеса");
+async Task<HttpStatusCode> Capacity(string key)
+{
+    using var request=new HttpRequestMessage(HttpMethod.Get,"v1/capacity");
+    request.Headers.Authorization=new("Bearer",key);
+    using var response=await http.SendAsync(request);
+    return response.StatusCode;
+}
+Check(!account.HasHarnessKey,"Ключ появился без команды пользователя");
+var originalKey=await account.GetHarnessKey();
+Check(account.HasHarnessKey && await Capacity(originalKey)==HttpStatusCode.OK,"Не удалось получить слоты шлюза");
+using (var reopened=new Account(directory,new LocalGateway(url)))
+{
+    Check((await reopened.Refresh()).HasHarnessKey,"Статус ключа не восстановился");
+    Check(await reopened.GetHarnessKey()==originalKey,"Повторное копирование сменило ключ");
+    await reopened.RevokeHarnessKey();
+    Check(!reopened.HasHarnessKey && await Capacity(originalKey)==HttpStatusCode.Unauthorized,"Ключ не отозван");
+}
+var harnessKey=await account.GetHarnessKey();
+Check(harnessKey!=originalKey && await Capacity(harnessKey)==HttpStatusCode.OK,"Новый ключ не работает");
 var workers=new[]{first,second};
 try
 {
@@ -78,7 +99,8 @@ try
     await first.Stop();
     Check(second.IsRunning && (await account.Refresh()).Devices.Single().Id==second.DeviceId,"Остановлен второй сервер");
     await account.Logout();
-    Check(!account.HasSession && second.IsRunning,"Выход остановил сервер");
+    Check(!account.HasSession && !account.HasHarnessKey && second.IsRunning,"Выход не сбросил UI или остановил сервер");
+    Check(await Capacity(harnessKey)==HttpStatusCode.OK,"Выход из приложения отключил Shoggoth");
     Check(!File.Exists(Path.Combine(directory,"account.dpapi")),"Сеанс сохранён после выхода");
     Check(!File.ReadAllText(Path.Combine(directory,"ui.json")).Contains("engine-0"),"Ключ попал в настройки");
     await second.Stop();
@@ -89,7 +111,7 @@ try
         var server=await restored.Inspect();
         Check(server.Models.Single()=="model-"+i,"После отключения потерян доступ к внешнему движку");
     }
-    Console.WriteLine("Desktop: explicit address, registration, DPAPI, two workers, pause, revoke, logout, independent engines and settings after restart OK");
+    Console.WriteLine("Desktop: personal Shoggoth key, reissue, explicit address, registration, DPAPI, two workers, pause, revoke, logout, independent engines and settings after restart OK");
 }
 finally { await Task.WhenAll(workers.Select(w=>w.Stop())); }
 

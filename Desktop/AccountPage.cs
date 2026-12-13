@@ -73,6 +73,7 @@ public partial class ConnectorWindow
 
     private void RenderAccount()
     {
+        RenderHarness();
         LoginPanel.Visibility=VisibleIf(!_account.HasSession);
         MemberPanel.Visibility=VisibleIf(_account.HasSession);
         Identity.Text=_account.SignedIn ? _account.Name : "Проверяем вход…";
@@ -163,6 +164,7 @@ public partial class ConnectorWindow
         finally { MemberPassword.Clear(); }
         Registration(false);
         await RefreshAccount();
+        if (_returnToHarness) { SwitchPage(HarnessPage); return; }
         if (_worker.NeedsAddress) { ShowSettings(); return; }
         if (!_worker.Registered) await _worker.Attach(_account);
         SwitchPage(Overview);

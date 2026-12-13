@@ -28,6 +28,7 @@ internal sealed record DeviceState(string Id, bool Paused, bool LocalPaused, boo
 internal sealed class Worker : IDisposable
 {
     internal const string Gateway = "https://cyberkolkhoz.2-26-19-137.sslip.io/gpu/";
+    internal const string HarnessUrl = Gateway+"v1";
     private readonly string _root = AppContext.BaseDirectory;
     private readonly HttpClient _http = new(new HttpClientHandler {AllowAutoRedirect=false, UseCookies=false})
     {

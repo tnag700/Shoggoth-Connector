@@ -13,11 +13,12 @@ namespace ShoggothConnector;
 internal sealed record MemberDevice(string Id,string Alias,bool Online,bool Busy,bool Accepting,string Trust,DeviceInfo? Info);
 internal sealed record DeviceInfo(string Engine,string Model,string? Description);
 internal sealed record MemberSession(string Id,long Created,long Until,bool Current);
-internal sealed record AccountSnapshot(string Name,MemberDevice[] Devices,MemberSession[]? Sessions);
+internal sealed record AccountSnapshot(string Name,MemberDevice[] Devices,MemberSession[]? Sessions,bool HasHarnessKey=false);
 
 internal sealed class Account : IDisposable
 {
     private sealed record Login(string Name,string Token);
+    private sealed class HarnessAccess { public string? Key { get; init; } }
     private sealed record ApiError(string Message);
     private sealed record Failure(ApiError? Error);
     private readonly string _directory;
@@ -27,6 +28,7 @@ internal sealed class Account : IDisposable
     public bool SignedIn => Name.Length!=0;
     internal string UpdateKey => _token;
     public bool HasSession => _token.Length>0;
+    public bool HasHarnessKey { get; private set; }
 
     public Account(string? directory=null,HttpMessageHandler? handler=null)
     {
@@ -95,7 +97,24 @@ internal sealed class Account : IDisposable
         if (!Regex.IsMatch(snapshot.Name,@"\A[a-z0-9][a-z0-9_-]{2,31}\z"))
             throw new InvalidDataException("Некорректный логин.");
         Name=snapshot.Name;
+        HasHarnessKey=snapshot.HasHarnessKey;
         return snapshot;
+    }
+
+    // Only the explicit copy action requests a key. Never persist it in the connector.
+    public async Task<string> GetHarnessKey()
+    {
+        var result=await Post<HarnessAccess>("harness-key",new {});
+        if (result.Key is null || !Regex.IsMatch(result.Key,@"\A[A-Za-z0-9_-]{43}\z") || result.Key==_token)
+            throw new InvalidDataException("Шлюз не вернул корректный ключ харнеса.");
+        HasHarnessKey=true;
+        return result.Key;
+    }
+
+    public async Task RevokeHarnessKey()
+    {
+        await Post<object>("revoke-harness-key",new {});
+        HasHarnessKey=false;
     }
 
     public Task Attach(string device) => Post<object>("connect",new {device});
@@ -105,6 +124,7 @@ internal sealed class Account : IDisposable
     private void Forget()
     {
         _token=Name="";
+        HasHarnessKey=false;
         Vault.Store("account","",_directory);
     }
 

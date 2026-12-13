@@ -157,6 +157,27 @@ const answer = (call,gpu,job) => call('/worker/result',gpu,{seed:job.request.see
   headers:{authorization:'Bearer '+gpu,'x-job-id':job.id,'x-engine-status':'200'}
 });
 
+test('Участник без своей карты получает генерацию по личному ключу только на допущенном сервере',async t=>{
+  const {call,api,gpu,admin}=await setup(t);
+  const grant=await (await call('/admin/change',admin,{action:'invite'})).json();
+  const {token}=await (await call('/account/register','',{...grant,name:'reader',password:secret()})).json();
+  const {key}=await (await call('/account/harness-key',token,{})).json();
+  const trusted=trust=>call('/admin/change',admin,{action:'settings',id:'device-'+digest(gpu).slice(0,12),trust});
+  await trusted('blocked');
+  await call('/worker/poll',gpu,info);
+  assert.equal((await submission(call,key,20)).status,503);
+  await trusted('trusted');
+  await call('/worker/poll',gpu,info);
+  const request=submission(call,key,21);
+  const job=await (await call('/worker/poll',gpu,info)).json();
+  assert.equal(job.request.seed,21);
+  await answer(call,gpu,job);
+  assert.equal((await (await request).json()).seed,21);
+  await call('/account/revoke-harness-key',token,{});
+  assert.equal((await submission(call,key,22)).status,401);
+  assert.equal((await call('/v1/capacity',api)).status,200);
+});
+
 test('Определение очереди требует читаемой занятости, известного движка или явного подтверждения',()=>{
   const basalt={basalt:{version:'0.7.3'},total_slots:1}, slots=[{is_processing:false}];
   assert.equal(detectQueue(basalt,slots).limit,2);
