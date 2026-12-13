@@ -1,0 +1,337 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Forms = System.Windows.Forms;
+using Drawing = System.Drawing;
+
+namespace ShoggothConnector;
+
+public partial class ConnectorWindow : Window
+{
+    private readonly Worker _worker = new();
+    private readonly Forms.NotifyIcon _tray;
+    private readonly Forms.ToolStripMenuItem _toggle;
+    private readonly DispatcherTimer _timer = new() { Interval=TimeSpan.FromSeconds(4) };
+    private readonly Queue<string> _lines = new();
+    private DevicePlan? _plan;
+    private DeviceState? _state;
+    private bool _executing, _exiting, _canClose, _rejected;
+    private Task _refresh = Task.CompletedTask;
+    private readonly bool _preview;
+    private readonly Drawing.Icon _icon;
+
+    public ConnectorWindow(bool preview,bool tray)
+    {
+        InitializeComponent();
+        _preview=preview;
+        _icon=TrayIcon.Create();
+        Icon=System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(_icon.Handle,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
+        var menu=new Forms.ContextMenuStrip();
+        menu.Items.Add("Открыть Shoggoth Connector",null,(_,_)=>Restore());
+        _toggle=new Forms.ToolStripMenuItem("Приостановить приём");
+        _toggle.Click+=async (_,_)=>await Pause();
+        menu.Items.Add(_toggle);
+        menu.Items.Add("Настройки",null,(_,_)=>{ Restore(); ShowSettings(); });
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        menu.Items.Add("Отключить и выйти",null,async (_,_)=>await Quit());
+        _tray=new Forms.NotifyIcon {Icon=_icon,Text="Shoggoth Connector",ContextMenuStrip=menu,Visible=!preview};
+        _tray.DoubleClick+=(_,_)=>Restore();
+        _worker.Log+=line=>Dispatcher.InvokeAsync(()=>Log(line));
+        GatewayAddress.Text=Worker.Gateway;
+        SwitchPage(Overview);
+        Loaded+=async (_,_)=>{
+            if (!preview && (tray || _worker.Options.StartHidden) && _worker.Registered) Hide();
+            await Execute(async ()=>{
+                await Inspect();
+                if(!_exiting && !preview && _worker.Registered && _worker.Options.ConnectOnLaunch &&
+                    !_worker.IsRunning && _plan?.Origin.Length>0) Start();
+                await Poll();
+            });
+            if (preview)
+            {
+                await Task.Delay(350);
+                Capture("overview");
+                ShowSettings();
+                await Task.Delay(180);
+                Capture("settings");
+                Hide();
+                Restore();
+                if(!IsVisible) throw new InvalidOperationException("Не удалось восстановить окно");
+                _canClose=true;
+                Close();
+            }
+            else if (!_exiting) _timer.Start();
+        };
+        _timer.Tick+=(_,_)=>{
+            if(!_executing && !_exiting && _refresh.IsCompleted) _refresh=RefreshState();
+        };
+        StateChanged+=(_,_)=>{ if(WindowState==WindowState.Minimized) Hide(); };
+        Closing+=ClosingWindow;
+        Closed+=(_,_)=>{_timer.Stop();_tray.Visible=false;_tray.Dispose();menu.Dispose();_icon.Dispose();_worker.Dispose();};
+        RenderState();
+    }
+
+    private static Brush Paint(string hex) => (Brush)new BrushConverter().ConvertFromString(hex)!;
+    private static Visibility VisibleIf(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
+
+    private void Capture(string name)
+    {
+        UpdateLayout();
+        var bitmap=new RenderTargetBitmap((int)ActualWidth,(int)ActualHeight,96,96,PixelFormats.Pbgra32);
+        bitmap.Render(this);
+        var encoder=new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var output=File.Create(Path.Combine(Path.GetTempPath(),"connector-"+name+".png"));
+        encoder.Save(output);
+    }
+
+    public void Restore()
+    {
+        Show();
+        WindowState=WindowState.Normal;
+        Activate();
+    }
+
+    private void Log(string text)
+    {
+        if (_lines.Count>=120) _lines.Dequeue();
+        _lines.Enqueue($"{DateTime.Now:HH:mm:ss}   {text}");
+        Journal.Text=string.Join(Environment.NewLine,_lines);
+        Journal.ScrollToEnd();
+        if (_worker.IsRunning && _state?.Online!=true) Detail.Text=text;
+    }
+
+    private void Notify(string text)
+    {
+        Notice.Visibility=VisibleIf(text.Length>0);
+        Message.Text=text;
+        if (text.Length>0 && (_lines.Count==0 || !Journal.Text.EndsWith(text))) Log(text);
+    }
+
+    private async Task RefreshState()
+    {
+        try { await Poll(); }
+        catch (Exception ex) { Notify(ex.Message); }
+        if (!_executing && !_exiting) RenderState();
+    }
+
+    private async Task Execute(Func<Task> action)
+    {
+        if(_executing || _exiting) return;
+        _executing=true;
+        Notify("");
+        ScanButton.IsEnabled=ConnectButton.IsEnabled=PairButton.IsEnabled=false;
+        _toggle.Enabled=Available.IsEnabled=Queue.IsEnabled=false;
+        try
+        {
+            // A user action takes precedence over the next poll. Finish a pending
+            // poll first so its old state cannot overwrite the user's change.
+            await _refresh;
+            if (!_exiting) await action();
+        }
+        catch (Exception ex) { Notify(ex.Message); }
+        finally
+        {
+            _executing=false;
+            if (!_exiting) RenderState();
+        }
+    }
+
+    private async Task Inspect()
+    {
+        _plan=await _worker.Inspect();
+        Gpu.Text=_plan.Gpu.Replace("NVIDIA GeForce ","");
+        Model.Text=_plan.Engine+"  ·  "+_plan.Model;
+        Memory.Text=Math.Round(_plan.Memory/1024d)+" ГБ";
+        Memory.ToolTip=$"На момент проверки свободно {_plan.Free:N0} МиБ";
+        Context.Text=_plan.Context.ToString("N0");
+        Log(_plan.Origin.Length>0 ? "Найден сервер "+_plan.Origin : "Подобран профиль "+_plan.Engine);
+    }
+
+    private async Task Poll()
+    {
+        if (!_worker.Registered || _rejected) return;
+        try
+        {
+            _state=await _worker.Control();
+            if (Message.Text.StartsWith("Нет связи")) Notify("");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            _state=null;
+            _rejected=true;
+            if (!_preview && _worker.IsRunning) await _worker.Stop();
+            throw;
+        }
+        catch (Exception)
+        {
+            _state=null;
+            Notify("Нет связи со шлюзом. Повторяем подключение.");
+        }
+    }
+
+    private void RenderState()
+    {
+        bool registered=_worker.Registered && !_rejected;
+        bool running=_worker.IsRunning;
+        bool online=running && _state?.Online==true;
+        bool paused=_state is { LocalPaused:true } or { Paused:true };
+        bool ready=_plan is not null;
+        bool busy=_state?.Busy==true;
+        string status=!ready?"Диагностика":!registered?"Нужна привязка":!running?"Отключено":!online?
+            "Подключение":paused?"Пауза":busy?"Занята":"На связи";
+        StateText.Text="●  "+status;
+        _tray.Text="Shoggoth · "+status;
+        Pill.Background=Paint(!online?"#E3ECEF":paused?"#FFF0D3":"#DCF5E9");
+        StateText.Foreground=Paint(!online?"#536B78":paused?"#855313":"#086653");
+        PairBox.Visibility=VisibleIf(!registered);
+        ControlBox.Visibility=VisibleIf(registered);
+        StatusBox.Visibility=VisibleIf(registered);
+        ConnectButton.IsEnabled=ready || running;
+        ScanButton.IsEnabled=true;
+        PairButton.IsEnabled=ready;
+        Available.IsChecked=_state is { LocalPaused:false };
+        Queue.IsChecked=_state is { NoQueue:false };
+        _toggle.Enabled=Available.IsEnabled=Queue.IsEnabled=registered && _state!=null;
+        _toggle.Text=_state?.LocalPaused==true ? "Возобновить приём" : "Приостановить приём";
+        Seats.Text=(_state?.Phantom ?? _plan?.Queue ?? 0).ToString();
+        PauseHint.Text=_state?.Paused==true?"Администратор приостановил выдачу задач.":
+            _state?.LocalPaused==true?"Новые задачи не поступают. Настройка сохранена.":"На паузе текущий ответ завершится.";
+        QueueHint.Text=_state?.NoQueue==true?"Ожидание отключено для этой карты.":
+            _plan?.Queue==0?"Поддержка очереди не подтверждена.":"Ожидание на шлюзе. Одна генерация за раз.";
+        ConnectButton.Content=running ? "Отключиться" : _plan?.Origin.Length==0 && _worker.Options.Port==0 ? "Установить и подключить" : "Подключиться";
+        Activity.Text=!running?"Карта отключена":!online?"Ожидаем подключения":paused?
+            (_state!.InFlight?"Завершаем текущий ответ":"Новые запросы приостановлены"):
+            busy?"Идёт генерация":"Готова принимать запросы";
+        Progress.Visibility=VisibleIf(running && !online);
+        if (!running && _plan?.Origin.Length==0)
+            Detail.Text=_worker.Options.Port==0 ? $"Для установки потребуется {_plan.Disk} ГБ на диске и {_plan.Ram} ГБ ОЗУ." : "Проверьте порт и ключ локального сервера.";
+        else if (online || !running)
+            Detail.Text=string.IsNullOrEmpty(_plan?.Origin) ? "Подключение через HTTPS" :
+                _plan.Origin+"   ·   "+(_state?.Id ?? "Локальный сервер");
+    }
+
+    private void Start()
+    {
+        if (_exiting || _plan is null || _worker.IsRunning) return;
+        if (_plan.Origin.Length==0)
+        {
+            if (_worker.Options.Port!=0) throw new InvalidOperationException("Не найден настроенный сервер. Проверьте порт и ключ.");
+            if(MessageBox.Show(this,$"Установить {_plan.Engine} и скачать {_plan.Model}?\nНужно до {_plan.Disk} ГБ свободного места. После установки карта начнёт принимать задачи.",
+                "Установка модели",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes) return;
+        }
+        _worker.Start(_plan);
+        Log("Запускаем коннектор…");
+    }
+
+    private async Task Pause()
+    {
+        if (_state is null) return;
+        await Execute(async ()=>{
+            if (_state is null) return;
+            _state=await _worker.Control(new {localPaused=!_state.LocalPaused});
+            Log(_state.LocalPaused?"Приём приостановлен":"Приём разрешён");
+        });
+    }
+
+    private async void PauseClick(object sender,RoutedEventArgs e) => await Pause();
+    private async void QueueClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{
+        if (_state!=null) _state=await _worker.Control(new {noQueue=!_state.NoQueue});
+    });
+    private async void PairClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{
+        await _worker.Pair(Code.Password.Trim());
+        Code.Clear();
+        _rejected=false;
+        Log("Устройство привязано");
+        await Poll();
+        if(_worker.Options.ConnectOnLaunch) Start();
+    });
+    private async void ScanClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{await Inspect();await Poll();});
+    private async void ConnectionClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{
+        if(_worker.IsRunning) {await _worker.Stop();Log("Коннектор остановлен");}
+        else {await Inspect();Start();}
+        await Poll();
+    });
+
+    private void SwitchPage(StackPanel page)
+    {
+        foreach(var (panel,button,title) in new[]{(Overview,OverviewNav,"Моя видеокарта"),(SettingsPage,SettingsNav,"Настройки"),(LogPage,LogNav,"События")})
+        {
+            bool active=page==panel;
+            panel.Visibility=VisibleIf(active);
+            if(active) Heading.Text=title;
+            button.Background=active?Paint("#E1F4EE"):Brushes.Transparent;
+            button.Foreground=Paint(active?"#076958":"#465F6E");
+        }
+    }
+
+    private void ShowSettings()
+    {
+        var settings=_worker.Options;
+        Port.Text=settings.Port==0?"":settings.Port.ToString();
+        ModelId.Text=settings.Model;
+        ClearKey.IsChecked=false;
+        ClearKey.IsEnabled=_worker.HasEngineKey;
+        EngineKey.Clear();
+        LoginStart.IsChecked=settings.LaunchAtLogin;
+        HiddenStart.IsChecked=settings.StartHidden;
+        CloseToTray.IsChecked=settings.HideOnClose;
+        Automatic.IsChecked=settings.ConnectOnLaunch;
+        SwitchPage(SettingsPage);
+    }
+
+    private async void SaveClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{
+        int port=0;
+        if(Port.Text.Trim().Length!=0 && (!int.TryParse(Port.Text,out port) || port is <1 or >65535))
+            throw new ArgumentException("Введите порт от 1 до 65535 или оставьте поле пустым.");
+        string model=ModelId.Text.Trim();
+        var current=_worker.Options;
+        bool changed=port!=current.Port || model!=current.Model || EngineKey.Password.Length>0 || ClearKey.IsChecked==true;
+        if(changed && _worker.IsRunning) throw new InvalidOperationException("Отключите карту перед изменением локального сервера.");
+        _worker.Configure(new Settings(port,model,LoginStart.IsChecked==true,HiddenStart.IsChecked==true,
+            CloseToTray.IsChecked==true,Automatic.IsChecked==true),EngineKey.Password.Trim(),ClearKey.IsChecked==true);
+        EngineKey.Clear();
+        SwitchPage(Overview);
+        Log("Настройки сохранены");
+        if (changed) await Inspect();
+    });
+    private void SettingsClick(object sender,RoutedEventArgs e) => ShowSettings();
+    private void LogClick(object sender,RoutedEventArgs e) => SwitchPage(LogPage);
+    private void OverviewClick(object sender,RoutedEventArgs e) => SwitchPage(Overview);
+    private void TrayClick(object sender,RoutedEventArgs e) => Hide();
+    private void AccountClick(object sender,RoutedEventArgs e) =>
+        Process.Start(new ProcessStartInfo(Worker.Gateway+"account/"){UseShellExecute=true});
+
+    private void ClosingWindow(object? sender,CancelEventArgs e)
+    {
+        if(_canClose || e.Cancel) return;
+        e.Cancel=true;
+        if(_exiting) return;
+        if(_worker.Options.HideOnClose) Hide();
+        else Dispatcher.InvokeAsync(async ()=>await Quit());
+    }
+
+    private async Task Quit()
+    {
+        if(_exiting) return;
+        _exiting=true;
+        _timer.Stop();
+        try
+        {
+            await _refresh;
+            while (_executing) await Task.Delay(50);
+            await _worker.Stop();
+            _canClose=true;
+            Close();
+        }
+        catch (Exception ex) { _exiting=false; Restore(); Notify(ex.Message); _timer.Start(); }
+    }
+}

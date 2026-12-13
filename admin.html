@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Подключения · Shoggoth GPU</title>
+<link rel="stylesheet" href="panel.css"><script type="module" src="panel.mjs"></script>
+</head><body>
+<svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="mark" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#087667"/>
+<path d="M7 13 16 8l9 5-9 5zM7 18l9 5 9-5" fill="none" stroke="white" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+<symbol id="gpu" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></symbol>
+<symbol id="layers" viewBox="0 0 24 24"><path d="M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+<symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="exit" viewBox="0 0 24 24"><path d="M10 4H4v16h6M9 12h12m-5-5 5 5-5 5"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="3"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8z"/></symbol>
+<symbol id="edit" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1"/></symbol>
+</defs></svg>
+<header><nav><div class="brand"><svg><use href="#mark"/></svg>Shoggoth <span>GPU Gateway</span></div>
+<div class="row" id="session" hidden><span id="sync"></span><button id="logout" class="quiet"><svg><use href="#exit"/></svg>Выйти</button></div></nav></header>
+<main id="login">
+<form id="signin">
+  <div class="tile"><svg><use href="#gpu"/></svg></div>
+  <h1>Управление шлюзом</h1>
+  <p>Подключайте видеокарты и управляйте очередью генерации.</p>
+  <label for="key">Ключ администратора</label>
+  <input id="key" type="password" placeholder="Вставьте ключ" autocomplete="off" required maxlength="80">
+  <p class="error" id="authError" role="alert"></p>
+  <button class="primary">Войти в панель</button>
+  <small>Ключ действует в этой вкладке до обновления страницы.</small>
+</form>
+</main>
+<main id="dashboard" hidden>
+  <div class="head"><div><h1>Подключения</h1><p id="subtitle">Состояние устройств и доступные слоты генерации</p></div>
+  <button class="primary" id="invite"><svg><use href="#plus"/></svg>Пригласить участника</button></div>
+  <p id="warning" class="error" role="alert"></p>
+  <div class="stats">
+    <article><div><span>На связи</span><strong id="online"></strong><small id="total"></small></div><i class="tile"><svg><use href="#pulse"/></svg></i></article>
+    <article><div><span>Свободные GPU</span><strong id="free"></strong><small id="physical"></small></div><i class="tile blue"><svg><use href="#gpu"/></svg></i></article>
+    <article><div><span>В очереди</span><strong id="queued"></strong><small id="waiting"></small></div><i class="tile violet"><svg><use href="#layers"/></svg></i></article>
+  </div>
+  <section><div class="section-head"><h2>Видеокарты</h2><div class="filters" id="filters">
+    <button data-filter="all" aria-pressed="true">Все</button><button data-filter="active">В работе</button>
+    <button data-filter="paused">Пауза</button><button data-filter="offline">Офлайн</button>
+  </div></div>
+  <div class="grid headings"><span>Устройство</span><span>Модель и движок</span><span>Состояние</span><span>Мест в очереди</span><span></span></div>
+  <div id="devices"></div></section>
+  <div class="bottom">
+    <section><div class="section-head"><h2>Слоты по моделям</h2></div><div id="models"></div>
+      <p class="note">Фантомные слоты — места ожидания. Каждый коннектор запускает одну генерацию за раз.</p></section>
+    <section><div class="section-head"><h2>Приглашения</h2><span class="tag">24 часа</span></div><div id="invites"></div>
+      <p class="note">Ссылка и код видны один раз. Передайте их по разным каналам.</p></section>
+  </div>
+  <section class="people"><div class="section-head"><h2>Участники</h2></div><div id="accounts"></div></section>
+</main>
+<dialog id="modal"><div id="content"></div></dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>

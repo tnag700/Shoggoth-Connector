@@ -1,0 +1,14 @@
+main{max-width:980px;padding-top:8vh;padding-bottom:48px}
+#auth{display:grid;grid-template-columns:1fr 1.15fr;box-shadow:0 12px 40px #173a3908}
+.intro,form{padding:42px}
+.intro{background:#e5f4ef;color:#144841;display:flex;flex-direction:column;justify-content:center}
+.intro h1{margin:18px 0 10px}.intro p{color:#305f58}
+.intro .tag{align-self:flex-start;background:#fff;color:#075d51}
+ol{padding-left:22px;margin-top:24px}li{margin:9px 0}
+form button{width:100%;margin:24px 0 12px}
+form #invite label{margin:0}
+#pairing{padding:26px;margin:22px 0;border-color:#94cfc0}
+#pairing p{margin:7px 0}
+#token{display:block;user-select:all;overflow-wrap:anywhere;padding:16px;background:#eef5f3;margin:18px 0;border-radius:8px;font-size:17px}
+.head{margin-bottom:26px}.head p{margin-top:5px}.fine{margin-top:15px;font-size:13px}
+@media(max-width:730px){main{padding-top:22px}#auth{display:block}.intro,form{padding:24px}ol{display:none}.row{flex-wrap:wrap}form label{margin-top:15px}}

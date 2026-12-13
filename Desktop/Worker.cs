@@ -1,0 +1,182 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Win32;
+
+namespace ShoggothConnector;
+
+internal sealed record Settings(int Port = 0, string Model = "", bool LaunchAtLogin = false,
+    bool StartHidden = false, bool HideOnClose = true, bool ConnectOnLaunch = true);
+
+internal sealed record DevicePlan(string Gpu, int Memory, int Free, string Engine, string Model,
+    int Context, string Origin, int Queue, int Disk, int Ram, bool Registered);
+internal sealed record DeviceState(string Id, bool Paused, bool LocalPaused, bool NoQueue,
+    bool Online, bool Accepting, bool Busy, bool InFlight, int Phantom, int Limit);
+
+internal sealed class Worker : IDisposable
+{
+    internal const string Gateway = "https://cyberkolkhoz.2-26-19-137.sslip.io/gpu/";
+    private readonly string _root = AppContext.BaseDirectory;
+    private readonly HttpClient _http = new(new HttpClientHandler {AllowAutoRedirect=false, UseCookies=false})
+    {
+        BaseAddress = new Uri(Gateway), Timeout = TimeSpan.FromSeconds(8)
+    };
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static string Private(string file) => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ShoggothGateway","private",file);
+    private static string Read(string file) => File.Exists(Private(file)) ? File.ReadAllText(Private(file)).Trim() : "";
+    private static void Save(string file,string value)
+    {
+        File.WriteAllText(Private(file+".new"),value);
+        File.Move(Private(file+".new"),Private(file),true);
+    }
+    private Process? _process;
+    public Settings Options { get; private set; }
+    public bool Registered => Read("device.txt").Length == 43;
+    public bool HasEngineKey => Read("engine-key.txt").Length != 0;
+    public event Action<string>? Log;
+
+    public Worker()
+    {
+        if (!File.Exists(Path.Combine(_root,"connector.mjs")))
+            throw new FileNotFoundException("Распакуйте архив целиком. Рядом с приложением нужен connector.mjs.");
+        try { Options = JsonSerializer.Deserialize<Settings>(Read("ui.json"),Json) ?? new(); }
+        catch (JsonException) { Options = new(); }
+    }
+
+    public void Configure(Settings next,string password,bool clearKey)
+    {
+        if (next.Port == 0 && (next.Model.Length>0 || password.Length>0))
+            throw new ArgumentException("Для ручного выбора модели или локального ключа укажите порт.");
+        if (next.Port!=Options.Port && HasEngineKey && !clearKey && password.Length==0)
+            throw new ArgumentException("Укажите ключ для нового порта или удалите прежний ключ.");
+        if (next.LaunchAtLogin!=Options.LaunchAtLogin || next.StartHidden!=Options.StartHidden)
+        {
+            using var run=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+            if(next.LaunchAtLogin) run.SetValue("ShoggothConnector","\""+Environment.ProcessPath+"\""+(next.StartHidden?" --tray":""));
+            else run.DeleteValue("ShoggothConnector",false);
+        }
+        if (clearKey) File.Delete(Private("engine-key.txt"));
+        if (password.Length>0) Save("engine-key.txt",password);
+        Save("ui.json",JsonSerializer.Serialize(next,Json));
+        Options=next;
+    }
+
+    public bool IsRunning
+    {
+        get
+        {
+            if (_process is { HasExited:false }) return true;
+            if (!int.TryParse(Read("running.pid"),out int pid)) return false;
+            try
+            {
+                using var process=Process.GetProcessById(pid);
+                return process.ProcessName.Equals("node",StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return false; }
+        }
+    }
+
+    private ProcessStartInfo Node(string action)
+    {
+        var node = Path.Combine(_root,"runtime","node.exe");
+        var start=new ProcessStartInfo(node, "connector.mjs "+action)
+        {
+            WorkingDirectory=_root,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
+            RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,
+            StandardErrorEncoding=Encoding.UTF8
+        };
+        start.Environment["GPU_PORT"]=Options.Port==0 ? "" : Options.Port.ToString();
+        start.Environment["GPU_MODEL"]=Options.Model;
+        start.Environment.Remove("GPU_INSTALL");
+        return start;
+    }
+
+    public async Task<DevicePlan> Inspect()
+    {
+        using var process=Process.Start(Node("info")) ?? throw new IOException("Не удалось запустить диагностику.");
+        var error=process.StandardError.ReadToEndAsync();
+        var output=process.StandardOutput.ReadToEndAsync();
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        try { await process.WaitForExitAsync(timeout.Token); }
+        catch (OperationCanceledException) { process.Kill(true); throw new IOException("Сервер не ответил вовремя."); }
+        if (process.ExitCode!=0) throw new IOException((await error).Trim());
+        return JsonSerializer.Deserialize<DevicePlan>(await output,Json) ?? throw new InvalidDataException("Нет данных о GPU.");
+    }
+
+    public void Start(DevicePlan plan)
+    {
+        if (IsRunning) return;
+        var start=Node("desktop");
+        if(plan.Origin.Length==0) start.Environment["GPU_INSTALL"]=plan.Engine+"/"+plan.Model.Split(' ')[^1];
+        _process?.Dispose();
+        _process=new Process {StartInfo=start};
+        _process.OutputDataReceived+=Report;
+        _process.ErrorDataReceived+=Report;
+        _process.Start();
+        _process.BeginOutputReadLine();
+        _process.BeginErrorReadLine();
+    }
+
+    private void Report(object sender,DataReceivedEventArgs line)
+    {
+        var s=line.Data;
+        if (string.IsNullOrWhiteSpace(s) || s.Length>360 || s.Contains("https://") || s.Contains("Bearer ")) return;
+        Log?.Invoke(s);
+    }
+
+    public async Task Stop()
+    {
+        if (!IsRunning) return;
+        for(int i=0;i<36 && IsRunning;i++)
+        {
+            File.WriteAllText(Private("stop"),"");
+            await Task.Delay(250);
+        }
+        if (_process is {HasExited:false}) _process.Kill(entireProcessTree:true);
+        if (IsRunning) throw new IOException("Коннектор ещё завершает запрос. Проверьте состояние через несколько секунд.");
+    }
+
+    private async Task<HttpResponseMessage> Post(string url,string key,object body)
+    {
+        using var request=new HttpRequestMessage(HttpMethod.Post,url){Content=JsonContent.Create(body)};
+        request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",key);
+        var response=await _http.SendAsync(request);
+        if (response.IsSuccessStatusCode) return response;
+        var status=response.StatusCode;
+        response.Dispose();
+        if (status==HttpStatusCode.Unauthorized)
+            throw new UnauthorizedAccessException(url=="enroll" ? "Код устройства истёк или уже использован." : "Доступ отозван. Введите новый код устройства.");
+        throw new HttpRequestException("Шлюз вернул HTTP "+(int)status);
+    }
+
+    public async Task Pair(string code)
+    {
+        if (code.Length!=43) throw new ArgumentException("Вставьте код устройства из кабинета, а не код приглашения.");
+        if (IsRunning) throw new InvalidOperationException("Сначала отключите устройство.");
+        string device=Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+','-').Replace('/','_');
+        using var response=await Post("enroll",code,new {device});
+        Save("device.txt",device);
+    }
+
+    public async Task<DeviceState> Control(object? patch=null)
+    {
+        using var response=await Post("worker/control",Read("device.txt"),patch ?? new {});
+        return await response.Content.ReadFromJsonAsync<DeviceState>() ?? throw new IOException("Пустой ответ шлюза.");
+    }
+
+    public void Dispose()
+    {
+        _process?.Dispose();
+        _http.Dispose();
+    }
+}

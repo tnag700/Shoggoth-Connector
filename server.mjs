@@ -1,0 +1,254 @@
+import { createServer } from 'node:http';
+import { scheduler, accepts } from './pool.mjs';
+import { dashboard, staticPage } from './dashboard.mjs';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { pathToFileURL } from 'node:url';
+import { credentials, digest } from './access.mjs';
+import { accounts } from './accounts.mjs';
+import { chatError, modelPattern } from './chat.mjs';
+
+const MiB = 1024 * 1024;
+const fail = (status, message) => { throw Object.assign(Error(message), { status }); };
+
+async function readJson(req, limit = 12 * MiB) {
+  const buffers = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) fail(413, 'request_too_large');
+    buffers.push(chunk);
+  }
+  let body;
+  try { body = JSON.parse(Buffer.concat(buffers).toString()); }
+  catch { fail(400, 'invalid_json'); }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'expected_object');
+  return body;
+}
+
+function send(res, status, data) {
+  if (res.destroyed || res.writableEnded) return;
+  if (res.headersSent) return res.destroy();
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(data));
+}
+
+function validateInfo(info) {
+  if (typeof info.model !== 'string' || !modelPattern.test(info.model) ||
+      !Number.isInteger(info.context) || info.context < 512 || info.context > 4194304 ||
+      typeof info.gpu !== 'string' || !/^[\w .()-]{1,100}$/.test(info.gpu) ||
+      !Number.isInteger(info.vramMiB) || info.vramMiB <= 0 ||
+      !['Basalt','Seppia','Strata','PolyStrata','OpenAI'].includes(info.engine)) {
+    fail(400, 'invalid_worker');
+  }
+  const { model, context, gpu, vramMiB, engine } = info;
+  const queue = info.queue ?? {limit:0,reason:'legacy'};
+  if (!Number.isInteger(queue.limit) || queue.limit<0 || queue.limit>8 ||
+      (queue.limit>0 && !['basalt','explicit'].includes(queue.reason)) ||
+      !['basalt','explicit','no_slots','unknown','disabled','legacy'].includes(queue.reason)) fail(400,'invalid_queue');
+  return { model, context, gpu, vramMiB, engine, queue:{limit:queue.limit,reason:queue.reason} };
+}
+
+export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
+    waitMs = 75000, maxBytes = 24 * MiB }) {
+  const keys = credentials(dir);
+  const workers = new Map();
+  const pool = scheduler({workers,send,dispatch,timeout,waitMs,maxBytes});
+  const members = accounts({dir,keys,fail});
+  const panel = dashboard({dir,keys,workers,pool,send,fail,retire,members});
+  function retire(w, message) {
+    if (w.waiting) send(w.waiting, 200, { retry: true });
+    if (w.job) send(w.job.client, 503, { error: { message } });
+    workers.delete(w.id);
+  }
+  function sweep() {
+    const now = Date.now();
+    for (const w of workers.values()) {
+      if (now - w.seen > ttl || !keys.deviceActive(w.hash)) retire(w, 'worker_offline');
+      else if (w.job && now > w.job.deadline) {
+        send(w.job.client, 504, { error: { message: 'generation_timeout' } });
+        if (w.job.sent) w.running = true;
+        w.job = null;
+      }
+    }
+    pool.advance();
+  }
+  const timer = setInterval(sweep, 1000).unref();
+
+  // Each enrolled connector is a single physical generation slot. A job stays
+  // reserved until its result, cancellation or expiry. Never replay a paid turn.
+  function dispatch(w) {
+    if (!accepts(w) || !w.waiting || w.waiting.destroyed || w.waiting.writableEnded || !w.job || w.job.sent) return;
+    w.job.sent = true;
+    const request = w.job.request;
+    send(w.waiting, 200, { id: w.job.id, request: Buffer.isBuffer(request) ? JSON.parse(request) : request });
+    w.job.request = null;
+    w.waiting = null;
+  }
+
+  function poll(hash, info, res) {
+    const id = hash.slice(0,12);
+    const desc = validateInfo(info);
+    let w = workers.get(id);
+    if (!w) {
+      w = { id, hash, lastUsed: 0, settings:panel.settings(id) };
+      workers.set(id, w);
+    }
+    if (w.waiting) send(w.waiting, 200, { retry: true });
+    w.waiting = null;
+    if (w.job && !w.job.sent && (w.info.model !== desc.model || w.info.context > desc.context)) {
+      send(w.job.client,503,{error:{message:'model_changed'}});
+      w.job = null;
+    }
+    w.info = desc;
+    w.seen = Date.now();
+    panel.remember(w);
+    w.running = Boolean(info.running || info.busy);
+    if (info.running) return send(res, 200, { cancel: info.running !== w.job?.id });
+    if (w.job?.sent) {
+      send(w.job.client, 502, { error: { message: 'worker_lost_job' } });
+      w.job = null;
+    }
+    if (!accepts(w)) return send(res,200,{paused:true});
+    if (info.busy) {
+      if (w.job) {
+        send(w.job.client, 429, { error: { message: 'engine_busy' } });
+        w.job = null;
+      }
+      return send(res, 200, { busy: true });
+    }
+    w.waiting = res;
+    const wake = setTimeout(() => send(res, 200, {}), hold);
+    res.on('close', () => {
+      clearTimeout(wake);
+      if (w.waiting === res) w.waiting = null;
+    });
+    pool.advance();
+    dispatch(w);
+  }
+
+  async function result(req, res, w) {
+    const job = w?.job;
+    if (!job || !job.sent || job.uploading || job.id !== req.headers['x-job-id']) fail(409, 'expired_job');
+    job.uploading = true;
+    const status = Number(req.headers['x-engine-status']);
+    try {
+      if (status !== 200) {
+        send(job.client, [400,413,422,429,503].includes(status) ? status : 502,
+          { error: { message: 'local_engine_failed' } });
+        return send(res, 200, {});
+      }
+      job.client.writeHead(200, {
+        'Content-Type': job.stream ? 'text/event-stream' : 'application/json',
+        'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'
+      });
+      let bytes = 0;
+      const limit = new Transform({ transform(chunk, enc, next) {
+        bytes += chunk.length;
+        next(bytes > 32 * MiB ? Error('response_too_large') : null, chunk);
+      }});
+      await pipeline(req, limit, job.client);
+      send(res, 200, {});
+    } finally {
+      if (w.job === job) w.job = null;
+      if (!w.job) w.running = false;
+      pool.advance();
+    }
+  }
+
+  async function handle(req, res) {
+    sweep();
+    const url = new URL(req.url, 'http://localhost');
+    let route = url.pathname;
+    const post = req.method === 'POST';
+    if (route === '/health' && req.method === 'GET') return send(res, 200, { status: 'ok' });
+    const token = /^Bearer ([\w-]{43})$/.exec(req.headers.authorization || '')?.[1];
+    if (req.method === 'GET' && staticPage(route,res)) return;
+    if (route.startsWith('/admin/')) {
+      if (!keys.allowed('admin',token)) fail(401,'unauthorized');
+      if (req.method === 'GET' && route === '/admin/state') return send(res,200,panel.state());
+      if (post && route === '/admin/change') {
+        const change = await readJson(req,2048);
+        if (!keys.allowed('admin',token)) fail(401,'unauthorized');
+        return send(res,200,panel.update(change));
+      }
+      fail(404,'unknown_admin_route');
+    }
+    if (post && route.startsWith('/account/')) {
+      const body=await readJson(req,2048);
+      if (route==='/account/register' || route==='/account/login') {
+        const registering=route==='/account/register';
+        return send(res,registering ? 201 : 200,await members.signIn(body,registering));
+      }
+      const user=members.current(token);
+      if (route==='/account/logout') {
+        members.logout(token);
+        return send(res,200,{ok:true});
+      }
+      if (route==='/account/pair') return send(res,201,members.pair(user));
+      if (route==='/account/devices') {
+        const devices=panel.state().devices.filter(d=>user.devices.includes(d.id));
+        return send(res,200,{name:user.name,devices});
+      }
+      if (route==='/account/revoke' && user.devices.includes(body.id))
+        return send(res,200,panel.update({action:'revoke',id:'device-'+body.id}));
+      fail(404,'unknown_account_route');
+    }
+    if (post && route === '/enroll') {
+      const body = await readJson(req, 512);
+      return send(res,201,members.enroll(token,body.device));
+    }
+    if (route.startsWith('/worker/')) {
+      if (!keys.allowed('device', token)) fail(401, 'unauthorized');
+      const id = digest(token).slice(0,12);
+      if (post && (route === '/worker/control' || route === '/worker/poll')) {
+        const info = await readJson(req,2048);
+        if (!keys.allowed('device',token)) fail(401,'unauthorized');
+        if (route === '/worker/control') return send(res,200,panel.control(id,info));
+        return poll(digest(token),info,res);
+      }
+      if (post && route === '/worker/result') return result(req, res, workers.get(id));
+      if (post && route === '/worker/leave') {
+        if (workers.has(id)) retire(workers.get(id), 'worker_disconnected');
+        pool.advance();
+        return send(res, 200, {});
+      }
+      fail(404, 'unknown_worker_route');
+    }
+    if (!keys.allowed('consumer', token)) fail(401, 'unauthorized');
+    const scope = /^\/p\/([a-zA-Z0-9_-]+)(\/.*)$/.exec(route);
+    const selected = scope && Buffer.from(scope[1], 'base64url').toString();
+    if (scope) route = scope[2];
+    if (req.method === 'GET') {
+      const {models,slots} = pool.snapshot(selected);
+      if (route === '/v1/capacity') return send(res, 200, { models, slots });
+      if (route === '/v1/models') return send(res, 200, { object: 'list',
+        data: models.filter(m => url.searchParams.get('available') !== 'true' || m.free_slots) });
+      if (route === '/props' || route === '/v1/props') {
+        if (models.length !== 1) fail(409, 'select_one_model');
+        const m = models[0];
+        // Shoggoth uses total_slots as an admission limit, including requests it can wait on.
+        return send(res,200,{model_alias:m.id, total_slots:m.admission_slots, n_ctx:m.n_ctx,
+          physical_slots:m.total_slots, free_slots:m.free_slots, phantom_slots:m.phantom_slots,
+          free_phantom_slots:m.free_phantom_slots, queued:m.queued});
+      }
+    }
+    if (post && route === '/v1/chat/completions') {
+      const body = await readJson(req);
+      const error = chatError(body);
+      if (error) fail(400, error);
+      sweep();
+      if (scope && selected !== body.model) fail(503,'model_offline');
+      return pool.admit(body,res);
+    }
+    fail(404, 'not_found');
+  }
+  const server = createServer((req,res) => handle(req,res).catch(e =>
+    send(res, e.status || 500, { error: { message: e.status ? e.message : 'gateway_error' } })));
+  server.requestTimeout = timeout + 30000;
+  server.on('close', () => clearInterval(timer));
+  return server;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+  gateway({ dir: process.env.GATEWAY_DATA || '/data' }).listen(18081, '127.0.0.1');

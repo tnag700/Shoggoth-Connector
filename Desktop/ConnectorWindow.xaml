@@ -1,0 +1,172 @@
+<Window x:Class="ShoggothConnector.ConnectorWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Shoggoth Connector" Width="898" Height="706"
+ MinHeight="565" MinWidth="780" WindowStartupLocation="CenterScreen" Background="#F3F6F8" FontFamily="Segoe UI"
+ FontSize="14" Foreground="#162C37" TextOptions.TextFormattingMode="Display" UseLayoutRounding="True">
+ <Window.Resources>
+  <SolidColorBrush x:Key="Green" Color="#087665"/>
+  <SolidColorBrush x:Key="Muted" Color="#536C79"/>
+  <Style TargetType="Button">
+   <Setter Property="Background" Value="White"/><Setter Property="Foreground" Value="#17323E"/>
+   <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Padding" Value="15,9"/><Setter Property="BorderBrush" Value="#D6E0E5"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="8" BorderBrush="{TemplateBinding BorderBrush}"
+      BorderThickness="1" Padding="{TemplateBinding Padding}"><ContentPresenter VerticalAlignment="Center" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/></Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Opacity" Value=".78"/><Setter TargetName="Surface" Property="BorderBrush" Value="#60AF9F"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value=".48"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#257DE7"/></Trigger>
+    </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+    <Setter Property="Background" Value="{StaticResource Green}"/><Setter Property="BorderBrush" Value="{StaticResource Green}"/><Setter Property="Foreground" Value="White"/>
+  </Style>
+  <Style x:Key="Nav" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="#485F6B"/><Setter Property="BorderBrush" Value="Transparent"/>
+   <Setter Property="Padding" Value="14,12"/><Setter Property="Margin" Value="0,3"/>
+  </Style>
+  <Style TargetType="TextBox"><Setter Property="Padding" Value="10,8"/><Setter Property="BorderBrush" Value="#CAD8DE"/></Style>
+  <Style TargetType="PasswordBox"><Setter Property="Padding" Value="10,8"/><Setter Property="BorderBrush" Value="#CAD8DE"/></Style>
+  <Style TargetType="CheckBox"><Setter Property="Margin" Value="0,6"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
+  <Style x:Key="Toggle" TargetType="CheckBox">
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+    <Border Width="46" Height="26" x:Name="Track" Background="#A6B6BE" CornerRadius="15">
+     <Ellipse x:Name="Thumb" Height="20" Width="20" Fill="White" HorizontalAlignment="Left" Margin="3"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsChecked" Value="True"><Setter TargetName="Track" Property="Background" Value="#07816B"/><Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Track" Property="Opacity" Value=".45"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Track" Property="BorderBrush" Value="#1559BA"/><Setter TargetName="Track" Property="BorderThickness" Value="1"/></Trigger>
+    </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Card" TargetType="Border"><Setter Property="Background" Value="White"/><Setter Property="BorderBrush" Value="#DCE5E9"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="14"/><Setter Property="Padding" Value="20"/><Setter Property="Margin" Value="0,0,0,15"/></Style>
+  <Style x:Key="Hint" TargetType="TextBlock"><Setter Property="FontSize" Value="13"/><Setter Property="Foreground" Value="{StaticResource Muted}"/><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,5,0,0"/></Style>
+  <Style x:Key="Label" TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="15"/></Style>
+  <Style x:Key="Value" TargetType="TextBlock"><Setter Property="FontSize" Value="21"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,4,0,0"/></Style>
+ </Window.Resources>
+ <Grid>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="194"/><ColumnDefinition/></Grid.ColumnDefinitions>
+  <Border Background="White" BorderBrush="#DFE6EB" BorderThickness="0,0,1,0" Padding="14,25,14,16">
+   <DockPanel>
+    <StackPanel DockPanel.Dock="Top">
+     <StackPanel Orientation="Horizontal" Margin="7,0,0,32">
+      <Border Width="37" Height="37" Background="{StaticResource Green}" CornerRadius="10">
+       <Path Data="M 0 6 L 11 0 L 22 6 L 11 12 Z M 0 12 L 11 18 L 22 12" Stroke="White" StrokeThickness="2.2" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <StackPanel Margin="10,0,0,0"><TextBlock FontWeight="Bold" FontSize="17">Shoggoth</TextBlock><TextBlock Foreground="{StaticResource Muted}" FontSize="12">GPU Connector</TextBlock></StackPanel>
+     </StackPanel>
+     <Button x:Name="OverviewNav" Style="{StaticResource Nav}" Click="OverviewClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE80F;</TextBlock><TextBlock>Обзор</TextBlock></StackPanel></Button>
+     <Button x:Name="SettingsNav" Style="{StaticResource Nav}" Click="SettingsClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE713;</TextBlock><TextBlock>Настройки</TextBlock></StackPanel></Button>
+     <Button x:Name="LogNav" Style="{StaticResource Nav}" Click="LogClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE9D2;</TextBlock><TextBlock>События</TextBlock></StackPanel></Button>
+    </StackPanel>
+    <StackPanel VerticalAlignment="Bottom">
+     <Button Style="{StaticResource Nav}" Click="AccountClick">Мой кабинет  ↗</Button>
+     <Button Style="{StaticResource Nav}" Click="TrayClick">Свернуть в трей</Button>
+     <TextBlock Margin="14,12,0,0" Foreground="#65808A" FontSize="12">Версия 1.0</TextBlock>
+    </StackPanel>
+   </DockPanel>
+  </Border>
+  <DockPanel Grid.Column="1" Margin="26,24,23,14">
+   <Grid DockPanel.Dock="Top" Margin="0,0,0,20">
+    <TextBlock Name="Heading" Text="Моя видеокарта" FontSize="26" FontWeight="SemiBold"/>
+    <Border x:Name="Pill" CornerRadius="17" HorizontalAlignment="Right" VerticalAlignment="Center" Padding="13,7" Background="#E3ECEF">
+     <TextBlock Name="StateText" FontSize="13" FontWeight="SemiBold" Text="Проверяем…"/>
+    </Border>
+   </Grid>
+   <Border DockPanel.Dock="Bottom" Background="#FFF0E0" CornerRadius="9" Padding="13,10" x:Name="Notice" Visibility="Collapsed">
+    <TextBlock Name="Message" TextWrapping="Wrap" Foreground="#84451E"/>
+   </Border>
+   <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <Grid Margin="0,0,5,0">
+     <StackPanel x:Name="Overview">
+      <Border Style="{StaticResource Card}">
+       <StackPanel>
+        <Grid>
+         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+         <Border Background="#E0F5EE" CornerRadius="10" Width="48" Height="48"><TextBlock FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="#087665" FontSize="24">&#xE950;</TextBlock></Border>
+         <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="14,0,6,0">
+          <TextBlock x:Name="Gpu" Text="Определяем GPU…" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+          <TextBlock x:Name="Model" Style="{StaticResource Hint}" Text="Локальный сервер"/>
+         </StackPanel>
+         <Button Grid.Column="2" x:Name="ScanButton" Content="Обновить" Click="ScanClick" VerticalAlignment="Center" Padding="12,7" FontSize="13"/>
+        </Grid>
+        <Separator Margin="0,17,0,11" Background="#E1E9EB"/>
+        <UniformGrid Columns="3">
+          <StackPanel><TextBlock Style="{StaticResource Hint}">Видеопамять</TextBlock><TextBlock Style="{StaticResource Value}" x:Name="Memory">—</TextBlock></StackPanel>
+          <StackPanel><TextBlock Style="{StaticResource Hint}">Контекст</TextBlock><TextBlock Style="{StaticResource Value}" x:Name="Context">—</TextBlock></StackPanel>
+          <StackPanel><TextBlock Style="{StaticResource Hint}">Мест ожидания</TextBlock><TextBlock Style="{StaticResource Value}" x:Name="Seats">—</TextBlock></StackPanel>
+        </UniformGrid>
+       </StackPanel>
+      </Border>
+      <Border Style="{StaticResource Card}" Name="PairBox" Visibility="Collapsed">
+       <StackPanel>
+        <TextBlock Style="{StaticResource Label}">Подключить устройство</TextBlock>
+        <TextBlock Style="{StaticResource Hint}">Зарегистрируйтесь по персональной ссылке и коду приглашения. Затем получите в кабинете код устройства и вставьте его сюда.</TextBlock>
+        <PasswordBox x:Name="Code" Margin="0,14,0,12" MaxLength="55" AutomationProperties.Name="Код устройства"/>
+        <StackPanel Orientation="Horizontal"><Button x:Name="PairButton" Style="{StaticResource Primary}" Click="PairClick">Привязать карту</Button><Button Margin="10,0,0,0" Click="AccountClick">Открыть кабинет ↗</Button></StackPanel>
+       </StackPanel>
+      </Border>
+      <Border Style="{StaticResource Card}" x:Name="ControlBox">
+       <StackPanel>
+        <DockPanel>
+         <CheckBox x:Name="Available" AutomationProperties.Name="Принимать задачи" Style="{StaticResource Toggle}" DockPanel.Dock="Right" Click="PauseClick"/>
+         <StackPanel Margin="0,0,14,0"><TextBlock Style="{StaticResource Label}">Принимать задачи</TextBlock>
+         <TextBlock Style="{StaticResource Hint}" x:Name="PauseHint">На паузе текущий ответ завершится.</TextBlock></StackPanel>
+        </DockPanel>
+        <Separator Margin="0,17" Background="#E1E9EB"/>
+        <DockPanel>
+         <CheckBox x:Name="Queue" AutomationProperties.Name="Очередь запросов" Style="{StaticResource Toggle}" DockPanel.Dock="Right" Click="QueueClick"/>
+         <StackPanel Margin="0,0,14,0"><TextBlock Style="{StaticResource Label}">Очередь запросов</TextBlock>
+         <TextBlock Style="{StaticResource Hint}" Name="QueueHint">Ожидание на шлюзе. Одна генерация за раз.</TextBlock></StackPanel>
+        </DockPanel>
+       </StackPanel>
+      </Border>
+      <Border Style="{StaticResource Card}" x:Name="StatusBox">
+       <StackPanel>
+        <TextBlock x:Name="Activity" Style="{StaticResource Label}" TextWrapping="Wrap">Проверяем подключение</TextBlock>
+        <TextBlock x:Name="Detail" Style="{StaticResource Hint}"/>
+        <ProgressBar x:Name="Progress" Height="4" IsIndeterminate="True" Margin="0,10,0,0" Visibility="Collapsed"/>
+        <StackPanel Orientation="Horizontal" Margin="0,15,0,0">
+          <Button x:Name="ConnectButton" Style="{StaticResource Primary}" Click="ConnectionClick">Подключиться</Button>
+          <Button Margin="10,0,0,0" Click="TrayClick">Свернуть в трей</Button>
+        </StackPanel>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+     <StackPanel x:Name="SettingsPage" Visibility="Collapsed">
+      <Border Style="{StaticResource Card}"><StackPanel>
+       <TextBlock Style="{StaticResource Label}">Локальный сервер</TextBlock>
+       <TextBlock Style="{StaticResource Hint}">Оставьте поля пустыми для автоматического поиска на этом компьютере.</TextBlock>
+       <Grid Margin="0,12,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="128"/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <StackPanel><TextBlock>Порт</TextBlock><TextBox x:Name="Port" Margin="0,6,12,0" MaxLength="5"/></StackPanel>
+        <StackPanel Grid.Column="1"><TextBlock>Модель</TextBlock><TextBox x:Name="ModelId" Margin="0,6,0,0"/></StackPanel>
+       </Grid>
+       <TextBlock Margin="0,12,0,6">Новый ключ локального API</TextBlock>
+       <PasswordBox x:Name="EngineKey"/>
+       <CheckBox x:Name="ClearKey">Удалить сохранённый локальный ключ</CheckBox>
+       <TextBlock Style="{StaticResource Hint}">Для смены порта или модели сначала отключите карту в разделе «Обзор».</TextBlock>
+      </StackPanel></Border>
+      <Border Style="{StaticResource Card}"><StackPanel>
+        <TextBlock Style="{StaticResource Label}" Margin="0,0,0,6">Запуск и поведение</TextBlock>
+        <CheckBox x:Name="LoginStart">Запускать при входе в Windows</CheckBox>
+        <CheckBox x:Name="HiddenStart">Запускать свёрнутым в трей</CheckBox>
+        <CheckBox x:Name="Automatic">Подключать привязанную карту при запуске</CheckBox>
+        <CheckBox x:Name="CloseToTray">При закрытии окна оставлять приложение в трее</CheckBox>
+      </StackPanel></Border>
+      <StackPanel Orientation="Horizontal"><Button Style="{StaticResource Primary}" Click="SaveClick">Сохранить</Button><Button Margin="10,0,0,0" Click="OverviewClick">Отмена</Button></StackPanel>
+     </StackPanel>
+     <StackPanel x:Name="LogPage" Visibility="Collapsed">
+      <Border Style="{StaticResource Card}"><StackPanel>
+       <TextBlock Style="{StaticResource Label}">Журнал подключения</TextBlock>
+       <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,15">Последние события этого запуска. Содержимое диалогов не записывается.</TextBlock>
+       <TextBox Name="Journal" FontFamily="Consolas" FontSize="13" Height="360" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="#F6F9FA"/>
+      </StackPanel></Border>
+      <TextBlock Text="Адрес шлюза" Style="{StaticResource Label}"/>
+      <TextBlock Name="GatewayAddress" Style="{StaticResource Hint}"/>
+     </StackPanel>
+    </Grid>
+   </ScrollViewer>
+  </DockPanel>
+ </Grid>
+</Window>
