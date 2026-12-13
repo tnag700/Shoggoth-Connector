@@ -56,7 +56,8 @@ public partial class ConnectorWindow : Window
         _toggle=new Forms.ToolStripMenuItem("Приостановить приём");
         _toggle.Click+=async (_,_)=>await Pause();
         menu.Items.Add(_toggle);
-        menu.Items.Add("Настройки",null,(_,_)=>{ Restore(); ShowSettings(); });
+        var settings=menu.Items.Add("Настройки",null,(_,_)=>{ Restore(); ShowSettings(); });
+        menu.Opening+=(_,_)=>settings.Visible=_toggle.Visible=Sidebar.Visibility==Visibility.Visible;
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Отключить и выйти",null,async (_,_)=>await Quit());
         _tray=new Forms.NotifyIcon {Icon=_icon,Text=Title,ContextMenuStrip=menu,Visible=!preview};
@@ -64,10 +65,11 @@ public partial class ConnectorWindow : Window
         GatewayAddress.Text=Worker.Gateway;
         HarnessUrl.Text=Worker.HarnessUrl;
         bool hasDevice=_workers.Any(w=>w.Registered);
-        SwitchPage(invitation!=null || (!hasDevice && !_account.HasSession) ? AccountPage :
-            hasDevice ? Overview : GatewayPage);
+        SwitchPage(invitation!=null || (NeedsLogin && !preview) ? AccountPage :
+            hasDevice || preview ? Overview : GatewayPage);
         Loaded+=async (_,_)=>{
             if (!preview && invitation==null && (tray || Primary.Options.StartHidden) && _workers.Any(w=>w.Registered)) Hide();
+            _=ProbeGateway();
             await Execute(async ()=>{
                 if (!preview && _account.HasSession)
                 {
@@ -85,6 +87,7 @@ public partial class ConnectorWindow : Window
             });
             if (preview)
             {
+                GatewayResponded(true);
                 await Task.Delay(350);
                 Capture("overview");
                 SwitchPage(AccountPage);
@@ -124,6 +127,7 @@ public partial class ConnectorWindow : Window
             else if (!_exiting) _timer.Start();
         };
         _timer.Tick+=(_,_)=>{
+            _=ProbeGateway();
             if (GatewayPage.IsVisible && !_executing && !_exiting) RefreshGateway();
             if(!_executing && !_exiting && _refresh.IsCompleted) _refresh=RefreshState();
             if(!_executing && !_exiting && !_updating && Primary.Options.AutoUpdate && _worker.Registered &&
@@ -154,6 +158,7 @@ public partial class ConnectorWindow : Window
         Show();
         WindowState=WindowState.Normal;
         Activate();
+        _=ProbeGateway();
     }
 
     private void Log(string text)
@@ -336,18 +341,21 @@ public partial class ConnectorWindow : Window
         try
         {
             _state=await _worker.Control();
+            GatewayResponded(true);
             if (Message.Text.StartsWith("Нет связи")) Notify("");
         }
         catch (UnauthorizedAccessException)
         {
             _state=null;
             _rejected=true;
+            GatewayResponded(true);
             if (!_preview && _worker.IsRunning) await _worker.Stop();
             throw;
         }
         catch (Exception)
         {
             _state=null;
+            GatewayResponded(false);
             Notify("Нет связи со шлюзом. Повторяем подключение.");
         }
     }
@@ -362,12 +370,7 @@ public partial class ConnectorWindow : Window
         bool paused=_state is { LocalPaused:true } or { Paused:true };
         bool ready=_server is not null;
         bool busy=_state?.Busy==true;
-        string status=!ready && !running?"Нужна настройка":!registered?"Нужна привязка":!running?"Отключено":!online?
-            "Подключение":pending?"Ждём допуска":paused?"Пауза":busy?"Занят":"На связи";
-        StateText.Text="●  "+status;
-        _tray.Text=Title+" · "+status;
-        Pill.SetResourceReference(Border.BackgroundProperty,!online?"Offline":paused?"Waiting":"Soft");
-        StateText.SetResourceReference(TextBlock.ForegroundProperty,!online?"Muted":paused?"WaitingInk":"Accent");
+        RenderConnection();
         PairBox.Visibility=VisibleIf(!registered);
         ControlBox.Visibility=VisibleIf(registered);
         StatusBox.Visibility=VisibleIf(registered);
@@ -387,7 +390,8 @@ public partial class ConnectorWindow : Window
         ConnectButton.Content=running ? "Отключиться" : "Подключиться";
         Activity.Text=!running?"Отключено от шлюза":!online?"Ожидаем подключения":pending?"Администратор должен разрешить генерацию для этого сервера.":paused?
             (_state!.InFlight?"Завершаем текущий ответ":"Новые запросы приостановлены"):
-            busy?"Идёт генерация":"Готов принимать запросы";
+            busy || _state!.InFlight ? "Идёт генерация" :
+            _state.Accepting ? "Готов принимать запросы" : "Ожидаем разрешения на приём запросов";
         Progress.Visibility=VisibleIf(running && !online);
         if (!running && !ready)
             Detail.Text=_worker.Options.Server.Length==0 ? "Выберите адрес и модели в настройках." : "Проверьте адрес и ключ API.";
@@ -418,10 +422,12 @@ public partial class ConnectorWindow : Window
         if (_state!=null) _state=await _worker.Control(new {noQueue=!_state.NoQueue});
     });
     private async void PairClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{
-        await _worker.Pair(Code.Password.Trim());
-        Code.Clear();
+        var input=sender==DeviceEntryButton ? DeviceEntryCode : Code;
+        await _worker.Pair(input.Password.Trim());
+        input.Clear();
         _rejected=false;
         Log("Устройство привязано");
+        if (sender==DeviceEntryButton) SwitchPage(Overview);
         await Poll();
         Notify("Сервер привязан. Проверьте модели и нажмите «Подключиться».");
     });
@@ -440,7 +446,6 @@ public partial class ConnectorWindow : Window
     private void SwitchPage(StackPanel page)
     {
         if (page!=AccountPage) _returnToHarness=_returnToGateway=false;
-        Pill.Visibility=VisibleIf(page==Overview || page==ServersPage);
         if (page!=HarnessPage) HarnessFeedback.Text="";
         if (page!=SettingsPage) ApplyTheme(Primary.Options.Theme);
         PageScroll.ScrollToTop();
@@ -456,6 +461,7 @@ public partial class ConnectorWindow : Window
             else button.Background=Brushes.Transparent;
             button.SetResourceReference(Button.ForegroundProperty,active?"Accent":"Muted");
         }
+        RenderNavigation();
     }
 
     private void ShowSettings()

@@ -268,6 +268,15 @@ internal sealed class Worker : IDisposable
         Vault.Store("device",device,_directory);
     }
 
+    private sealed record Health(string Status);
+
+    // The health endpoint is public. Do not send an account token or a device key.
+    public async Task<bool> IsGatewayOnline(CancellationToken ct)
+    {
+        var health=await _http.GetFromJsonAsync<Health>("health",ct);
+        return health?.Status=="ok";
+    }
+
     public async Task<GatewayOverview> Overview(CancellationToken ct)
     {
         using var response=await Post("worker/overview",DeviceKey,new {},ct);

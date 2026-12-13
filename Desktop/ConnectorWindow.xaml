@@ -5,6 +5,8 @@
  AllowDrop="True" PreviewDragOver="InviteDragOver" PreviewDrop="InviteDrop">
  <Window.Resources>
   <SolidColorBrush x:Key="Green" Color="#087665"/>
+  <SolidColorBrush x:Key="Disconnected" Color="#AC372E"/>
+  <SolidColorBrush x:Key="StatusInk" Color="White"/>
   <Style TargetType="Button">
    <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/>
    <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Cursor" Value="Hand"/>
@@ -23,7 +25,15 @@
   </Style>
   <Style x:Key="Nav" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
    <Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{DynamicResource Muted}"/><Setter Property="BorderBrush" Value="Transparent"/>
-   <Setter Property="Padding" Value="14,12"/><Setter Property="Margin" Value="0,3"/>
+   <Setter Property="Padding" Value="12,8"/><Setter Property="Margin" Value="0,1"/>
+  </Style>
+  <Style x:Key="NavGroup" TargetType="TextBlock">
+   <Setter Property="Foreground" Value="{DynamicResource Muted}"/><Setter Property="FontSize" Value="11"/>
+   <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="13,14,0,5"/>
+  </Style>
+  <Style x:Key="ConnectionBadge" TargetType="Border">
+   <Setter Property="CornerRadius" Value="10"/><Setter Property="Padding" Value="12,6"/>
+   <Setter Property="Background" Value="{DynamicResource Offline}"/><Setter Property="MinWidth" Value="114"/>
   </Style>
   <Style TargetType="TextBox"><Setter Property="Background" Value="{DynamicResource Field}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="CaretBrush" Value="{DynamicResource Ink}"/><Setter Property="Padding" Value="10,8"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/></Style>
   <Style TargetType="PasswordBox"><Setter Property="Background" Value="{DynamicResource Field}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="CaretBrush" Value="{DynamicResource Ink}"/><Setter Property="Padding" Value="10,8"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/></Style>
@@ -46,37 +56,61 @@
   <Style x:Key="Value" TargetType="TextBlock"><Setter Property="FontSize" Value="21"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,4,0,0"/></Style>
  </Window.Resources>
  <Grid>
-  <Grid.ColumnDefinitions><ColumnDefinition Width="194"/><ColumnDefinition/></Grid.ColumnDefinitions>
-  <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0" Padding="14,25,14,16">
+  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+  <Border x:Name="Sidebar" Width="202" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0" Padding="13,18,13,12">
    <DockPanel>
-    <StackPanel DockPanel.Dock="Top">
-     <StackPanel Orientation="Horizontal" Margin="7,0,0,22">
+    <StackPanel DockPanel.Dock="Bottom">
+     <Button Style="{StaticResource Nav}" Click="TrayClick">Свернуть в трей</Button>
+     <TextBlock x:Name="AppVersion" Margin="13,6,0,0" Foreground="{DynamicResource Muted}" FontSize="12"/>
+    </StackPanel>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel>
+     <StackPanel Orientation="Horizontal" Margin="7,0,0,10">
       <Border Width="37" Height="37" Background="{StaticResource Green}" CornerRadius="10">
        <Path Data="M 0 6 L 11 0 L 22 6 L 11 12 Z M 0 12 L 11 18 L 22 12" Stroke="White" StrokeThickness="2.2" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Border>
       <StackPanel Margin="10,0,0,0"><TextBlock FontWeight="Bold" FontSize="17">Shoggoth</TextBlock><TextBlock Foreground="{DynamicResource Muted}" FontSize="12">Connector</TextBlock></StackPanel>
      </StackPanel>
-     <Button x:Name="OverviewNav" Style="{StaticResource Nav}" Click="OverviewClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE80F;</TextBlock><TextBlock>Обзор</TextBlock></StackPanel></Button>
+     <TextBlock Style="{StaticResource NavGroup}">ДОСТУП К МОДЕЛЯМ</TextBlock>
      <Button x:Name="GatewayNav" Style="{StaticResource Nav}" Click="GatewayClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE753;</TextBlock><TextBlock>Шлюз</TextBlock></StackPanel></Button>
-     <Button x:Name="ServersNav" Style="{StaticResource Nav}" Click="ServersClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE968;</TextBlock><TextBlock>Мои серверы</TextBlock></StackPanel></Button>
      <Button x:Name="HarnessNav" Style="{StaticResource Nav}" Click="HarnessClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE71B;</TextBlock><TextBlock>Для Shoggoth</TextBlock></StackPanel></Button>
+     <Border Height="1" Background="{DynamicResource Line}" Margin="12,10,12,0"/>
+     <TextBlock Style="{StaticResource NavGroup}">СВОЙ СЕРВЕР</TextBlock>
+     <Button x:Name="OverviewNav" Style="{StaticResource Nav}" Click="OverviewClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE80F;</TextBlock><TextBlock>Обзор</TextBlock></StackPanel></Button>
+     <Button x:Name="ServersNav" Style="{StaticResource Nav}" Click="ServersClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE968;</TextBlock><TextBlock>Мои серверы</TextBlock></StackPanel></Button>
+     <Border Height="1" Background="{DynamicResource Line}" Margin="12,10,12,0"/>
+     <TextBlock Style="{StaticResource NavGroup}">ПРИЛОЖЕНИЕ</TextBlock>
      <Button x:Name="AccountNav" Style="{StaticResource Nav}" Click="AccountClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE77B;</TextBlock><TextBlock>Аккаунт</TextBlock></StackPanel></Button>
      <Button x:Name="SettingsNav" Style="{StaticResource Nav}" Click="SettingsClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE713;</TextBlock><TextBlock>Настройки</TextBlock></StackPanel></Button>
      <Button x:Name="LogNav" Style="{StaticResource Nav}" Click="LogClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE9D2;</TextBlock><TextBlock>События</TextBlock></StackPanel></Button>
     </StackPanel>
-    <StackPanel VerticalAlignment="Bottom">
-     <Button Style="{StaticResource Nav}" Click="TrayClick">Свернуть в трей</Button>
-     <TextBlock x:Name="AppVersion" Margin="14,12,0,0" Foreground="{DynamicResource Muted}" FontSize="12"/>
-    </StackPanel>
+    </ScrollViewer>
    </DockPanel>
   </Border>
-  <DockPanel Grid.Column="1" Margin="26,24,23,14">
-   <Grid DockPanel.Dock="Top" Margin="0,0,0,20">
-    <TextBlock Name="Heading" Text="Мой сервер" FontSize="26" FontWeight="SemiBold"/>
-    <Border x:Name="Pill" CornerRadius="17" HorizontalAlignment="Right" VerticalAlignment="Center" Padding="13,7" Background="#E3ECEF">
-     <TextBlock Name="StateText" FontSize="13" FontWeight="SemiBold" Text="Проверяем…"/>
-    </Border>
-   </Grid>
+  <DockPanel Name="Workspace" Grid.Column="1" Margin="23,16,19,14">
+   <DockPanel DockPanel.Dock="Top" Margin="0,0,5,14">
+    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+     <Border x:Name="GatewayBadge" Style="{StaticResource ConnectionBadge}" ToolTip="Связь приложения со шлюзом">
+      <StackPanel>
+       <TextBlock FontSize="12" FontWeight="SemiBold">Шлюз</TextBlock>
+       <TextBlock Name="GatewayStatus" FontWeight="Bold" AutomationProperties.LiveSetting="Polite">●  Проверка…</TextBlock>
+      </StackPanel>
+     </Border>
+     <Border x:Name="Pill" Style="{StaticResource ConnectionBadge}" Margin="8,0,0,0" ToolTip="Приём запросов на выбранном локальном сервере">
+      <StackPanel>
+       <TextBlock FontSize="12" FontWeight="SemiBold">Мой сервер</TextBlock>
+       <TextBlock Name="StateText" FontWeight="Bold" AutomationProperties.LiveSetting="Polite">●  Проверка…</TextBlock>
+      </StackPanel>
+     </Border>
+    </StackPanel>
+    <StackPanel Name="LoginBrand" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+     <Border Width="38" Height="38" Background="{StaticResource Green}" CornerRadius="10">
+      <Path Data="M 0 6 L 11 0 L 22 6 L 11 12 Z M 0 12 L 11 18 L 22 12" Stroke="White" StrokeThickness="2.2" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     </Border>
+     <TextBlock Margin="12,0,0,0" VerticalAlignment="Center" FontSize="21" FontWeight="SemiBold">Shoggoth Connector</TextBlock>
+    </StackPanel>
+    <TextBlock Name="Heading" Text="Мой сервер" VerticalAlignment="Center" FontSize="23" TextWrapping="Wrap" FontWeight="SemiBold"/>
+   </DockPanel>
    <Border DockPanel.Dock="Bottom" Background="{DynamicResource Warn}" CornerRadius="9" Padding="13,10" x:Name="Notice" Visibility="Collapsed">
     <TextBlock Name="Message" TextWrapping="Wrap" Foreground="{DynamicResource WarnInk}"/>
    </Border>
@@ -86,7 +120,7 @@
      <StackPanel x:Name="AccountPage" Visibility="Collapsed">
       <Border Style="{StaticResource Card}" Name="InviteStart">
        <StackPanel>
-        <TextBlock FontSize="19" FontWeight="SemiBold">Впервые в Shoggoth?</TextBlock>
+        <TextBlock FontSize="19" FontWeight="SemiBold">Регистрация по приглашению</TextBlock>
         <Button Click="OpenInviteClick" Background="{DynamicResource Soft}" BorderBrush="{DynamicResource Soft}"
                 AutomationProperties.Name="Открыть приглашение" HorizontalContentAlignment="Stretch" Margin="0,14,0,6" Padding="16,14">
          <DockPanel>
@@ -98,8 +132,6 @@
           </StackPanel>
          </DockPanel>
         </Button>
-        <Button Click="ManualClick" Foreground="{DynamicResource Accent}" Background="Transparent" BorderBrush="Transparent"
-                HorizontalAlignment="Left" Padding="0,5">Ввести ссылку и код вручную</Button>
        </StackPanel>
       </Border>
       <Border Style="{StaticResource Card}" x:Name="LoginPanel">
@@ -135,6 +167,19 @@
         </WrapPanel>
        </StackPanel>
       </Border>
+      <Expander Name="OtherWays" Header="Другие способы" Margin="6,0,6,12" Foreground="{DynamicResource Muted}" Visibility="Collapsed">
+       <StackPanel Margin="0,6,0,0">
+        <Button Click="ManualClick" Foreground="{DynamicResource Accent}" Background="Transparent" BorderBrush="Transparent"
+                HorizontalAlignment="Left" Padding="0,5">Ввести ссылку и код вручную</Button>
+        <StackPanel Name="DeviceEntry">
+         <TextBlock Style="{StaticResource Hint}">Для уже зарегистрированных участников с кодом устройства из веб-кабинета</TextBlock>
+         <DockPanel Margin="0,8,0,0">
+          <Button DockPanel.Dock="Right" Margin="8,0,0,0" x:Name="DeviceEntryButton" Click="PairClick">Привязать сервер</Button>
+          <PasswordBox x:Name="DeviceEntryCode" MaxLength="55" AutomationProperties.Name="Код устройства из веб-кабинета"/>
+         </DockPanel>
+        </StackPanel>
+       </StackPanel>
+      </Expander>
       <StackPanel x:Name="MemberPanel" Visibility="Collapsed">
        <Border Style="{StaticResource Card}" Name="PendingInvite" Visibility="Collapsed">
         <StackPanel>

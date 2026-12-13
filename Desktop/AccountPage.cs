@@ -19,6 +19,10 @@ public partial class ConnectorWindow
     {
         _invitation=file;
         InvitePanel.Visibility=VisibleIf(register);
+        OtherWays.IsExpanded=false;
+        DeviceEntryCode.Clear();
+        RenderNavigation();
+        PageScroll.ScrollToTop();
         InviteStart.Visibility=VisibleIf(!register && !_account.HasSession);
         ChangeLogin.Visibility=VisibleIf(register);
         PendingInvite.Visibility=Visibility.Collapsed;
@@ -33,6 +37,7 @@ public partial class ConnectorWindow
         LinkEntry.Visibility=VisibleIf(file==null);
         CodeEntry.Visibility=VisibleIf(file?.Code==null);
         ReplaceInvite.Content=file==null ? "Открыть файл" : "Другой файл";
+        ReplaceInvite.Visibility=VisibleIf(file?.Code==null || file.Until<=DateTimeOffset.UtcNow);
         if (file==null)
         {
             InviteStatus.Text="Приглашение из двух сообщений";
@@ -50,7 +55,7 @@ public partial class ConnectorWindow
             bool expired=file.Until<=DateTimeOffset.UtcNow;
             InviteStatus.Text=expired ? "По часам компьютера срок приглашения истёк" : "Приглашение загружено";
             InviteHint.Text=expired ? "Проверьте время на компьютере или попросите новый файл." :
-                "До "+file.Until?.LocalDateTime.ToString("g")+" · Ссылка и код уже в файле.";
+                "Ссылка и код в файле · до "+file.Until?.LocalDateTime.ToString("g");
             MemberName.Focus();
         }
     }
@@ -136,6 +141,8 @@ public partial class ConnectorWindow
 
     private void RenderAccount()
     {
+        if (!_preview && NeedsLogin && AccountPage.Visibility!=Visibility.Visible) SwitchPage(AccountPage);
+        else RenderNavigation();
         RenderHarness();
         InviteStart.Visibility=VisibleIf(!_account.HasSession && !Registering);
         if (!_account.HasSession) Welcome.Visibility=Visibility.Collapsed;
@@ -171,6 +178,7 @@ public partial class ConnectorWindow
         _nextAccountCheck=DateTime.UtcNow.AddMinutes(2);
         if (!_account.HasSession) return;
         var snapshot=await _account.Refresh();
+        GatewayResponded(true);
         _nextAccountCheck=DateTime.UtcNow.AddHours(12);
         MemberDevices.Children.Clear();
         MemberSessions.Children.Clear();
@@ -233,6 +241,7 @@ public partial class ConnectorWindow
             SubmitAccount.Content=creating ? "Создать аккаунт" : "Войти";
             if (!creating || _account.HasSession) MemberPassword.Clear();
         }
+        GatewayResponded(true);
         Registration(false);
         RenderAccount();
         if (creating)

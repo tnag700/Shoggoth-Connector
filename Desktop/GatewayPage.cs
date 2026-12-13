@@ -71,11 +71,17 @@ public partial class ConnectorWindow
             var snapshot=_account.HasSession
                 ? await _account.Overview(request.Token)
                 : await _worker.Overview(request.Token);
-            if (!request.IsCancellationRequested) ShowPool(snapshot);
+            if (!request.IsCancellationRequested)
+            {
+                ShowPool(snapshot);
+                GatewayResponded(true);
+            }
         }
         catch (Exception ex)
         {
             if (request.IsCancellationRequested) return;
+            if (ex is OperationCanceledException or HttpRequestException {StatusCode:null})
+                GatewayResponded(false);
             if (ex is UnauthorizedAccessException or HttpRequestException { StatusCode:HttpStatusCode.Forbidden })
             {
                 RenderAccount();
