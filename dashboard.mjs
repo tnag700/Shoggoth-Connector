@@ -30,13 +30,15 @@ export function staticPage(route, res) {
   return true;
 }
 
-export function dashboard({dir,keys,workers,pool,send,fail,retire,members,projects}) {
+export function dashboard({dir,keys,workers,pool,send,fail,retire,members}) {
   const policies = new Map();
   const path = id => join(dir,'policy-'+id+'.json');
   function settings(id) {
     if (!policies.has(id)) {
       const current = existsSync(path(id)) ? JSON.parse(readFileSync(path(id),'utf8')) : {};
-      policies.set(id,{ alias:'', trust:'blocked',paused:false, localPaused:false, noQueue:false, limit:2, ...current });
+      // Cards previously restricted to a subset of users need explicit approval.
+      const trust = current.trust === 'trusted' ? 'trusted' : 'blocked';
+      policies.set(id,{ alias:'', paused:false, localPaused:false, noQueue:false, limit:2, ...current, trust });
     }
     return policies.get(id);
   }
@@ -64,8 +66,11 @@ export function dashboard({dir,keys,workers,pool,send,fail,retire,members,projec
     save(id,patch);
     const w = workers.get(id);
     if (w && !accepts(w)) {
-      if (w.job && !w.job.sent) {
-        send(w.job.client,503,{error:{message:'worker_paused'}});
+      // Pausing lets a running job finish. Withdrawing trust cancels it.
+      const blocked = w.settings.trust === 'blocked';
+      if (w.job && (!w.job.sent || blocked)) {
+        send(w.job.client,503,{error:{message:blocked ? 'policy_changed' : 'worker_paused'}});
+        if (w.job.sent) w.running=true;
         w.job = null;
       }
       if (w.waiting) {
@@ -90,17 +95,13 @@ export function dashboard({dir,keys,workers,pool,send,fail,retire,members,projec
     const rows = keys.records();
     const devices = rows.filter(r=>r.id.startsWith('device-')).map(r=>describe(r.id.slice(7)));
     const invites = rows.filter(r=>r.id.startsWith('invite-') && r.until>Date.now());
-    return {devices, invites, accounts:members.list(),projects:projects.list(),models:pool.snapshot().models, time:Date.now()};
+    return {devices, invites, accounts:members.list(),models:pool.snapshot().models, time:Date.now()};
   }
   function update(body) {
-    if(['project-create','project-edit','project-revoke'].includes(body.action)) {
-      const result=projects.change(body);
-      pool.advance();
-      return result;
-    }
     if (body.action === 'invite') return issueInvite(keys);
     if (body.action === 'suspend') return members.suspend(body.name,body.suspended,
       id=>update({action:'revoke',id:'device-'+id}));
+    if (body.action !== 'settings' && body.action !== 'revoke') fail(400,'invalid_action');
     const id = body.id;
     if (typeof id !== 'string' || !/^(device|invite)-[a-f0-9]{12}$/.test(id) || !keys.list().includes(id))
       fail(404,'unknown_id');
@@ -108,7 +109,6 @@ export function dashboard({dir,keys,workers,pool,send,fail,retire,members,projec
     if (body.action === 'revoke') {
       keys.revoke(id);
       if (id.startsWith('device-')) {
-        projects.forgetDevice(short);
         const w = workers.get(short);
         if (w) retire(w,'access_revoked');
         policies.delete(short);
@@ -117,10 +117,10 @@ export function dashboard({dir,keys,workers,pool,send,fail,retire,members,projec
       }
       return {ok:true};
     }
-    if (!id.startsWith('device-') || body.action !== 'settings') fail(400,'invalid_action');
+    if (!id.startsWith('device-')) fail(400,'invalid_action');
     const patch = {};
     if ('trust' in body) {
-      if (!['blocked','project','trusted'].includes(body.trust)) fail(400,'invalid_trust');
+      if (!['blocked','trusted'].includes(body.trust)) fail(400,'invalid_trust');
       patch.trust=body.trust;
     }
     if ('alias' in body) {

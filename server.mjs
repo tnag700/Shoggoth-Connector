@@ -4,11 +4,10 @@ import { dashboard, staticPage } from './dashboard.mjs';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
-import { credentials, digest } from './access.mjs';
+import { credentials, digest, retireScopedKeys } from './access.mjs';
 import { accounts } from './accounts.mjs';
 import { release } from './downloads.mjs';
 import { security } from './security.mjs';
-import { projects as createProjects,consumerId } from './policy.mjs';
 import { chatError, modelPattern } from './chat.mjs';
 
 const MiB = 1024 * 1024;
@@ -55,14 +54,14 @@ function validateInfo(info) {
 export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     waitMs = 75000, maxBytes = 24 * MiB, releaseKey }) {
   const keys = credentials(dir);
+  retireScopedKeys(dir);
   const auth=security(dir,keys,fail);
   const {audit}=auth;
   const workers = new Map();
-  const projects=createProjects(dir,keys,fail);
-  const pool = scheduler({workers,send,dispatch,timeout,waitMs,maxBytes,projects});
+  const pool = scheduler({workers,send,dispatch,timeout,waitMs,maxBytes});
   const members = accounts({dir,keys,fail});
   const download=release(dir,send,fail,releaseKey);
-  const panel = dashboard({dir,keys,workers,pool,send,fail,retire,members,projects});
+  const panel = dashboard({dir,keys,workers,pool,send,fail,retire,members});
   function retire(w, message) {
     if (w.waiting) send(w.waiting, 200, { retry: true });
     if (w.job) send(w.job.client, 503, { error: { message } });
@@ -249,12 +248,11 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
       fail(404, 'unknown_worker_route');
     }
     if (!keys.allowed('consumer', token)) fail(401, 'unauthorized');
-    const consumer=consumerId(token);
     const scope = /^\/p\/([a-zA-Z0-9_-]+)(\/.*)$/.exec(route);
     const selected = scope && Buffer.from(scope[1], 'base64url').toString();
     if (scope) route = scope[2];
     if (req.method === 'GET') {
-      const {models,slots} = pool.snapshot(selected,consumer);
+      const {models,slots} = pool.snapshot(selected);
       if (route === '/v1/capacity') return send(res, 200, { models, slots });
       if (route === '/v1/models') return send(res, 200, { object: 'list',
         data: models.filter(m => url.searchParams.get('available') !== 'true' || m.free_slots) });
@@ -273,7 +271,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
       if (error) fail(400, error);
       sweep();
       if (scope && selected !== body.model) fail(503,'model_offline');
-      return pool.admit(body,res,consumer);
+      return pool.admit(body,res);
     }
     fail(404, 'not_found');
   }

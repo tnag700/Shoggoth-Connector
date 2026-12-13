@@ -60,7 +60,7 @@ function logout() {
   el('dashboard').hidden=el('session').hidden=true;
   el('login').hidden=false;
   el('key').value='';
-  for (const id of ['devices','models','invites','accounts','events','projects']) el(id).replaceChildren();
+  for (const id of ['devices','models','invites','accounts','events']) el(id).replaceChildren();
   close();
   el('key').focus();
 }
@@ -156,58 +156,7 @@ function edit(d) {
       button('Отмена',null,close),
       button('Сохранить',null,()=>change({action:'settings',id,alias:name.value,trust:trust.value,limit:Number(limit.value)},'Настройки сохранены'),'primary')));
 }
-const trustNames={blocked:'Ожидает допуска',project:'Только выбранные проекты',trusted:'Доверенная'};
-function editProject(p) {
-  const items=[];
-  function field(id,title,value,max,min=0) {
-    const label=node('label',title),input=node('input');
-    input.id=id; label.htmlFor=id; input.value=value;
-    if(max) { input.type='number'; input.min=min; input.max=max; input.required=true; }
-    else {input.maxLength=48;input.required=true;}
-    items.push(label,input);
-    return input;
-  }
-  const name=field('projectName','Название проекта',p?.name||'');
-  const requests=field('requests','Запросов в сутки · 0 без лимита',p?.requests??1000,1000000);
-  const tokens=field('tokens','Бюджет выходных токенов в сутки · 0 без лимита',p?.tokens??0,1000000000);
-  const seconds=field('seconds','Время генерации в секундах',p?.seconds??600,600,1);
-  items.push(node('small','Списываем указанный в запросе максимум токенов при приёме. При бюджете нужен max_tokens или max_completion_tokens.'));
-  const selected=[];
-  if(p?.devices===null) items.push(node('p','Общий ключ использует все доверенные устройства.'));
-  else {
-    items.push(node('p','Отметьте разрешённые карты. Устройствам нужно дать допуск в настройках подключения.'));
-    for (const d of state.devices){
-      const box=node('input');box.type='checkbox';box.value=d.id;box.checked=!!p?.devices.includes(d.id);
-      selected.push(box);
-      const label=node('label',undefined,'choice');
-      label.append(box,node('span',(d.alias||d.info?.gpu||d.id)+' · '+d.id+' · '+trustNames[d.trust]));
-      items.push(label);
-    }
-  }
-  const save=async()=>{
-    for(const input of [name,requests,tokens,seconds]) if(!input.reportValidity()) return;
-    const devices=p?.devices===null?null:selected.filter(x=>x.checked).map(x=>x.value);
-    const result=await api({action:p?'project-edit':'project-create',id:p?.id,name:name.value.trim(),devices,
-      requests:Number(requests.value),tokens:Number(tokens.value),seconds:Number(seconds.value)});
-    if(result.token) {
-      const code=node('code',result.token);code.id='projectKey';
-      modal('Ключ проекта',node('p','Сохраните его сейчас. Вставьте в поле «Ключ харнеса» в настройках шлюза.'),code,
-        group('actions',button('Копировать',null,()=>copy(result.token),'primary'),button('Закрыть',null,close)));
-    } else close();
-    await refresh();
-  };
-  modal(p?'Настройки проекта':'Новый ключ проекта',...items,
-    group('actions',button('Отмена',null,close),button(p?'Сохранить':'Создать',null,save,'primary')));
-}
-el('newProject').onclick=()=>editProject();
-function projectRow(p) {
-  return group('item',group('',node('b',p.name),node('small',p.id+' · '+(p.devices===null?'Доверенные карты':'Карт выбрано '+p.devices.length)),
-    node('small','Запросы '+p.usedRequests+' / '+(p.requests||'∞')+' · Токены '+p.usedTokens+' / '+(p.tokens||'∞')+' · '+p.seconds+' с')),
-    group('actions',button('Настроить',null,()=>editProject(p)),button('Отозвать',null,()=>{
-      if(confirm('Отозвать ключ «'+p.name+'»? Подключённые харнесы потеряют доступ.'))
-        return change({action:'project-revoke',id:p.id},'Ключ отозван');
-    },'danger')));
-}
+const trustNames={blocked:'Ожидает допуска',trusted:'Доверенная'};
 function deviceRow(d) {
   const info=d.info;
   const name=d.alias||info?.gpu?.replace(/^NVIDIA (GeForce )?/,'')||'Новая карта';
@@ -254,7 +203,6 @@ function fill(id,items,render,empty) {
   el(id).replaceChildren(...(items.length?items.map(render):[node('div',empty,'empty')]));
 }
 function draw() {
-  fill('projects',state.projects,projectRow,'Нет активных ключей');
   fill('events',state.events,e=>group('item',node('small',date(e.time)),node('b',e.action),node('span',e.subject),node('small',e.actor)),'Событий пока нет');
   const {devices,models,invites}=state;
   const sum=k=>models.reduce((n,m)=>n+m[k],0);

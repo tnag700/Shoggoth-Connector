@@ -47,6 +47,7 @@ try {
   await login(token);
   await page.waitForSelector('.grid .badge');
   assert.equal(await page.locator('#key').inputValue(),'');
+  assert.equal(await page.locator('#newProject, #projects').count(),0);
   if (!live) {
     await page.click('#invite');
     await page.waitForSelector('#code');
@@ -57,17 +58,11 @@ try {
     await page.locator('dialog .danger').click();
     await page.waitForSelector('#invites .empty');
     await page.locator('#devices .icon').click();
+    assert.deepEqual(await page.locator('#trust option').evaluateAll(options=>options.map(o=>o.value)),['blocked','trusted']);
     await page.fill('#alias','Рендер <GPU>');
     await page.selectOption('#limit','1');
     await page.getByText('Сохранить',{exact:true}).click();
     await page.getByText('Рендер <GPU>',{exact:true}).waitFor();
-    await page.click('#newProject');
-    await page.fill('#projectName','Мой проект');
-    await page.check('.choice input');
-    await page.getByText('Создать',{exact:true}).click();
-    await page.waitForSelector('#projectKey');
-    await page.getByText('Закрыть',{exact:true}).click();
-    await page.waitForSelector('#projects .item');
     await page.locator('#devices .actions button').first().click();
     await page.waitForSelector('.badge.paused');
     await page.locator('#devices .actions button').first().click();

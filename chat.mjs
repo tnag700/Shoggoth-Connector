@@ -15,6 +15,9 @@ export function chatError(body) {
       !Array.isArray(body.messages) || !body.messages.length ||
       (body.stream !== undefined && typeof body.stream !== 'boolean')) return 'invalid_chat';
   if (Object.keys(body).some(k => !fields.has(k))) return 'unsupported_parameter';
+  if (body.max_completion_tokens !== undefined && body.max_tokens !== undefined) return 'ambiguous_tokens';
+  const cap = body.max_completion_tokens ?? body.max_tokens;
+  if (cap != null && (!Number.isSafeInteger(cap) || cap < 1 || cap > 4194304)) return 'invalid_tokens';
   for (const msg of body.messages) {
     if (!msg || !roles.has(msg.role) || Object.keys(msg).some(k => !messageFields.has(k)) ||
         !(msg.content == null || typeof msg.content === 'string' ||
