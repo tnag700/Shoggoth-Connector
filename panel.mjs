@@ -135,8 +135,8 @@ function revoke(id,name) {
 function edit(d) {
   const id='device-'+d.id;
   const name=node('input'); name.value=d.alias; name.maxLength=48; name.id='alias';
-  name.placeholder=d.info?.gpu ?? d.id;
-  const nameLabel=node('label','Название устройства'); nameLabel.htmlFor='alias';
+  name.placeholder=d.info?.engine ?? d.id;
+  const nameLabel=node('label','Название сервера'); nameLabel.htmlFor='alias';
   const trust=node('select');trust.id='trust';
   for(const [id,title] of Object.entries(trustNames)) trust.add(new Option(title,id));
   trust.value=d.trust;
@@ -146,27 +146,30 @@ function edit(d) {
   limit.value=String(d.limit);
   const limitLabel=node('label','Лимит мест в очереди'); limitLabel.htmlFor='limit';
   const queue=d.info?.queue;
-  const note=queue ? reasons[queue.reason]+'. Максимум мест для этой карты: '+queue.limit+'.' : 'Нет данных от устройства.';
+  const note=queue ? reasons[queue.reason]+'. Максимум мест для этого сервера: '+queue.limit+'.' : 'Нет данных от устройства.';
   for (const option of limit.options) {
     if (queue && Number(option.value) > queue.limit && Number(option.value)!==d.limit) option.disabled=true;
   }
   modal('Настройки подключения',node('small','ID '+d.id),nameLabel,name,trustLabel,trust,limitLabel,limit,node('p',note+
     (d.noQueue?' Участник отключил очередь.':'')),
-    group('actions',button('Отозвать доступ',null,()=>revoke(id,d.alias||d.info?.gpu||d.id),'danger'),
+    group('actions',button('Отозвать доступ',null,()=>revoke(id,d.alias||d.id),'danger'),
       button('Отмена',null,close),
       button('Сохранить',null,()=>change({action:'settings',id,alias:name.value,trust:trust.value,limit:Number(limit.value)},'Настройки сохранены'),'primary')));
 }
-const trustNames={blocked:'Ожидает допуска',trusted:'Доверенная'};
+const trustNames={blocked:'Ожидает допуска',trusted:'Доверенный'};
 function deviceRow(d) {
   const info=d.info;
-  const name=d.alias||info?.gpu?.replace(/^NVIDIA (GeForce )?/,'')||'Новая карта';
+  const name=d.alias||info?.engine||'Новый сервер';
   const member=state.accounts.find(a=>a.devices.includes(d.id));
-  const caption=(member ? member.name+' · ' : '')+(info ? (d.alias ? info.gpu+' · ' : '')+Math.round(info.vramMiB/1024)+' ГБ · '+d.id : d.id);
-  const status=!d.online?'Офлайн':d.localPaused?'Пауза участника':d.paused?'На паузе':d.busy?'Занята':'Свободна';
+  const hardware=info?.gpu ? info.gpu+' · '+Math.round(info.vramMiB/1024)+' ГБ' : '';
+  const caption=[member?.name,hardware,d.id].filter(Boolean).join(' · ');
+  const status=!d.online?'Офлайн':d.localPaused?'Пауза участника':d.paused?'На паузе':d.busy?'Занят':'Свободен';
+  const models=info?.models ?? (info ? [{id:info.model,context:info.context}] : []);
   const sub=!d.online && d.lastSeen?date(d.lastSeen):d.inFlight?'Генерация':d.paused&&d.localPaused?'И пауза шлюза':'';
   return group('grid',
-    group('',node('b',name),node('small',caption),node('small',trustNames[d.trust])),
-    group('',node('b',info?.model||'—'),node('small',info?info.engine+' · '+fmt(info.context)+' ток.':'')),
+    group('',node('b',name),node('small',caption),node('small',trustNames[d.trust]),node('small',info?.description||'')),
+    group('',...models.map(m=>group('',node('b',m.id),node('small',fmt(m.context)+' ток.'))),
+      node('small',d.alias?info?.engine||'':'')),
     group('',node('span',status,'badge '+(!d.online?'':!d.accepting?'paused':d.busy?'busy':'on')),node('small',sub)),
     group('',node('b',String(d.phantom)),node('small',d.noQueue?'Выкл. участником':d.limit?'Авто · до '+d.limit:'Отключена')),
     group('actions',button(d.paused?'Снять':'Пауза',d.paused?'play':'pause',
@@ -182,7 +185,7 @@ async function copy(value) {
 }
 function modelRow(m) {
   const url=new URL('../'+m.path,location.href).href;
-  return group('item',group('',node('b',m.id),node('small','GPU свободно '+m.free_slots+'/'+m.total_slots+
+  return group('item',group('',node('b',m.id),node('small','Слотов свободно '+m.free_slots+'/'+m.total_slots+
     ' · в очереди '+m.queued+'/'+m.phantom_slots+' · лимит приёма '+m.admission_slots)),
     button('Адрес','copy',()=>copy(url),'',url));
 }
@@ -205,17 +208,17 @@ function fill(id,items,render,empty) {
 function draw() {
   fill('events',state.events,e=>group('item',node('small',date(e.time)),node('b',e.action),node('span',e.subject),node('small',e.actor)),'Событий пока нет');
   const {devices,models,invites}=state;
-  const sum=k=>models.reduce((n,m)=>n+m[k],0);
+  const pool=devices.filter(d=>d.accepting);
   el('online').textContent=devices.filter(d=>d.online).length;
   el('total').textContent='Всего: '+devices.length;
-  el('free').textContent=sum('free_slots');
-  el('physical').textContent='В пуле: '+sum('total_slots');
-  el('queued').textContent=sum('queued');
-  el('waiting').textContent='Мест: '+sum('phantom_slots');
+  el('free').textContent=pool.filter(d=>!d.busy).length;
+  el('physical').textContent='В пуле: '+pool.length;
+  el('queued').textContent=models.reduce((n,m)=>n+m.queued,0);
+  el('waiting').textContent='Мест: '+pool.reduce((n,d)=>n+d.phantom,0);
   const visible=devices.filter(d=>filter==='all'||(filter==='offline'?!d.online:filter==='active'?d.accepting:d.online&&!d.accepting));
   const signature=JSON.stringify([state.accounts,visible.map(d=>({...d,lastSeen:d.online?null:d.lastSeen}))]);
   if (lastCards!==signature) {
-    fill('devices',visible,deviceRow,devices.length?'Нет устройств с таким статусом.':'Пригласите участника, чтобы подключить первую карту.');
+    fill('devices',visible,deviceRow,devices.length?'Нет устройств с таким статусом.':'Пригласите участника, чтобы подключить первый сервер.');
     lastCards=signature;
   }
   fill('models',models,modelRow,'Сейчас нет доступных моделей.');

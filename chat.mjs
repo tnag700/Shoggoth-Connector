@@ -6,7 +6,7 @@ const fields = new Set([
 ]);
 const messageFields = new Set(['role','name','content','reasoning_content','reasoning','tool_calls','tool_call_id']);
 const roles = new Set(['system','developer','user','assistant','tool']);
-export const modelPattern = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,159}$/;
+export const modelPattern = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}$/;
 
 // Check both ends of the connection. In particular, do not let an invitation
 // turn into a way to ask a participant's engine to load a file or remote image.

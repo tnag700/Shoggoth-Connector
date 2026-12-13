@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { publicDetails } from './metadata.mjs';
+import { modelPattern } from './chat.mjs';
 import { totalmem, freemem } from 'node:os';
 
 export function hardware() {
@@ -56,21 +58,82 @@ export function detectQueue(props, slots, metrics = '') {
   return { limit: 0, reason: 'unknown' };
 }
 
-export async function inspect(port, plan, forcedModel, apiKey) {
-  const origin = 'http://127.0.0.1:' + port;
-  const headers = apiKey ? { Authorization: 'Bearer ' + apiKey } : {};
-  const request = async path => {
-    const r = await fetch(origin + path, { headers, redirect: 'error', signal: AbortSignal.timeout(2500) });
-    if (!r.ok) return null;
+// Keep the configured prefix for servers mounted under a path (e.g. /llm/v1).
+export function serverAddress(input) {
+  let value = String(input).trim();
+  const invalid = () => Error('Укажите адрес API без логина, пароля, параметров и фрагмента, например http://127.0.0.1:8080/v1.');
+  if (!value || /[?#@\\\s]/.test(value)) throw invalid();
+  if (/^\d+$/.test(value)) value = '127.0.0.1:' + value;
+  if (!value.includes('://')) value = 'http://' + value;
+  let url;
+  try { url = new URL(value); } catch { throw invalid(); }
+  if (!['http:','https:'].includes(url.protocol) || url.port === '0') throw invalid();
+  const local = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/.test(url.hostname);
+  if (!local && url.protocol !== 'https:') throw Error('Для внешнего сервера укажите адрес с HTTPS.');
+  return url.origin + url.pathname.replace(/\/+$/, '').replace(/\/v1$/, '');
+}
+
+function api(origin, apiKey, protocol) {
+  const headers = protocol==='anthropic'
+    ? {'anthropic-version':'2023-06-01',...(apiKey ? {'x-api-key':apiKey} : {})}
+    : apiKey ? {Authorization:'Bearer '+apiKey} : {};
+  const request = async (path, body) => {
+    const options = body ? {method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)} : {headers};
+    const r = await fetch(origin+path,{...options,redirect:'error',signal:AbortSignal.timeout(3000)});
+    if (!r.ok) {
+      await r.body?.cancel();
+      throw Error('HTTP '+r.status);
+    }
     return r.json();
   };
-  const models = await request('/v1/models');
-  const model = models?.data?.find(m => typeof m.id === 'string' &&
-    (forcedModel ? m.id === forcedModel : matchModel(m, plan)));
-  if (!model) return null;
-  const props = await request('/props').catch(() => null);
+  return {headers,request,protocol};
+}
+
+export async function discover(address,apiKey,mode='auto') {
+  const origin = serverAddress(address);
+  if (!['auto','openai','ollama','anthropic'].includes(mode)) throw Error('Неизвестный протокол сервера.');
+  const protocols = mode==='auto' ? ['ollama','openai','anthropic'] : [mode];
+  let authFailed = false;
+  for (const protocol of protocols) {
+    const client = api(origin,apiKey,protocol);
+    const res = await client.request(protocol==='ollama' ? '/api/tags' : '/v1/models').catch(e=>{
+      if (/HTTP 40[13]/.test(e.message)) authFailed=true;
+    });
+    const data = protocol==='ollama' ? res?.models : res?.data;
+    if (!Array.isArray(data)) continue;
+    const unique = new Map();
+    for (const m of data) {
+      const id = protocol==='ollama' ? m?.model || m?.name : m?.id;
+      if (typeof id==='string' && modelPattern.test(id) && !unique.has(id)) unique.set(id,{...m,id});
+    }
+    if (!unique.size) continue;
+    const list = [...unique.values()];
+    // Some Messages proxies also accept bearer auth on their model list.
+    const native = mode==='auto' && protocol==='openai' && list[0].type==='model' && ('display_name' in list[0] || 'has_more' in res);
+    return {...(native ? api(origin,apiKey,'anthropic') : client),list};
+  }
+  throw Error(authFailed ? 'Сервер отклонил ключ API. Проверьте ключ и протокол.' :
+    'Не найдены модели. Проверьте адрес сервера и формат API.');
+}
+
+export async function catalog(address,apiKey,mode) {
+  return (await discover(address,apiKey,mode)).list;
+}
+
+export async function inspect(address, plan, forcedModel, apiKey, mode=plan?'openai':'auto', previous) {
+  const origin = serverAddress(address);
+  const {headers,request,list,protocol} = await discover(address,apiKey,mode);
+  const ids = Array.isArray(forcedModel) ? forcedModel : forcedModel ? [forcedModel] : [];
+  if (!ids.length && !plan && list.length > 1) throw Error('Выберите модели сервера в настройках.');
+  const selected = ids.length ? ids.map(id=>list.find(m=>m.id===id)).filter(Boolean)
+    : [plan ? list.find(m=>matchModel(m, plan)) : list[0]].filter(Boolean);
+  if (!selected.length) return null;
+  if (ids.length > 16 || new Set(ids).size !== ids.length) throw Error('Выберите от 1 до 16 разных моделей.');
+  const model = selected[0];
+  const openai = protocol==='openai', ollama = protocol==='ollama';
+  const props = openai ? await request('/props').catch(() => null) : null;
   if (props?.is_sleeping && props.models_autoload === false) return null;
-  const slots = await request('/slots').catch(() => null);
+  const slots = openai ? await request('/slots').catch(() => null) : null;
   let queue = detectQueue(props, slots);
   if (queue.reason === 'unknown') {
     const r = await fetch(origin + '/metrics/prometheus', {
@@ -80,9 +143,37 @@ export async function inspect(port, plan, forcedModel, apiKey) {
       queue = detectQueue(props, slots, await r.text().catch(() => ''));
     else await r?.body?.cancel();
   }
-  const busy = Array.isArray(slots) && slots.length > 0 && slots.every(s => s.is_processing === true);
-  const ctx = model.meta?.n_ctx || model.max_model_len || model.context_length ||
-    props?.n_ctx || props?.default_generation_settings?.n_ctx;
-  return { origin, headers, model: model.id, context: Number(ctx) || plan.context, busy, queue,
-    engine: model.owned_by === 'basalt' ? 'Basalt' : forcedModel ? 'OpenAI' : plan.engine };
+  const busy = Array.isArray(slots) && slots.length > 0 && slots.every(s => s?.is_processing === true);
+  const active = ollama ? await request('/api/ps').catch(()=>null) : null;
+  const running = new Map(Array.isArray(active?.models) ? active.models.map(m=>[m.model || m.name,m]) : []);
+  const cached = previous?.metadataUntil > Date.now() && previous.models.map(m=>m.id).join()===selected.map(m=>m.id).join();
+  // /api/show may include a large template. Only keep public settings and refresh at most once per minute.
+  const extras = cached ? previous.extras : new Map();
+  if (ollama && !cached) {
+    await Promise.all(selected.map(async m=>{
+      const show = await request('/api/show',{model:m.id}).catch(()=>null);
+      extras.set(m.id,publicDetails(show));
+    }));
+  }
+  const server = ollama ? (cached ? previous.details.server : await request('/api/version').catch(()=>null)) : props;
+  const reported = {...server};
+  // Keep the catalogue and other users' slot contents out of the selected-model report.
+  delete reported.models;
+  if (Array.isArray(slots)) reported.slots = slots.filter(Boolean).map(({id,n_ctx,is_processing,state,tok_s,generated,ctx_used})=>
+    ({id,n_ctx,is_processing,state,tok_s,generated,ctx_used}));
+  const details = publicDetails({server:reported,models:selected.map(m=>({...m,...extras.get(m.id),
+    loaded:active ? running.has(m.id) : undefined, running:running.get(m.id)}))});
+  const metadataUntil = cached ? previous.metadataUntil : Date.now()+60000;
+  const models = selected.map(m => {
+    const metadata = extras.get(m.id)?.model_info ?? {};
+    const trained = Object.entries(metadata).find(([key])=>key.endsWith('.context_length'))?.[1];
+    const sizes = [running.get(m.id)?.context_length, m.meta?.n_ctx, m.max_model_len, m.context_length,
+      m.max_input_tokens,m.context_window,m.max_context_length,props?.n_ctx,
+      props?.default_generation_settings?.n_ctx, trained,plan?.context];
+    const context = sizes.map(Number).find(n => Number.isInteger(n) && n >= 512 && n <= 4194304) ?? 8192;
+    return { id:m.id, context };
+  });
+  return { origin, headers, protocol, details, extras, metadataUntil, model:model.id, context:models[0].context, models, busy, queue,
+    engine: ollama ? 'Ollama' : protocol==='anthropic' ? 'Anthropic' :
+      model.owned_by === 'basalt' || props?.basalt ? 'Basalt' : plan?.engine ?? 'OpenAI' };
 }

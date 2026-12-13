@@ -23,7 +23,7 @@
 <form id="signin">
   <div class="tile"><svg><use href="#gpu"/></svg></div>
   <h1>Управление шлюзом</h1>
-  <p>Подключайте видеокарты и управляйте очередью генерации.</p>
+  <p>Подключайте серверы и управляйте очередью генерации.</p>
   <label for="key">Ключ администратора</label>
   <input id="key" type="password" placeholder="Вставьте ключ" autocomplete="off" required maxlength="80">
   <p class="error" id="authError" role="alert"></p>
@@ -32,19 +32,19 @@
 </form>
 </main>
 <main id="dashboard" hidden>
-  <div class="head"><div><h1>Подключения</h1><p id="subtitle">Состояние устройств и доступные слоты генерации</p></div>
+  <div class="head"><div><h1>Подключения</h1><p id="subtitle">Состояние серверов и доступные слоты генерации</p></div>
   <button class="primary" id="invite"><svg><use href="#plus"/></svg>Пригласить участника</button></div>
   <p id="warning" class="error" role="alert"></p>
   <div class="stats">
     <article><div><span>На связи</span><strong id="online"></strong><small id="total"></small></div><i class="tile"><svg><use href="#pulse"/></svg></i></article>
-    <article><div><span>Свободные GPU</span><strong id="free"></strong><small id="physical"></small></div><i class="tile blue"><svg><use href="#gpu"/></svg></i></article>
+    <article><div><span>Свободные слоты</span><strong id="free"></strong><small id="physical"></small></div><i class="tile blue"><svg><use href="#gpu"/></svg></i></article>
     <article><div><span>В очереди</span><strong id="queued"></strong><small id="waiting"></small></div><i class="tile violet"><svg><use href="#layers"/></svg></i></article>
   </div>
-  <section><div class="section-head"><h2>Видеокарты</h2><div class="filters" id="filters">
+  <section><div class="section-head"><h2>Серверы</h2><div class="filters" id="filters">
     <button data-filter="all" aria-pressed="true">Все</button><button data-filter="active">В работе</button>
     <button data-filter="paused">Пауза</button><button data-filter="offline">Офлайн</button>
   </div></div>
-  <div class="grid headings"><span>Устройство</span><span>Модель и движок</span><span>Состояние</span><span>Мест в очереди</span><span></span></div>
+  <div class="grid headings"><span>Сервер</span><span>Модели и контекст</span><span>Состояние</span><span>Мест в очереди</span><span></span></div>
   <div id="devices"></div></section>
   <div class="bottom">
     <section><div class="section-head"><h2>Слоты по моделям</h2></div><div id="models"></div>

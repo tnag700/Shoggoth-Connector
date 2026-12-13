@@ -63,15 +63,16 @@ function deviceRow(d) {
   const row=document.createElement('div');
   row.className='item';
   const label=document.createElement('div');
-  label.textContent=d.alias || d.info?.gpu || 'Новая карта';
+  label.textContent=d.alias || d.info?.engine || 'Новый сервер';
   const meta=document.createElement('small');
-  meta.textContent=[d.id,d.info?.model,!d.online?'Офлайн':d.trust==='blocked'?'Ожидает допуска администратора':!d.accepting?'Пауза':d.busy?'В работе':'Свободна'].filter(Boolean).join(' · ');
+  const models=d.info?.models?.map(m=>m.id).join(', ') || d.info?.model;
+  meta.textContent=[d.id,models,d.info?.description,!d.online?'Офлайн':d.trust==='blocked'?'Ожидает допуска администратора':!d.accepting?'Пауза':d.busy?'В работе':'Свободен'].filter(Boolean).join(' · ');
   label.append(meta);
   const revoke=document.createElement('button');
   revoke.className='danger';
   revoke.textContent='Отвязать';
   revoke.onclick=async()=>{
-    if(!confirm('Отозвать ключ этой карты? Генерация прервётся.')) return;
+    if(!confirm('Отозвать ключ этого сервера? Генерация прервётся.')) return;
     try {await request('revoke',{id:d.id});await refresh();}
     catch(e){el('warning').textContent=e.message;}
   };
@@ -86,7 +87,7 @@ async function refresh() {
   el('devices').replaceChildren(...devices.map(deviceRow));
   if(!devices.length){
     const blank=document.createElement('div');
-    blank.className='empty';blank.textContent='Пока нет подключённых карт.';
+    blank.className='empty';blank.textContent='Пока нет подключённых серверов.';
     el('devices').append(blank);
   }
   el('warning').textContent='';

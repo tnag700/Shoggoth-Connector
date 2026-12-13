@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createInterface } from 'node:readline/promises';
-import { hardware, inspect, profile } from './profiles.mjs';
+import { hardware, inspect, profile, discover, serverAddress } from './profiles.mjs';
+import { chatResponse } from './providers.mjs';
 import { chatError } from './chat.mjs';
 
 export const gatewayUrl = 'https://cyberkolkhoz.2-26-19-137.sslip.io/gpu';
@@ -70,7 +71,7 @@ async function ask(text) {
 async function pair(signal) {
   const previous=loadSecret('device');
   if (previous) return previous;
-  console.log('Карта будет обрабатывать текст и вызовы инструментов участников шлюза. Входящие порты не нужны.');
+  console.log('Сервер будет обрабатывать текст и вызовы инструментов участников шлюза. Входящие порты не нужны.');
   const invite = await ask('Вставьте код устройства из кабинета участника и нажмите Enter: ');
   if (!/^[\w-]{43}$/.test(invite)) throw Error('Неверный формат приглашения.');
   const key = randomBytes(32).toString('base64url');
@@ -82,11 +83,9 @@ async function pair(signal) {
 async function generate(base, key, local, job, signal) {
   let response;
   try {
-    if (chatError(job.request) || job.request.model !== local.model) throw Error('Запрос отклонён');
-    response = await fetch(local.origin + '/v1/chat/completions', {
-      method: 'POST', headers: { ...json, ...local.headers }, redirect: 'error', signal,
-      body: JSON.stringify({ ...job.request, model: local.model })
-    });
+    const enabled = local.models?.some(m => m.id === job.request?.model) ?? job.request?.model === local.model;
+    if (chatError(job.request) || !enabled) throw Error('Запрос отклонён');
+    response = await chatResponse(local,job.request,signal);
     const kind = job.request.stream ? 'text/event-stream' : 'application/json';
     if (response.ok && !response.headers.get('content-type')?.includes(kind)) {
       await response.body?.cancel();
@@ -105,8 +104,8 @@ async function generate(base, key, local, job, signal) {
 }
 
 export async function connect({ base, key, local, card, signal, log = console.log, health }) {
-  const info = { model: local.model, context: local.context, engine: local.engine,
-    gpu: card.gpu, vramMiB: card.vramMiB };
+  const hardwareInfo = card ? { gpu:card.gpu, vramMiB:card.vramMiB } : {};
+  let lastDetails, refreshDetailsAt = 0;
   let running, retry = 1000, online = false;
   try {
     while (!signal.aborted) {
@@ -117,8 +116,14 @@ export async function connect({ base, key, local, card, signal, log = console.lo
           throw Error('Локальная модель недоступна');
         }
         const current = running;
+        const details = JSON.stringify(local.details);
+        const publish = !online || details!==lastDetails || Date.now() >= refreshDetailsAt;
         const job = await exchange(base, '/worker/poll', key,
-          { ...info, context: local.context, busy: local.busy, running: current?.id, queue:local.queue }, signal);
+          { ...hardwareInfo, model:local.model, context:local.context, engine:local.engine,
+            protocol:local.protocol, details:publish ? local.details : undefined,
+            models:local.models?.length > 1 ? local.models : undefined, description:local.description,
+            busy:local.busy, running:current?.id, queue:local.queue }, signal);
+        if (publish) { lastDetails=details; refreshDetailsAt=Date.now()+30000; }
         retry = 1000;
         if (!online) log('Подключено. Доступность и очередь — Control.cmd. Выход — Ctrl+C или Stop.cmd.');
         online = true;
@@ -140,7 +145,7 @@ export async function connect({ base, key, local, card, signal, log = console.lo
         }
       } catch (e) {
         if (signal.aborted) break;
-        if (e.status === 401) throw Error('Доступ отозван. Получите код устройства в кабинете и заново привяжите карту.');
+        if (e.status === 401) throw Error('Доступ отозван. Получите код устройства в кабинете и заново привяжите сервер.');
         if (e.status === 400) throw Error('Шлюз не принял описание модели.');
         log(e.message + ' Повтор через ' + retry/1000 + ' с.');
         await sleep(retry, undefined, { signal }).catch(() => {});
@@ -155,8 +160,8 @@ export async function connect({ base, key, local, card, signal, log = console.lo
 
 function printState(s) {
   const status = s.localPaused ? 'Пауза участника' : s.paused ? 'Пауза администратора' :
-    !s.online ? 'Нет связи с коннектором' : s.busy ? 'Занята' : 'Свободна';
-  console.log('\n  ' + (s.info?.gpu ?? 'Ваша карта') + '  ·  ' + status);
+    !s.online ? 'Нет связи с коннектором' : s.busy ? 'Занят' : 'Свободен';
+  console.log('\n  ' + (s.alias || s.info?.model || 'Ваш сервер') + '  ·  ' + status);
   console.log('  Приём новых задач: ' + (s.localPaused ? 'выключен' : 'разрешён участником'));
   if (s.paused) console.log('  Администратор приостановил выдачу задач.');
   if (!s.online) console.log('  Для подключения запустите Start.cmd.');
@@ -178,7 +183,7 @@ async function controls(action) {
   try {
     for (;;) {
       printState(state);
-      console.log('\n  1  ' + (state.localPaused ? 'Разрешить приём задач' : 'Поставить карту на паузу'));
+      console.log('\n  1  ' + (state.localPaused ? 'Разрешить приём задач' : 'Поставить сервер на паузу'));
       console.log('  2  ' + (state.noQueue ? 'Включить автоопределение очереди' : 'Выключить очередь'));
       console.log('  3  Обновить     0  Закрыть меню');
       const option = (await menu.question('\n  Выберите действие: ')).trim();
@@ -198,35 +203,58 @@ async function main() {
     console.log('Передана команда на отключение коннектора.');
     return;
   }
-  let card;
-  try { card = hardware(); }
-  catch { throw Error('Не удалось опросить видеокарту через nvidia-smi. Проверьте драйвер NVIDIA.'); }
-  const plan = profile(card);
-  const port = Number(process.env.GPU_PORT);
-  if (port && (!Number.isInteger(port) || port < 1 || port > 65535)) throw Error('Некорректный GPU_PORT');
-  const model = port ? process.env.GPU_MODEL : undefined;
-  const apiKey = port ? loadSecret('engine-key') : undefined;
-  let local;
-  for (const candidate of port ? [port] : [19281,8081,8080,8003]) {
-    local = await inspect(candidate, plan, model, apiKey).catch(() => null);
-    if (local) break;
-  }
-  if (action === 'info') {
-    privateDirectory();
-    console.log(JSON.stringify({ gpu:card.gpu, memory:card.vramMiB, free:card.freeMiB,
-      engine:local?.engine || plan.engine, model:local?.model || (plan.family+' '+plan.quant),
-      context:local?.context || plan.context, origin:local?.origin || '', queue:local?.queue?.limit || 0,
-      disk:plan.disk, ram:plan.ram, registered:existsSync(file('device.dpapi')) }));
+  const address = process.env.GPU_SERVER || process.env.GPU_PORT;
+  const mode = process.env.GPU_PROTOCOL || 'auto';
+  const description = process.env.GPU_DESCRIPTION?.trim();
+  if (description && (description.length > 200 || /[\x00-\x1f\x7f]/.test(description)))
+    throw Error('Введите описание в одну строку до 200 символов.');
+  if (action === 'catalog') {
+    // Desktop sends the draft key via stdin. Never write it to arguments, logs or disk.
+    let key = '';
+    process.stdin.setEncoding('utf8');
+    for await (const chunk of process.stdin) key += chunk;
+    const {list,protocol} = await discover(address || '', key.trim(),mode);
+    console.log(JSON.stringify({protocol,models:list.map(m=>m.id)}));
     return;
   }
-  console.log(card.gpu + ' · ' + card.vramMiB + ' МиБ, свободно ' + card.freeMiB + ' МиБ.');
-  console.log('Профиль: ' + [plan.engine, plan.family, plan.quant, plan.context + ' токенов'].join(' · '));
-  if (local) console.log('Найдено: ' + local.origin + ' · ' + local.model + ' · контекст ' + local.context);
+  let card, plan, local, selected, apiKey;
+  if (address) {
+    serverAddress(address);
+    selected = process.env.GPU_MODELS ? JSON.parse(process.env.GPU_MODELS) : process.env.GPU_MODEL;
+    if (process.env.GPU_MODELS && !Array.isArray(selected)) throw Error('Ожидается список моделей.');
+    // Never reuse a saved API key for another host, path or port.
+    const saved = JSON.parse(read('ui.json') || '{}');
+    const target = saved.server || saved.port;
+    if (target && serverAddress(target)===serverAddress(address)) apiKey=loadSecret('engine-key');
+    else if (!target && !process.env.GPU_SERVER && /^\d+$/.test(address)) apiKey=loadSecret('engine-key');
+    local = await inspect(address,null,selected,apiKey,mode);
+    if (!local) throw Error('Выбранных моделей нет на сервере. Обновите список в настройках.');
+  } else {
+    try { card = hardware(); plan = profile(card); }
+    catch {
+      throw Error('Укажите адрес готового сервера в настройках. Автоустановка доступна для NVIDIA RTX от 8 ГБ.');
+    }
+    for (const candidate of [19281,8081,8080,8003]) {
+      local = await inspect(candidate, plan).catch(() => null);
+      if (local) break;
+    }
+  }
+  const models = local?.models.map(m=>m.id) || [];
+  if (action === 'info') {
+    privateDirectory();
+    console.log(JSON.stringify({ gpu:card?.gpu || '', memory:card?.vramMiB || 0, free:card?.freeMiB || 0,
+      engine:local?.engine || plan.engine, model:local?.model || (plan.family+' '+plan.quant), models,
+      context:local ? Math.min(...local.models.map(m=>m.context)) : plan.context, origin:local?.origin || '',
+      queue:local?.queue?.limit || 0, disk:plan?.disk || 0, ram:plan?.ram || 0, registered:existsSync(file('device.dpapi')) }));
+    return;
+  }
+  if (card) console.log(card.gpu + ' · ' + card.vramMiB + ' МиБ, свободно ' + card.freeMiB + ' МиБ.');
+  if (plan) console.log('Профиль: ' + [plan.engine, plan.family, plan.quant, plan.context + ' токенов'].join(' · '));
+  if (local) console.log('Найдено: ' + local.origin + ' · ' + models.join(', '));
   else console.log('Для установки нужно ' + plan.disk + ' ГБ свободного места и ' + plan.ram + ' ГБ ОЗУ.');
   if (local) console.log('Очередь: ' + (local.queue.limit ? 'поддерживается, до ' + local.queue.limit + ' мест' : 'не подтверждена'));
   if (action === 'plan') return;
   privateDirectory();
-  if (port && !local) throw Error('Проверьте GPU_PORT, GPU_MODEL и локальный ключ.');
   const last = Number(read('running.pid'));
   if (last > 0) {
     let alive = true;
@@ -256,16 +284,16 @@ async function main() {
       const { install } = await import('./install.mjs');
       local = await install(home, card, plan, stop.signal);
     }
+    local.description = description;
+    const allowed = selected?.length ? selected : [local.model];
     const check = async () => {
-      const now = await inspect(new URL(local.origin).port, plan, local.model, apiKey).catch(() => null);
+      const now = await inspect(address || local.origin, plan, allowed, apiKey,local.protocol,local).catch(() => null);
       if (!now) return false;
-      local.context = now.context;
-      local.busy = now.busy;
-      local.queue = now.queue;
+      Object.assign(local,now);
       return true;
     };
     const state = await exchange(gatewayUrl,'/worker/control',key,{},stop.signal).catch(() => null);
-    if (state?.localPaused || state?.paused) console.log('Карта на паузе. Настройки — Control.cmd.');
+    if (state?.localPaused || state?.paused) console.log('Сервер на паузе. Настройки — Control.cmd.');
     await connect({ base: gatewayUrl, key, local, card, signal: stop.signal, health: check });
   } finally {
     clearInterval(watch);

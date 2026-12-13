@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -34,6 +35,9 @@ public partial class ConnectorWindow : Window
     public ConnectorWindow(bool preview,bool tray)
     {
         InitializeComponent();
+        ApplyTheme(_worker.Options.Theme);
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged+=PreferencesChanged;
+        Closed+=(_,_)=>Microsoft.Win32.SystemEvents.UserPreferenceChanged-=PreferencesChanged;
         AppVersion.Text="Версия "+Updates.Current.ToString(3);
         _preview=preview;
         _icon=TrayIcon.Create();
@@ -66,6 +70,12 @@ public partial class ConnectorWindow : Window
                 ShowSettings();
                 await Task.Delay(180);
                 Capture("settings");
+                ThemeDark.IsChecked=true;
+                await Task.Delay(180);
+                Capture("settings-dark");
+                ThemeLight.IsChecked=true;
+                await Task.Delay(180);
+                Capture("settings-light");
                 Hide();
                 Restore();
                 if(!IsVisible) throw new InvalidOperationException("Не удалось восстановить окно");
@@ -158,6 +168,7 @@ public partial class ConnectorWindow : Window
         if(_executing || _exiting) return;
         _executing=true;
         Notify("");
+        DiscoverButton.IsEnabled=SaveButton.IsEnabled=false;
         ScanButton.IsEnabled=ConnectButton.IsEnabled=PairButton.IsEnabled=false;
         _toggle.Enabled=Available.IsEnabled=Queue.IsEnabled=false;
         try
@@ -171,17 +182,26 @@ public partial class ConnectorWindow : Window
         finally
         {
             _executing=false;
+            SaveButton.IsEnabled=true;
+            DiscoverButton.IsEnabled=!string.IsNullOrWhiteSpace(ServerUrl.Text);
             if (!_exiting) RenderState();
         }
     }
 
     private async Task Inspect()
     {
+        _plan=null;
+        Endpoint.Text="Укажите адрес сервера";
+        Model.Text="Готовый сервер работает с любым оборудованием.";
+        ModelCount.Text=Context.Text="—";
+        ServerNote.Text=_worker.Options.Description;
+        ServerNote.Visibility=VisibleIf(ServerNote.Text.Length>0);
         _plan=await _worker.Inspect();
-        Gpu.Text=_plan.Gpu.Replace("NVIDIA GeForce ","");
-        Model.Text=_plan.Engine+"  ·  "+_plan.Model;
-        Memory.Text=Math.Round(_plan.Memory/1024d)+" ГБ";
-        Memory.ToolTip=$"На момент проверки свободно {_plan.Free:N0} МиБ";
+        bool found=_plan.Origin.Length>0;
+        Endpoint.Text=found ? _plan.Origin : "Автоустановка · "+_plan.Engine;
+        Endpoint.ToolTip=Endpoint.Text;
+        Model.Text=found ? string.Join(", ",_plan.Models) : _plan.Model+" · "+_plan.Gpu;
+        ModelCount.Text=found ? _plan.Models.Length.ToString() : "1";
         Context.Text=_plan.Context.ToString("N0");
         Log(_plan.Origin.Length>0 ? "Найден сервер "+_plan.Origin : "Подобран профиль "+_plan.Engine);
     }
@@ -217,12 +237,12 @@ public partial class ConnectorWindow : Window
         bool paused=_state is { LocalPaused:true } or { Paused:true };
         bool ready=_plan is not null;
         bool busy=_state?.Busy==true;
-        string status=!ready?"Диагностика":!registered?"Нужна привязка":!running?"Отключено":!online?
-            "Подключение":pending?"Ждём допуска":paused?"Пауза":busy?"Занята":"На связи";
+        string status=!ready?"Нужна настройка":!registered?"Нужна привязка":!running?"Отключено":!online?
+            "Подключение":pending?"Ждём допуска":paused?"Пауза":busy?"Занят":"На связи";
         StateText.Text="●  "+status;
         _tray.Text="Shoggoth · "+status;
-        Pill.Background=Paint(!online?"#E3ECEF":paused?"#FFF0D3":"#DCF5E9");
-        StateText.Foreground=Paint(!online?"#536B78":paused?"#855313":"#086653");
+        Pill.SetResourceReference(Border.BackgroundProperty,!online?"Offline":paused?"Waiting":"Soft");
+        StateText.SetResourceReference(TextBlock.ForegroundProperty,!online?"Muted":paused?"WaitingInk":"Accent");
         PairBox.Visibility=VisibleIf(!registered);
         ControlBox.Visibility=VisibleIf(registered);
         StatusBox.Visibility=VisibleIf(registered);
@@ -236,15 +256,15 @@ public partial class ConnectorWindow : Window
         Seats.Text=(_state?.Phantom ?? _plan?.Queue ?? 0).ToString();
         PauseHint.Text=_state?.Paused==true?"Администратор приостановил выдачу задач.":
             _state?.LocalPaused==true?"Новые задачи не поступают. Настройка сохранена.":"На паузе текущий ответ завершится.";
-        QueueHint.Text=_state?.NoQueue==true?"Ожидание отключено для этой карты.":
+        QueueHint.Text=_state?.NoQueue==true?"Ожидание отключено для этого сервера.":
             _plan?.Queue==0?"Поддержка очереди не подтверждена.":"Ожидание на шлюзе. Одна генерация за раз.";
-        ConnectButton.Content=running ? "Отключиться" : _plan?.Origin.Length==0 && _worker.Options.Port==0 ? "Установить и подключить" : "Подключиться";
-        Activity.Text=!running?"Карта отключена":!online?"Ожидаем подключения":pending?"Администратор должен разрешить генерацию для этой карты.":paused?
+        ConnectButton.Content=running ? "Отключиться" : _plan?.Origin.Length==0 && _worker.Options.Server.Length==0 ? "Установить и подключить" : "Подключиться";
+        Activity.Text=!running?"Сервер отключён":!online?"Ожидаем подключения":pending?"Администратор должен разрешить генерацию для этого сервера.":paused?
             (_state!.InFlight?"Завершаем текущий ответ":"Новые запросы приостановлены"):
-            busy?"Идёт генерация":"Готова принимать запросы";
+            busy?"Идёт генерация":"Готов принимать запросы";
         Progress.Visibility=VisibleIf(running && !online);
         if (!running && _plan?.Origin.Length==0)
-            Detail.Text=_worker.Options.Port==0 ? $"Для установки потребуется {_plan.Disk} ГБ на диске и {_plan.Ram} ГБ ОЗУ." : "Проверьте порт и ключ локального сервера.";
+            Detail.Text=_worker.Options.Server.Length==0 ? $"Для установки потребуется {_plan.Disk} ГБ на диске и {_plan.Ram} ГБ ОЗУ." : "Проверьте порт и ключ локального сервера.";
         else if (online || !running)
             Detail.Text=string.IsNullOrEmpty(_plan?.Origin) ? "Подключение через HTTPS" :
                 _plan.Origin+"   ·   "+(_state?.Id ?? "Локальный сервер");
@@ -255,8 +275,8 @@ public partial class ConnectorWindow : Window
         if (_exiting || _plan is null || _worker.IsRunning) return;
         if (_plan.Origin.Length==0)
         {
-            if (_worker.Options.Port!=0) throw new InvalidOperationException("Не найден настроенный сервер. Проверьте порт и ключ.");
-            if(MessageBox.Show(this,$"Установить {_plan.Engine} и скачать {_plan.Model}?\nНужно до {_plan.Disk} ГБ свободного места. После установки карта начнёт принимать задачи.",
+            if (_worker.Options.Server.Length!=0) throw new InvalidOperationException("Не найден настроенный сервер. Проверьте порт и ключ.");
+            if(MessageBox.Show(this,$"Установить {_plan.Engine} и скачать {_plan.Model}?\nНужно до {_plan.Disk} ГБ свободного места. После установки сервер начнёт принимать задачи.",
                 "Установка модели",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes) return;
         }
         _worker.Start(_plan);
@@ -294,24 +314,34 @@ public partial class ConnectorWindow : Window
 
     private void SwitchPage(StackPanel page)
     {
-        foreach(var (panel,button,title) in new[]{(Overview,OverviewNav,"Моя видеокарта"),(SettingsPage,SettingsNav,"Настройки"),(LogPage,LogNav,"События")})
+        if (page!=SettingsPage) ApplyTheme(_worker.Options.Theme);
+        PageScroll.ScrollToTop();
+        foreach(var (panel,button,title) in new[]{(Overview,OverviewNav,"Мой сервер"),(SettingsPage,SettingsNav,"Настройки"),(LogPage,LogNav,"События")})
         {
             bool active=page==panel;
             panel.Visibility=VisibleIf(active);
             if(active) Heading.Text=title;
-            button.Background=active?Paint("#E1F4EE"):Brushes.Transparent;
-            button.Foreground=Paint(active?"#076958":"#465F6E");
+            if (active) button.SetResourceReference(Button.BackgroundProperty,"Soft");
+            else button.Background=Brushes.Transparent;
+            button.SetResourceReference(Button.ForegroundProperty,active?"Accent":"Muted");
         }
     }
 
     private void ShowSettings()
     {
         var settings=_worker.Options;
-        Port.Text=settings.Port==0?"":settings.Port.ToString();
-        ModelId.Text=settings.Model;
+        var option=settings.Theme switch { "dark"=>ThemeDark, "light"=>ThemeLight, _=>ThemeSystem };
+        option.IsChecked=true;
+        Protocol.SelectedItem=Protocol.Items.OfType<ComboBoxItem>().FirstOrDefault(i=>(string)i.Tag==settings.Protocol)
+            ?? Protocol.Items[0];
+        ServerUrl.Text=settings.Server;
+        Description.Text=settings.Description;
         ClearKey.IsChecked=false;
+        ClearKey.Visibility=VisibleIf(_worker.HasEngineKey);
         ClearKey.IsEnabled=_worker.HasEngineKey;
         EngineKey.Clear();
+        ShowModels(settings.Models ?? [],settings.Models ?? []);
+        DiscoverButton.IsEnabled=!_executing && settings.Server.Length>0;
         LoginStart.IsChecked=settings.LaunchAtLogin;
         HiddenStart.IsChecked=settings.StartHidden;
         CloseToTray.IsChecked=settings.HideOnClose;
@@ -320,16 +350,72 @@ public partial class ConnectorWindow : Window
         SwitchPage(SettingsPage);
     }
 
+    private void ShowModels(string[] ids,string[] selected)
+    {
+        Choices.Children.Clear();
+        foreach (var id in ids)
+            Choices.Children.Add(new CheckBox { Content=new TextBlock { Text=id, TextWrapping=TextWrapping.Wrap },
+                Tag=id, IsChecked=selected.Contains(id) || ids.Length==1 });
+        ModelHint.Text=ids.Length>0 ? "Отметьте модели для общего доступа. У них один слот и общая очередь." :
+            "Укажите адрес и получите список доступных моделей.";
+    }
+
+    private string[] SelectedModels() => Choices.Children.OfType<CheckBox>()
+        .Where(box => box.IsChecked==true).Select(box => (string)box.Tag).ToArray();
+
+    private void ServerChanged(object sender,RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        ShowModels([],[]);
+        DiscoverButton.IsEnabled=!_executing && !string.IsNullOrWhiteSpace(ServerUrl.Text);
+    }
+
+    private string ApiMode => (Protocol.SelectedItem as ComboBoxItem)?.Tag as string ?? "auto";
+
+    private async Task Discover()
+    {
+        var address=ServerUrl.Text.Trim();
+        if (address.Length==0) throw new ArgumentException("Введите адрес сервера.");
+        var selected=address==_worker.Options.Server ? _worker.Options.Models ?? [] : Array.Empty<string>();
+        var draft=SelectedModels();
+        if (draft.Length>0) selected=draft;
+        ModelHint.Text="Запрашиваем список моделей…";
+        Protocol.IsEnabled=ServerUrl.IsEnabled=EngineKey.IsEnabled=ClearKey.IsEnabled=false;
+        try
+        {
+            var result=await _worker.Discover(address,EngineKey.Password.Trim(),ClearKey.IsChecked==true,ApiMode);
+            ShowModels(result.Models,selected);
+            ModelHint.Text=result.Protocol+" · "+ModelHint.Text;
+        }
+        catch
+        {
+            ShowModels([],[]);
+            throw;
+        }
+        finally
+        {
+            Protocol.IsEnabled=ServerUrl.IsEnabled=EngineKey.IsEnabled=true;
+            ClearKey.IsEnabled=_worker.HasEngineKey;
+        }
+    }
+
+    private async void DiscoverClick(object sender,RoutedEventArgs e) => await Execute(Discover);
+
     private async void SaveClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{
-        int port=0;
-        if(Port.Text.Trim().Length!=0 && (!int.TryParse(Port.Text,out port) || port is <1 or >65535))
-            throw new ArgumentException("Введите порт от 1 до 65535 или оставьте поле пустым.");
-        string model=ModelId.Text.Trim();
+        string address=ServerUrl.Text.Trim();
+        if (address.Length>0 && Choices.Children.Count==0) await Discover();
+        var ids=address.Length>0 ? SelectedModels() : Array.Empty<string>();
+        if (address.Length>0 && ids.Length is <1 or >16)
+            throw new ArgumentException("Выберите от 1 до 16 моделей для публикации.");
         var current=_worker.Options;
-        bool changed=port!=current.Port || model!=current.Model || EngineKey.Password.Length>0 || ClearKey.IsChecked==true;
-        if(changed && _worker.IsRunning) throw new InvalidOperationException("Отключите карту перед изменением локального сервера.");
-        _worker.Configure(new Settings(port,model,LoginStart.IsChecked==true,HiddenStart.IsChecked==true,
-            CloseToTray.IsChecked==true,Automatic.IsChecked==true,AutoUpdate.IsChecked==true),EngineKey.Password.Trim(),ClearKey.IsChecked==true);
+        string description=Description.Text.Trim();
+        bool changed=ApiMode!=current.Protocol || address!=current.Server || !ids.SequenceEqual(current.Models ?? []) ||
+            description!=current.Description || EngineKey.Password.Length>0 || ClearKey.IsChecked==true;
+        if(changed && _worker.IsRunning) throw new InvalidOperationException("Сначала отключитесь в разделе «Обзор».");
+        var next=new Settings(LaunchAtLogin:LoginStart.IsChecked==true,StartHidden:HiddenStart.IsChecked==true,
+            HideOnClose:CloseToTray.IsChecked==true,ConnectOnLaunch:Automatic.IsChecked==true,
+            AutoUpdate:AutoUpdate.IsChecked==true,Server:address,Models:ids,Description:description,Theme:_theme,Protocol:ApiMode);
+        _worker.Configure(next,EngineKey.Password.Trim(),ClearKey.IsChecked==true);
         EngineKey.Clear();
         SwitchPage(Overview);
         Log("Настройки сохранены");

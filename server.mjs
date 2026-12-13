@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { scheduler, accepts } from './pool.mjs';
+import { scheduler, accepts, modelContext } from './pool.mjs';
 import { dashboard, staticPage } from './dashboard.mjs';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -8,6 +8,7 @@ import { credentials, digest, retireScopedKeys } from './access.mjs';
 import { accounts } from './accounts.mjs';
 import { release } from './downloads.mjs';
 import { security } from './security.mjs';
+import { publicDetails } from './metadata.mjs';
 import { chatError, modelPattern } from './chat.mjs';
 
 const MiB = 1024 * 1024;
@@ -36,19 +37,37 @@ function send(res, status, data) {
 }
 
 function validateInfo(info) {
-  if (typeof info.model !== 'string' || !modelPattern.test(info.model) ||
-      !Number.isInteger(info.context) || info.context < 512 || info.context > 4194304 ||
-      typeof info.gpu !== 'string' || !/^[\w .()-]{1,100}$/.test(info.gpu) ||
-      !Number.isInteger(info.vramMiB) || info.vramMiB <= 0 ||
-      !['Basalt','Seppia','Strata','PolyStrata','OpenAI'].includes(info.engine)) {
+  const validModel = (id,context) => typeof id === 'string' && modelPattern.test(id) &&
+    Number.isInteger(context) && context >= 512 && context <= 4194304;
+  const { model, context, gpu, vramMiB, engine, description, models } = info;
+  if (!validModel(model,context) || !['Basalt','Seppia','Strata','PolyStrata','OpenAI','Anthropic','Ollama'].includes(engine))
     fail(400, 'invalid_worker');
+  const result = { model, context, engine };
+  if (info.protocol !== undefined) {
+    if (!['openai','ollama','anthropic'].includes(info.protocol)) fail(400,'invalid_protocol');
+    result.protocol = info.protocol;
   }
-  const { model, context, gpu, vramMiB, engine } = info;
+  if (gpu !== undefined || vramMiB !== undefined) {
+    if (typeof gpu !== 'string' || !/^[\w .()-]{1,100}$/.test(gpu) || !Number.isInteger(vramMiB) || vramMiB <= 0)
+      fail(400, 'invalid_worker');
+    Object.assign(result,{gpu,vramMiB});
+  }
+  if (description !== undefined) {
+    if (typeof description !== 'string' || description.length > 200 || /[\x00-\x1f\x7f]/.test(description))
+      fail(400,'invalid_description');
+    result.description = description.trim();
+  }
+  if (models !== undefined) {
+    if (!Array.isArray(models) || !models.length || models.length > 16 ||
+        models.some(m => !validModel(m?.id,m?.context)) || new Set(models.map(m=>m.id)).size !== models.length ||
+        models[0].id !== model || models[0].context !== context) fail(400,'invalid_models');
+    result.models = models.map(({id,context}) => ({id,context}));
+  }
   const queue = info.queue ?? {limit:0,reason:'legacy'};
   if (!Number.isInteger(queue.limit) || queue.limit<0 || queue.limit>8 ||
       (queue.limit>0 && !['basalt','explicit'].includes(queue.reason)) ||
       !['basalt','explicit','no_slots','unknown','disabled','legacy'].includes(queue.reason)) fail(400,'invalid_queue');
-  return { model, context, gpu, vramMiB, engine, queue:{limit:queue.limit,reason:queue.reason} };
+  return { ...result, queue:{limit:queue.limit,reason:queue.reason} };
 }
 
 export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
@@ -104,10 +123,15 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     }
     if (w.waiting) send(w.waiting, 200, { retry: true });
     w.waiting = null;
-    if (w.job && !w.job.sent && (w.info.model !== desc.model || w.info.context > desc.context)) {
+    if (w.job && !w.job.sent &&
+        !(modelContext(desc,w.job.model) >= modelContext(w.info,w.job.model))) {
       send(w.job.client,503,{error:{message:'model_changed'}});
       w.job = null;
     }
+    // Keep diagnostics in memory only. They are fetched separately from the frequent capacity snapshot.
+    if (info.details!==undefined) w.details = publicDetails(info.details);
+    else if (w.info?.model !== desc.model || w.info?.protocol !== desc.protocol ||
+      JSON.stringify(w.info?.models)!==JSON.stringify(desc.models)) w.details = undefined;
     w.info = desc;
     w.seen = Date.now();
     panel.remember(w);
@@ -234,7 +258,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
       if (!keys.allowed('device', token)) fail(401, 'unauthorized');
       const id = digest(token).slice(0,12);
       if (post && (route === '/worker/control' || route === '/worker/poll')) {
-        const info = await readJson(req,2048);
+        const info = await readJson(req,route === '/worker/poll' ? 80 * 1024 : 2048);
         if (!keys.allowed('device',token)) fail(401,'unauthorized');
         if (route === '/worker/control') return send(res,200,panel.control(id,info));
         return poll(digest(token),info,res);
@@ -253,6 +277,10 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     if (scope) route = scope[2];
     if (req.method === 'GET') {
       const {models,slots} = pool.snapshot(selected);
+      if (!scope && route === '/v1/servers') {
+        const servers = slots.map(slot=>({...slot,details:workers.get(slot.id)?.details ?? {}}));
+        return send(res,200,{servers});
+      }
       if (route === '/v1/capacity') return send(res, 200, { models, slots });
       if (route === '/v1/models') return send(res, 200, { object: 'list',
         data: models.filter(m => url.searchParams.get('available') !== 'true' || m.free_slots) });

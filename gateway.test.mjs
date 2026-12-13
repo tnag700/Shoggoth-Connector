@@ -4,12 +4,13 @@ import { mkdtempSync, rmSync,writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
+import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { gateway } from './server.mjs';
 import { secret, credentials, digest } from './access.mjs';
 import { connect } from './connector.mjs';
-import { profile, detectQueue, inspect } from './profiles.mjs';
+import { profile, detectQueue, inspect, serverAddress, catalog } from './profiles.mjs';
 import { strataArgs } from './install.mjs';
 
 const info = { gpu:'RTX 5070 Ti', vramMiB:16303, context:65536, model:'qwen4', engine:'Basalt' };
@@ -329,4 +330,107 @@ test('Коннектор передаёт поток, вызовы инстру�
     assert.equal((await reader.read()).done,true);
   } finally { stop.abort(); await worker; }
   assert.equal((await slots()).length,0);
+});
+
+test('Готовый сервер без NVIDIA. Выбор нескольких моделей и один общий слот',async t=>{
+  const {call,api,gpu,base,slots,admin}=await setup(t);
+  const served=[];
+  const origin=await listen(t,createServer(async(req,res)=>{
+    assert.equal(req.headers.authorization,'Bearer engine-only');
+    res.setHeader('content-type','application/json');
+    if(req.url==='/llm/v1/models') return res.end(JSON.stringify({data:[
+      {id:'a',context_length:8192},{id:'org/b',max_model_len:16384},{id:'a'},{id:'private'},{id:42}
+    ]}));
+    if(req.url==='/llm/v1/chat/completions'){
+      let body='';
+      for await(const part of req) body+=part;
+      served.push(JSON.parse(body).model);
+      return res.end(JSON.stringify({choices:[]}));
+    }
+    res.writeHead(404).end();
+  }));
+  const addr=origin+'/llm/v1/';
+  assert.equal(serverAddress(addr),origin+'/llm');
+  assert.equal(serverAddress('8080'),'http://127.0.0.1:8080');
+  for(const s of ['http://name:secret@localhost','ftp://localhost','https://server/?token=key','https://server/#secret','99999'])
+    assert.throws(()=>serverAddress(s));
+  assert.deepEqual((await catalog(addr,'engine-only')).map(m=>m.id),['a','org/b','private']);
+  await assert.rejects(inspect(addr,null,undefined,'engine-only'),/Выберите/);
+  const local=await inspect(addr,null,['a','org/b'],'engine-only');
+  local.description='AMD · тестовый сервер';
+  const stop=new AbortController();
+  const worker=connect({base,key:gpu,local,signal:stop.signal,log:()=>{}});
+  try {
+    for(let i=0;i<60 && !(await slots()).length;i++) await sleep(15);
+    const capacity=await (await call('/v1/capacity')).json();
+    assert.equal(capacity.slots.length,1);
+    assert.deepEqual(capacity.models.map(m=>[m.id,m.n_ctx]),[['a',8192],['org/b',16384]]);
+    assert.equal(capacity.slots[0].description,local.description);
+    assert.equal(capacity.slots[0].gpu,undefined);
+    assert.equal(capacity.slots[0].details,undefined);
+    const {servers}=await (await call('/v1/servers')).json();
+    assert.equal(servers[0].protocol,'openai');
+    assert.equal(servers[0].details.models[1].max_model_len,16384);
+    assert.equal((await call('/v1/servers',gpu)).status,401);
+    assert.ok(!JSON.stringify(servers).includes('private'));
+    assert.equal((await (await call('/admin/state',admin)).json()).devices[0].info.description,local.description);
+    for(const text of ['engine-only',origin,'private']) assert.ok(!JSON.stringify(capacity).includes(text));
+    const path='/'+capacity.models[1].path;
+    const scoped=await (await call(path+'/capacity')).json();
+    assert.equal(scoped.models.length,1);
+    assert.equal(scoped.slots[0].model,'org/b');
+    assert.equal((await call(path+'/chat/completions',api,{...chat,model:'org/b'})).status,200);
+    assert.equal((await call('/v1/chat/completions',api,{...chat,model:'private'})).status,503);
+    assert.deepEqual(served,['org/b']);
+  } finally {stop.abort();await worker;}
+});
+
+test('Несколько моделей сервера делят общую очередь, описание и список проверяются',async t=>{
+  const {call,api,gpu}=await setup(t);
+  const poll=body=>call('/worker/poll',gpu,body);
+  const server={model:'a',context:4096,engine:'OpenAI',queue:{limit:1,reason:'explicit'},
+    models:[{id:'a',context:4096},{id:'b',context:8192}],busy:true};
+  for(const patch of [{description:'x'.repeat(201)},{description:'a\nb'},{models:[]},{models:[...server.models,...server.models]},
+    {models:[{id:'c',context:512}]},{gpu:'NVIDIA'},{models:[server.models[0],{id:'bad id',context:8192}]}])
+    assert.equal((await poll({...server,...patch})).status,400);
+  assert.equal((await poll(server)).status,200);
+  const cap=async()=> (await (await call('/v1/capacity')).json()).models;
+  const waiting=call('/v1/chat/completions',api,{...chat,model:'a'});
+  for(let i=0;i<50 && (await cap())[0].queued===0;i++) await sleep(10);
+  assert.deepEqual((await cap()).map(m=>m.free_phantom_slots),[0,0]);
+  assert.equal((await call('/v1/chat/completions',api,{...chat,model:'b'})).status,429);
+  const job=await (await poll({...server,busy:false})).json();
+  assert.equal(job.request.model,'a');
+  assert.deepEqual((await cap()).map(m=>m.free_slots),[0,0]);
+  await answer(call,gpu,job);
+  assert.equal((await waiting).status,200);
+});
+
+test('Диагностика готового сервера работает без nvidia-smi и без локальной установки',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'connector-empty-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const url=await listen(t,createServer((req,res)=>{
+    if(req.url!=='/v1/models') return res.writeHead(404).end();
+    res.end(JSON.stringify({data:[{id:'rx-test',context_length:32768}]}));
+  }));
+  const env={SystemRoot:process.env.SystemRoot, PATH:dir, LOCALAPPDATA:dir, GPU_SERVER:url+'/v1'};
+  const run=async action=>{
+    const child=spawn(process.execPath,['connector.mjs',action],{env,windowsHide:true});
+    let stdout='',stderr='';
+    child.stdout.on('data',part=>stdout+=part);
+    child.stderr.on('data',part=>stderr+=part);
+    child.stdin.end();
+    const [exit]=await once(child,'exit');
+    assert.equal(exit,0,stderr);
+    return stdout;
+  };
+  assert.deepEqual(JSON.parse(await run('catalog')),{protocol:'openai',models:['rx-test']});
+  assert.match(await run('plan'),/rx-test/);
+  if(process.platform==='win32'){
+    const plan=JSON.parse(await run('info'));
+    assert.equal(plan.gpu,'');
+    assert.equal(plan.model,'rx-test');
+    assert.equal(plan.context,32768);
+    assert.equal(plan.disk,0);
+  }
 });

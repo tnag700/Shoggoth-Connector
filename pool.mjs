@@ -13,16 +13,30 @@ export function queueLimit(w) {
   return Math.min(w.settings.limit ?? 2, w.info.queue.limit);
 }
 
+export function modelContext(info, id) {
+  return info.model === id ? info.context : info.models?.find(m => m.id === id)?.context;
+}
+
 // Waiters belong to the model pool. Only the job on w.job may ever reach the GPU.
 // A slot is reserved synchronously, before replying to a pending worker poll.
 export function scheduler({ workers, send, timeout, waitMs, maxBytes, dispatch }) {
   const waiters = [];
   let queuedBytes = 0;
-  const active = model => [...workers.values()].filter(w => accepts(w) && (!model || w.info.model === model));
+  const active = model => [...workers.values()].filter(w => accepts(w) && (!model || modelContext(w.info,model)));
   const waiting = model => waiters.filter(job => job.model === model).length;
-  const seats = pool => pool.reduce((sum,w) => sum + queueLimit(w), 0);
-  const choose = (pool, context = 0) => pool.filter(w => available(w) && w.info.context >= context)
-    .sort((a,b) => a.lastUsed - b.lastUsed)[0];
+  const choose = pool => pool.filter(available).sort((a,b) => a.lastUsed - b.lastUsed)[0];
+
+  // Reserve each waiting place once, even when one server advertises several models.
+  // Reserve on single-model servers first. Dispatch can still use any compatible server.
+  function remainingSeats() {
+    const pool = active().sort((a,b) => (a.info.models?.length ?? 1) - (b.info.models?.length ?? 1));
+    const remaining = new Map(pool.map(w => [w,queueLimit(w)]));
+    for (const job of waiters) {
+      const host = pool.find(w => remaining.get(w) > 0 && modelContext(w.info,job.model) >= job.context);
+      if (host) remaining.set(host,remaining.get(host)-1);
+    }
+    return remaining;
+  }
 
   function take(job) {
     const index = waiters.indexOf(job);
@@ -52,7 +66,7 @@ export function scheduler({ workers, send, timeout, waitMs, maxBytes, dispatch }
     for (const job of [...waiters]) {
       if (job.client.destroyed) { take(job); continue; }
       if (now >= job.expires) { reject(job, 504, 'queue_timeout'); continue; }
-      const compatible = active(job.model).filter(w => w.info.context >= job.context);
+      const compatible = active(job.model).filter(w => modelContext(w.info,job.model) >= job.context);
       if (!compatible.length) { reject(job, 503, 'model_offline'); continue; }
       const w = choose(compatible);
       if (w) assign(w, job);
@@ -66,12 +80,13 @@ export function scheduler({ workers, send, timeout, waitMs, maxBytes, dispatch }
     const w = choose(pool);
     if (w) return assign(w,job);
     // Keep a serialized buffer while waiting, so the memory limit measures bytes held.
-    if (waiting(body.model) < seats(pool) && waiters.length < 32) {
+    const room = remainingSeats();
+    if (waiters.length < 32 && pool.some(w => room.get(w) > 0)) {
       const buffer = Buffer.from(JSON.stringify(body));
       if (queuedBytes + buffer.length <= maxBytes) {
         job.request = buffer;
         job.bytes = buffer.length;
-        job.context = Math.min(...pool.map(worker => worker.info.context));
+        job.context = Math.min(...pool.map(worker => modelContext(worker.info,body.model)));
         job.expires = Date.now() + waitMs;
         queuedBytes += job.bytes;
         waiters.push(job);
@@ -84,18 +99,29 @@ export function scheduler({ workers, send, timeout, waitMs, maxBytes, dispatch }
   }
   function snapshot(selected) {
     const pool = active(selected);
-    const slots = pool.map(w => ({ id:w.id, ...w.info, available:available(w), phantom_slots:queueLimit(w) }));
-    const models = [...new Set(slots.map(s => s.model))].map(id => {
-      const members = slots.filter(s => s.model === id);
+    const remaining = remainingSeats();
+    const slots = pool.map(w => {
+      const slot = { id:w.id, ...w.info, available:available(w), phantom_slots:queueLimit(w) };
+      if (selected) {
+        slot.model = selected;
+        slot.context = modelContext(w.info,selected);
+        delete slot.models;
+      }
+      return slot;
+    });
+    const ids = new Set(slots.flatMap(s => s.models?.map(m => m.id) ?? [s.model]));
+    const models = [...ids].map(id => {
+      const members = pool.filter(w => modelContext(w.info,id));
       const physical = members.length;
-      const phantom = members.reduce((sum,s) => sum + s.phantom_slots, 0);
+      const phantom = members.reduce((sum,w) => sum + queueLimit(w), 0);
+      const free = members.reduce((sum,w) => sum + remaining.get(w), 0);
       const queued = waiting(id);
       const room = waiters.length < 32 && queuedBytes < maxBytes;
       return { id, object:'model', owned_by:'shoggoth', created:0,
-        total_slots:physical, free_slots:members.filter(s => s.available).length,
-        phantom_slots:phantom, queued, free_phantom_slots:room ? Math.max(0,phantom-queued) : 0,
+        total_slots:physical, free_slots:members.filter(available).length,
+        phantom_slots:phantom, queued, free_phantom_slots:room ? free : 0,
         admission_slots:physical + phantom, queue_timeout_ms:waitMs,
-        n_ctx:Math.min(...members.map(s => s.context)),
+        n_ctx:Math.min(...members.map(w => modelContext(w.info,id))),
         path:'p/' + Buffer.from(id).toString('base64url') + '/v1' };
     });
     return { models, slots };

@@ -12,7 +12,7 @@
 <section id="auth">
 <div class="intro"><span class="tag" id="step">Кабинет участника</span>
 <h1 id="title">Вход</h1><p id="lead">Для регистрации откройте персональную ссылку от администратора.</p>
-<ol><li>Создайте аккаунт по приглашению</li><li>Получите код для приложения</li><li>Подключите видеокарту</li></ol></div>
+<ol><li>Создайте аккаунт по приглашению</li><li>Получите код для приложения</li><li>Подключите сервер</li></ol></div>
 <form id="form">
 <div id="invite" hidden><label for="code">Код приглашения</label><input id="code" autocomplete="off" placeholder="Из отдельного сообщения" maxlength="24"></div>
 <label for="name">Имя пользователя</label>
@@ -20,7 +20,7 @@
 <label for="password">Пароль</label><input type="password" id="password" required minlength="12" maxlength="256" placeholder="Не менее 12 символов" autocomplete="current-password">
 <p id="error" class="error" role="alert"></p>
 <button class="primary" id="submit">Войти</button>
-<small>Аккаунт позволяет подключать свои карты. Ключи харнеса и права администратора выдаются отдельно.</small>
+<small>Аккаунт позволяет подключать свои серверы. Ключи харнеса и права администратора выдаются отдельно.</small>
 </form>
 </section>
 <div id="cabinet" hidden>
@@ -33,18 +33,18 @@
     <a id="releasePage" target="_blank" rel="noopener noreferrer" href="https://github.com/tnag700/Shoggoth-Connector/releases/latest">Страница релиза на GitHub ↗</a>
     <details><summary>Проверить SHA-256</summary><code id="digest"></code></details>
   </div>
-  <div><span class="tag">Шаг 2</span><h2>Подключите видеокарту</h2>
-    <p>Вставьте код в приложение. Он действует 10 минут. Если карта уже в списке, повторная привязка не нужна.</p>
+  <div><span class="tag">Шаг 2</span><h2>Подключите сервер</h2>
+    <p>Вставьте код в приложение. Он действует 10 минут. Если сервер уже в списке, повторная привязка не нужна.</p>
     <button id="pair">Получить код устройства</button>
   </div>
 </section>
 <section id="pairing" hidden><h2>Одноразовый код устройства</h2>
-<p>Откройте Shoggoth Connector на компьютере с видеокартой. Вставьте этот код на экране подключения.</p>
+<p>Откройте Shoggoth Connector и укажите адрес сервера в настройках. Вставьте этот код на экране подключения.</p>
 <code id="token"></code>
 <div class="row"><button id="copy">Копировать код</button><small id="expiry"></small></div>
 </section>
 <p class="error" id="warning" role="alert"></p>
-<section><div class="section-head"><h2>Видеокарты</h2><button id="refresh">Обновить</button></div>
+<section><div class="section-head"><h2>Серверы</h2><button id="refresh">Обновить</button></div>
 <div id="devices"></div></section>
 <p class="fine">Участие добровольное. На компьютер будут приходить запросы к модели. Приём можно приостановить в приложении или через значок в трее.</p>
 </div></main></body></html>

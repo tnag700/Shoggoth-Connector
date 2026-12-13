@@ -32,6 +32,10 @@ try {
   page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(5000);
   await page.goto(base+'/account/');
+  for (const [scheme,color] of [['dark','rgb(16, 24, 32)'],['light','rgb(244, 247, 248)']]) {
+    await page.emulateMedia({colorScheme:scheme});
+    assert.equal(await page.locator('html').evaluate(el=>getComputedStyle(el).backgroundColor),color);
+  }
   assert.equal(await page.isVisible('#code'),false);
   await page.goto(base+'/account/#join='+link);
   await page.waitForSelector('#code');

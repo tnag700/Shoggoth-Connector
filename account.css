@@ -19,3 +19,10 @@ form #invite label{margin:0}
 #token{display:block;user-select:all;overflow-wrap:anywhere;padding:16px;background:#eef5f3;margin:18px 0;border-radius:8px;font-size:17px}
 .head{margin-bottom:26px}.head p{margin-top:5px}.fine{margin-top:15px;font-size:13px}
 @media(max-width:730px){main{padding-top:22px}#auth{display:block}.intro,form{padding:24px}ol{display:none}.row{flex-wrap:wrap}form label{margin-top:15px}}
+@media (prefers-color-scheme:dark){
+  .intro,.setup>div:first-child{background:#143334;color:#d9f9ee}
+  .intro p,.setup details{color:#b4d2cc}
+  .intro .tag,#token{background:#10262b;color:#b1ebd9}
+  #releasePage{color:#72debf}
+  #pairing{border-color:#388575}
+}

@@ -7,7 +7,7 @@ const response = await fetch(gatewayUrl + '/v1/capacity', { headers: { Authoriza
   redirect: 'error', signal: AbortSignal.timeout(8000) });
 if (!response.ok) throw Error('HTTP ' + response.status);
 const { slots, models } = await response.json();
-if (!slots.length) console.log('Нет подключённых GPU.');
+if (!slots.length) console.log('Нет подключённых серверов.');
 for (const m of models) {
   console.log(m.id + ' · свободно ' + m.free_slots + '/' + m.total_slots + ' · контекст ' + m.n_ctx);
   if (m.admission_slots !== undefined)
@@ -15,4 +15,4 @@ for (const m of models) {
   console.log(gatewayUrl + '/' + m.path);
 }
 for (const s of slots)
-  console.log([s.available ? 'Свободно' : 'Занято', s.gpu, s.engine, s.model, s.id].join(' · '));
+  console.log([s.available ? 'Свободно' : 'Занято', s.engine, s.models?.map(m=>m.id).join(', ') || s.model, s.description, s.id].filter(Boolean).join(' · '));

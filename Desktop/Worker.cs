@@ -15,10 +15,12 @@ using Microsoft.Win32;
 namespace ShoggothConnector;
 
 internal sealed record Settings(int Port = 0, string Model = "", bool LaunchAtLogin = false,
-    bool StartHidden = false, bool HideOnClose = true, bool ConnectOnLaunch = true, bool AutoUpdate = true);
+    bool StartHidden = false, bool HideOnClose = true, bool ConnectOnLaunch = true, bool AutoUpdate = true,
+    string Server = "", string[]? Models = null, string Description = "", string Theme = "system", string Protocol = "auto");
+internal sealed record ModelList(string Protocol, string[] Models);
 
 internal sealed record DevicePlan(string Gpu, int Memory, int Free, string Engine, string Model,
-    int Context, string Origin, int Queue, int Disk, int Ram, bool Registered);
+    int Context, string Origin, int Queue, int Disk, int Ram, bool Registered, string[] Models);
 internal sealed record DeviceState(string Id, bool Paused, bool LocalPaused, bool NoQueue,
     bool Online, bool Accepting, bool Busy, bool InFlight, int Phantom, int Limit,string? Trust);
 
@@ -53,14 +55,17 @@ internal sealed class Worker : IDisposable
         Vault.Migrate("engine-key");
         try { Options = JsonSerializer.Deserialize<Settings>(Read("ui.json"),Json) ?? new(); }
         catch (JsonException) { Options = new(); }
+        // Keep the address of the legacy local API key intact across the upgrade.
+        if (Options.Port>0 && Options.Server.Length==0)
+            Options=Options with { Server="http://127.0.0.1:"+Options.Port, Port=0,
+                Models=Options.Model.Length>0 ? [Options.Model] : [], Model="" };
     }
 
     public void Configure(Settings next,string password,bool clearKey)
     {
-        if (next.Port == 0 && (next.Model.Length>0 || password.Length>0))
-            throw new ArgumentException("Для ручного выбора модели или локального ключа укажите порт.");
-        if (next.Port!=Options.Port && HasEngineKey && !clearKey && password.Length==0)
-            throw new ArgumentException("Укажите ключ для нового порта или удалите прежний ключ.");
+        ValidateKeyTarget(next.Server,password,clearKey);
+        if (next.Server.Length==0 && password.Length>0)
+            throw new ArgumentException("Для ключа API укажите адрес сервера.");
         if (next.LaunchAtLogin!=Options.LaunchAtLogin || next.StartHidden!=Options.StartHidden)
         {
             using var run=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
@@ -70,6 +75,12 @@ internal sealed class Worker : IDisposable
         if (clearKey || password.Length>0) Vault.Store("engine-key",password);
         Save("ui.json",JsonSerializer.Serialize(next,Json));
         Options=next;
+    }
+
+    private void ValidateKeyTarget(string server,string password,bool clearKey)
+    {
+        if (server!=Options.Server && HasEngineKey && !clearKey && password.Length==0)
+            throw new ArgumentException("Адрес изменился. Введите ключ нового сервера или выберите удаление старого.");
     }
 
     public bool IsRunning
@@ -96,22 +107,41 @@ internal sealed class Worker : IDisposable
             RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,
             StandardErrorEncoding=Encoding.UTF8
         };
-        start.Environment["GPU_PORT"]=Options.Port==0 ? "" : Options.Port.ToString();
-        start.Environment["GPU_MODEL"]=Options.Model;
+        start.Environment.Remove("GPU_PORT");
+        start.Environment.Remove("GPU_MODEL");
+        start.Environment["GPU_SERVER"]=Options.Server;
+        start.Environment["GPU_MODELS"]=JsonSerializer.Serialize(Options.Models ?? []);
+        start.Environment["GPU_PROTOCOL"]=Options.Protocol;
+        start.Environment["GPU_DESCRIPTION"]=Options.Description;
         start.Environment.Remove("GPU_INSTALL");
         return start;
     }
 
-    public async Task<DevicePlan> Inspect()
+    public Task<DevicePlan> Inspect() => ReadJson<DevicePlan>(Node("info"));
+
+    public Task<ModelList> Discover(string server,string password,bool clearKey,string protocol)
     {
-        using var process=Process.Start(Node("info")) ?? throw new IOException("Не удалось запустить диагностику.");
+        ValidateKeyTarget(server,password,clearKey);
+        var start=Node("catalog");
+        start.Environment["GPU_SERVER"]=server;
+        start.Environment["GPU_PROTOCOL"]=protocol;
+        string key=password.Length==0 && !clearKey && HasEngineKey ? Vault.Load("engine-key") : password;
+        return ReadJson<ModelList>(start,key);
+    }
+
+    private static async Task<T> ReadJson<T>(ProcessStartInfo start,string? input=null) where T:class
+    {
+        start.StandardInputEncoding=new UTF8Encoding(false);
+        using var process=Process.Start(start) ?? throw new IOException("Не удалось запустить диагностику.");
         var error=process.StandardError.ReadToEndAsync();
         var output=process.StandardOutput.ReadToEndAsync();
+        if (input!=null) await process.StandardInput.WriteAsync(input);
+        process.StandardInput.Close();
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));
         try { await process.WaitForExitAsync(timeout.Token); }
         catch (OperationCanceledException) { process.Kill(true); throw new IOException("Сервер не ответил вовремя."); }
         if (process.ExitCode!=0) throw new IOException((await error).Trim());
-        return JsonSerializer.Deserialize<DevicePlan>(await output,Json) ?? throw new InvalidDataException("Нет данных о GPU.");
+        return JsonSerializer.Deserialize<T>(await output,Json) ?? throw new InvalidDataException("Нет данных о сервере.");
     }
 
     public void Start(DevicePlan plan)

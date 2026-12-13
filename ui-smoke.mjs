@@ -25,7 +25,8 @@ try {
     keys.grant('device',gpu);
     writeFileSync(join(data,'policy-'+digest(gpu).slice(0,12)+'.json'),JSON.stringify({trust:'trusted'}));
     await fetch(base+'/worker/poll',{method:'POST',headers:{authorization:'Bearer '+gpu},body:JSON.stringify({
-      model:'qwen4-35b-a3b-nvfp4',context:500000,engine:'Basalt',gpu:'NVIDIA GeForce RTX 5070 Ti',vramMiB:16303,
+      model:'qwen4-35b-a3b-nvfp4',context:500000,engine:'OpenAI',description:'Сервер <AMD>',
+      models:[{id:'qwen4-35b-a3b-nvfp4',context:500000},{id:'model/test',context:8192}],
       queue:{limit:2,reason:'basalt'}
     })});
   }
@@ -38,6 +39,10 @@ try {
     await page.click('#signin button');
   };
   await page.goto(base+'/admin');
+  for (const [scheme,color] of [['dark','rgb(16, 24, 32)'],['light','rgb(244, 247, 248)']]) {
+    await page.emulateMedia({colorScheme:scheme});
+    assert.equal(await page.locator('html').evaluate(el=>getComputedStyle(el).backgroundColor),color);
+  }
   assert.equal(await page.locator('#signin input').count(),1);
   assert.equal(await page.locator('#key').getAttribute('type'),'password');
   if (!live) {
@@ -49,6 +54,10 @@ try {
   assert.equal(await page.locator('#key').inputValue(),'');
   assert.equal(await page.locator('#newProject, #projects').count(),0);
   if (!live) {
+    assert.equal(await page.locator('#free').textContent(),'1');
+    assert.equal(await page.locator('#waiting').textContent(),'Мест: 2');
+    assert.match(await page.locator('#devices').textContent(),/Сервер <AMD>/);
+    assert.match(await page.locator('#devices').textContent(),/model\/test/);
     await page.click('#invite');
     await page.waitForSelector('#code');
     assert.equal((await page.locator('#code').innerText()).length,20);

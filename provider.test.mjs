@@ -1,0 +1,115 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { inspect, discover } from './profiles.mjs';
+import { chatResponse } from './providers.mjs';
+
+const request = {
+  messages:[{role:'system',content:'Respond briefly'},{role:'user',content:'weather?'},
+    {role:'assistant',content:null,tool_calls:[{id:'one',type:'function',function:{name:'weather',arguments:'{"city":"Minsk"}'}}]},
+    {role:'tool',tool_call_id:'one',content:'cold'}],
+  tools:[{type:'function',function:{name:'weather',parameters:{type:'object',properties:{}}}}],
+  max_tokens:32
+};
+
+async function serve(t,handler) {
+  const calls=[];
+  const server=createServer(async(req,res)=>{
+    let input='';
+    for await(const part of req) input+=part;
+    const call={url:req.url,headers:req.headers,body:input?JSON.parse(input):null};
+    calls.push(call);
+    res.setHeader('content-type','application/json');
+    const reply=handler(call);
+    if (!reply) return res.writeHead(404).end();
+    if (typeof reply!=='string') return res.end(JSON.stringify(reply));
+    const bytes=Buffer.from(reply);
+    const cut=bytes.indexOf('Привет')+1;
+    res.write(bytes.subarray(0,cut));
+    setImmediate(()=>res.end(bytes.subarray(cut)));
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close();});
+  return {url:'http://127.0.0.1:'+server.address().port,calls};
+}
+
+async function checkChat(local) {
+  const body={...request,model:local.model};
+  const json=await (await chatResponse(local,body)).json();
+  assert.equal(json.choices[0].finish_reason,'tool_calls');
+  assert.equal(json.choices[0].message.tool_calls[0].function.arguments,'{"a":1}');
+  const stream=await (await chatResponse(local,{...body,stream:true})).text();
+  assert.ok(stream.endsWith('data: [DONE]\n\n'));
+  const chunks=stream.split('\n').filter(l=>l.startsWith('data: {')).map(l=>JSON.parse(l.slice(6)));
+  const deltas=chunks.flatMap(c=>c.choices.map(ch=>ch.delta));
+  assert.equal(deltas.map(d=>d.content).join(''),'Привет');
+  assert.equal(deltas.map(d=>d.tool_calls?.[0].function.arguments).join(''),'{"a":1}');
+  assert.equal(chunks.at(-1).usage.total_tokens,12);
+}
+
+test('Ollama. Обнаружение, активный контекст, NDJSON и функции',async t=>{
+  const model='local:7b';
+  const message={role:'assistant',content:'Привет',tool_calls:[{function:{name:'weather',arguments:{a:1}}}]};
+  const {url,calls}=await serve(t,({url,body})=>{
+    if(url==='/api/tags') return {models:[{model,details:{quantization_level:'Q4_K_M'}}]};
+    if(url==='/api/ps') return {models:[{model,context_length:32768,size_vram:1000}]};
+    if(url==='/api/show') return {template:'secret',system:'secret',model_info:{'llama.context_length':65536}};
+    if(url==='/api/version') return {version:'1.2.3'};
+    if(url==='/api/chat') return body.stream ? JSON.stringify({message})+'\n'+JSON.stringify({
+      done:true,prompt_eval_count:8,eval_count:4}) : {message};
+  });
+  const local=await inspect(url,null);
+  assert.equal(local.protocol,'ollama');
+  assert.equal(local.details.server.version,'1.2.3');
+  assert.equal(local.details.models[0].loaded,true);
+  assert.equal(local.context,32768);
+  assert.equal(local.details.models[0].model_info['llama.context_length'],65536);
+  assert.ok(!JSON.stringify(local.details).includes('secret'));
+  await checkChat(local);
+  assert.equal(calls.at(-1).body.messages[3].tool_name,'weather');
+  assert.equal(calls.at(-1).body.messages[2].tool_calls[0].function.arguments.city,'Minsk');
+  assert.equal(calls.at(-1).body.options.num_predict,32);
+});
+
+test('Anthropic. Выбор протокола по авторизации, tool_result и фрагменты SSE',async t=>{
+  const {url,calls}=await serve(t,({headers,url,body})=>{
+    if (headers['x-api-key']!=='client-secret' || headers['anthropic-version']!=='2023-06-01') return;
+    if(url==='/v1/models') return {data:[{id:'claude',type:'model',max_input_tokens:100000,display_name:'Claude'}]};
+    if(url==='/v1/messages') return body.stream ? [
+      {type:'message_start',message:{usage:{input_tokens:8}}},
+      {type:'content_block_delta',index:0,delta:{type:'text_delta',text:'Привет'}},
+      {type:'content_block_start',index:1,content_block:{type:'tool_use',id:'two',name:'weather',input:{}}},
+      ...['{"a":','1}'].map(partial_json=>({type:'content_block_delta',index:1,delta:{type:'input_json_delta',partial_json}})),
+      {type:'content_block_stop',index:1},{type:'message_delta',delta:{stop_reason:'tool_use'},usage:{output_tokens:4}},
+      {type:'message_stop'}
+    ].map(e=>'event: '+e.type+'\r\ndata: '+JSON.stringify(e)+'\r\n\r\n').join('') :
+      {content:[{type:'tool_use',id:'two',name:'weather',input:{a:1}}],stop_reason:'tool_use'};
+  });
+  const local=await inspect(url,null,undefined,'client-secret');
+  assert.equal(local.protocol,'anthropic');
+  assert.equal(local.context,100000);
+  assert.ok(!JSON.stringify(local.details).includes('client-secret'));
+  await checkChat(local);
+  const last=calls.at(-1);
+  assert.equal(last.headers.authorization,undefined);
+  assert.equal(last.body.messages.at(-1).content[0].tool_use_id,'one');
+  assert.equal(last.body.system,'Respond briefly');
+  assert.equal(last.body.tools[0].input_schema.type,'object');
+});
+
+test('Ручной выбор не делает чужих проб, метаданные скрывают ключи, пути, шаблоны и тексты',async t=>{
+  const {url,calls}=await serve(t,({url})=>{
+    if(url==='/v1/models') return {data:[{id:'local',meta:{n_ctx:32768,path:'C:\\secret'},api_key:'secret'}]};
+    if(url==='/props') return {chat_template:'secret',default_generation_settings:{temperature:0.7,prompt:'secret'},
+      system:'secret',version:'C:\\secret',model_alias:'/home/secret'};
+    if(url==='/slots') return [{is_processing:false,prompt:'secret'}];
+  });
+  const local=await inspect(url,null,undefined,undefined,'openai');
+  assert.equal(local.details.server.default_generation_settings.temperature,0.7);
+  assert.equal(local.context,32768);
+  assert.ok(!JSON.stringify(local.details).includes('secret'));
+  assert.ok(calls.every(c=>!c.url.startsWith('/api/')));
+  await assert.rejects(discover(url,null,'unsupported'));
+});
