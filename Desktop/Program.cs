@@ -19,11 +19,16 @@ internal static class Program
         }
         bool preview = Array.Exists(args, a => a == "--preview");
         string? inviteFile=Array.Find(args,a=>a.EndsWith(".shoggoth",StringComparison.OrdinalIgnoreCase));
-        string? invitation=null;
+        Invitation? invitation=null;
         if (inviteFile!=null)
         {
             try { invitation=Invitation.Read(inviteFile); }
-            catch(Exception) { MessageBox.Show("Не удалось прочитать приглашение этого шлюза.","Shoggoth Connector"); return; }
+            catch(Exception ex)
+            {
+                MessageBox.Show(ex is ArgumentException or InvalidDataException ? ex.Message :
+                    "Не удалось открыть приглашение. Сохраните файл .shoggoth на этом компьютере.","Shoggoth Connector");
+                return;
+            }
         }
         using var single = new Mutex(true, @"Local\ShoggothConnector" + (preview ? "Preview" : ""), out var primary);
         using var activate = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ShoggothConnectorShow" + (preview ? "Preview" : ""));
@@ -31,8 +36,15 @@ internal static class Program
         {
             if (invitation!=null)
             {
-                Directory.CreateDirectory(Vault.Root);
-                Vault.Store("incoming-invite",invitation);
+                try
+                {
+                    Directory.CreateDirectory(Vault.Root);
+                    Vault.Store("incoming-invite",invitation.Encode());
+                }
+                catch (Exception)
+                {
+                    MessageBox.Show("Перетащите файл в открытое окно коннектора.","Shoggoth Connector");
+                }
             }
             activate.Set();
             return;
@@ -55,6 +67,14 @@ internal static class Program
         }
 
         var app = new Application();
+        if (!preview)
+        {
+            try { Invitation.Register(); }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException)
+            {
+                // Restricted Windows profiles can still import a file inside the app.
+            }
+        }
         try
         {
             var window = new ConnectorWindow(preview, Array.Exists(args, a => a == "--tray"),invitation);

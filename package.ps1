@@ -15,9 +15,14 @@ New-Item -ItemType Directory -Path $runtime | Out-Null
 $publish = Join-Path $PSScriptRoot 'Desktop/bin/publish'
 dotnet publish Desktop/Connector.csproj -c Release -r win-x64 --self-contained true -o $publish --nologo
 if ($LASTEXITCODE) {throw 'Desktop publish failed'}
-Copy-Item -LiteralPath (Join-Path $publish 'ShoggothConnector.exe') -Destination $stage
+$exe=Join-Path $stage 'ShoggothConnector.exe'
+Copy-Item -LiteralPath (Join-Path $publish 'ShoggothConnector.exe') -Destination $exe
+$version=([xml](Get-Content Desktop/Connector.csproj -Raw)).Project.PropertyGroup.Version
+$info=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+if ($info.FileVersion -ne "$version.0" -or $info.FileDescription -ne "Shoggoth Connector v$version") {
+    throw "Launcher version mismatch: project $version, binary $($info.FileVersion), title $($info.FileDescription)"
+}
 if($certificate) {
-    $exe=Join-Path $stage 'ShoggothConnector.exe'
     $signed=Set-AuthenticodeSignature -FilePath $exe -Certificate $certificate -HashAlgorithm SHA256
     if ((Get-AuthenticodeSignature -FilePath $exe).SignerCertificate.Thumbprint -ne $Thumbprint) {throw 'Executable signing failed'}
 }
@@ -28,12 +33,14 @@ foreach ($file in $files) {
 }
 Copy-Item -LiteralPath $node -Destination $runtime
 Copy-Item -LiteralPath (Join-Path (Split-Path $node) 'LICENSE') -Destination $runtime
-$files += 'ShoggothConnector.exe'
+# Old updaters open ShoggothConnector.exe by name. Keep both stable entry points.
+$launcher=$info.FileDescription+'.cmd'
+Copy-Item -LiteralPath (Join-Path $stage 'Start.cmd') -Destination (Join-Path $stage $launcher)
+$files += @('ShoggothConnector.exe',$launcher)
 $zip = Join-Path (Split-Path $PSScriptRoot) 'Shoggoth-Connector-Windows-x64.zip'
 Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
 Get-FileHash $zip | Format-List
 if ($certificate) {
-    $version=([xml](Get-Content Desktop/Connector.csproj -Raw)).Project.PropertyGroup.Version
     $size=(Get-Item $zip).Length
     $hash=(Get-FileHash $zip).Hash.ToLowerInvariant()
     $bytes=[Text.Encoding]::UTF8.GetBytes("Shoggoth-Connector-Windows-x64`n$version`n$size`n$hash")

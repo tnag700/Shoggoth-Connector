@@ -7,7 +7,6 @@ import assert from 'node:assert/strict';
 import { gatewayUrl,home } from './connector.mjs';
 import { credentials, secret,digest } from './access.mjs';
 import { gateway } from './server.mjs';
-import { issueInvite } from './accounts.mjs';
 
 const live=process.argv.includes('--live');
 const loginName='member-with-long-username-123456';
@@ -23,9 +22,6 @@ try {
     await once(server,'listening');
     base='http://127.0.0.1:'+server.address().port;
     keys.grant('admin',token);
-    const signup=await fetch(base+'/account/register',{method:'POST',
-      body:JSON.stringify({...issueInvite(keys),name:loginName,password:secret()})});
-    assert.equal(signup.status,201);
     const gpu=secret();
     keys.grant('device',gpu);
     writeFileSync(join(data,'policy-'+digest(gpu).slice(0,12)+'.json'),JSON.stringify({trust:'trusted'}));
@@ -64,12 +60,25 @@ try {
     assert.match(await page.locator('#devices').textContent(),/Сервер <AMD>/);
     assert.match(await page.locator('#devices').textContent(),/model\/test/);
     await page.click('#invite');
-    await page.waitForSelector('#code');
-    assert.equal((await page.locator('#code').innerText()).length,20);
-    assert.ok((await page.locator('#link').innerText()).includes('/account/#join='));
-    const [download]=await Promise.all([page.waitForEvent('download'),page.getByText('Скачать приглашение').click()]);
+    await page.waitForSelector('#downloadInvite');
+    assert.equal(await page.locator('#code').isVisible(),false);
+    const [download]=await Promise.all([page.waitForEvent('download'),page.click('#downloadInvite')]);
     assert.equal(download.suggestedFilename(),'invite.shoggoth');
-    assert.equal(readFileSync(await download.path(),'utf8'),await page.locator('#link').innerText());
+    const file=JSON.parse(readFileSync(await download.path(),'utf8'));
+    assert.equal(file.version,1);
+    assert.ok(file.until>Date.now());
+    assert.ok(file.url.startsWith(base+'/account/#join='));
+    assert.match(file.code,/^[a-f0-9]{20}$/);
+    await page.locator('dialog summary').click();
+    assert.equal(file.url,await page.locator('#link').innerText());
+    assert.equal(file.code,await page.locator('#code').innerText());
+    await page.getByText('Закрыть',{exact:true}).click();
+    const registration={link:file.url.split('#join=')[1],code:file.code,name:loginName,password:secret()};
+    const register=()=>fetch(base+'/account/register',{method:'POST',body:JSON.stringify(registration)});
+    assert.equal((await register()).status,201);
+    assert.equal((await register()).status,403);
+    await page.click('#invite');
+    await page.waitForSelector('#downloadInvite');
     await page.getByText('Закрыть',{exact:true}).click();
     await page.locator('#invites button').click();
     await page.locator('dialog .danger').click();

@@ -9,18 +9,41 @@ var url=new Uri(args[0]);
 if (!url.IsLoopback) throw new InvalidOperationException();
 var directory=Path.Combine(args[1],"ShoggothGateway","private");
 Directory.CreateDirectory(directory);
-var link=Invitation.Parse(Invitation.Read(Path.Combine(args[1],"invite.shoggoth")));
-try
+var invite=Invitation.Read(Path.Combine(args[1],"invite.shoggoth"));
+var legacy=Invitation.Read(Path.Combine(args[1],"legacy.shoggoth"));
+Check(legacy.Link==invite.Link && legacy.Code==null && invite.Code?.Length==20,"Неверный формат приглашения");
+Check(invite.Until>DateTimeOffset.UtcNow,"Срок приглашения потерян");
+var forwarded=Invitation.Decode(invite.Encode());
+Check(forwarded.Code==invite.Code && forwarded.Link==invite.Link && forwarded.Until==invite.Until,"Потеря данных при передаче в трей");
+Check(Invitation.Decode(legacy.Encode()).Code==null,"У старого файла появился код");
+void Reject(string text)
 {
-    Invitation.Parse("https://example.invalid/account/#join="+link);
-    throw new Exception("Принята ссылка чужого шлюза");
+    try { Invitation.Decode(text); throw new Exception("Принято некорректное приглашение"); }
+    catch (ArgumentException) { }
 }
-catch (ArgumentException) { }
+Reject("https://example.invalid/account/#join="+invite.Link);
+Reject(invite.Encode().Replace(Worker.Gateway,"https://example.invalid/"));
+Reject(invite.Encode().Replace(invite.Code!,"no"));
+Reject(invite.Encode().Replace("\"version\":1","\"version\":2"));
+Reject("{");
+Reject("{}");
+var oversized=Path.Combine(args[1],"large.shoggoth");
+File.WriteAllText(oversized,legacy.Encode()+new string(' ',1024));
+try { Invitation.Read(oversized); throw new Exception("Слишком большой файл принят"); }
+catch (InvalidDataException) { }
 var password=Guid.NewGuid().ToString("N");
 using (var signup=new Account(directory,new LocalGateway(url)))
 {
-    await signup.SignIn("contributor",password,true,link,args[2]);
+    try { await signup.SignIn("admin",password,true,forwarded.Link,forwarded.Code); throw new Exception("Принят служебный логин"); }
+    catch (ArgumentException) { }
+    await signup.SignIn("contributor",password,true,forwarded.Link,forwarded.Code);
     Check((await signup.Refresh()).Devices.Length==0,"Неверный список устройств");
+}
+using (var replay=new Account(args[1],new LocalGateway(url)))
+{
+    try { await replay.SignIn("second",password,false,invite.Link,invite.Code); throw new Exception("Повторная регистрация"); }
+    catch (InvalidOperationException ex) when (ex.Message.Contains("Приглашение")) { }
+    Check(!replay.HasSession,"Повторное открытие создало сеанс");
 }
 using var account=new Account(directory,new LocalGateway(url));
 Check((await account.Refresh()).Name=="contributor","Сеанс не восстановлен");
@@ -89,7 +112,7 @@ try
     for(int i=0;i<workers.Length;i++)
     {
         var w=workers[i];
-        var address=args[3+i];
+        var address=args[2+i];
         var secret="engine-"+i;
         var models=await w.Discover(address,secret,false,"auto");
         Check(models.Models.Single()=="model-"+i,"Неверная модель сервера");
@@ -107,7 +130,7 @@ try
     await WaitFor(async ()=> (await account.Refresh()).Devices.All(d=>d.Online));
     Check((await account.Overview(CancellationToken.None)).Servers.Length==0,"В обзоре видны недопущенные серверы");
     using var login=new HttpRequestMessage(HttpMethod.Post,"admin/login"){Content=JsonContent.Create(new {})};
-    login.Headers.Authorization=new("Bearer",args[5]);
+    login.Headers.Authorization=new("Bearer",args[4]);
     using var loginResponse=await http.SendAsync(login);
     var session=(await loginResponse.Content.ReadFromJsonAsync<AdminSession>())!.Token;
     foreach(var device in devices)
@@ -147,7 +170,7 @@ try
     for (int i=0;i<workers.Length;i++)
     {
         using var restored=new Worker(workers[i].Profile,directory);
-        Check(restored.Options.Server==args[3+i],"Изменился адрес после перезапуска");
+        Check(restored.Options.Server==args[2+i],"Изменился адрес после перезапуска");
         var server=await restored.Inspect();
         Check(server.Models.Single()=="model-"+i,"После отключения потерян доступ к внешнему движку");
     }

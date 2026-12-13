@@ -2,6 +2,10 @@
 setlocal
 cd /d "%~dp0"
 chcp 65001 >nul
+if /i "%~x1"==".shoggoth" if exist "%~dp0ShoggothConnector.exe" (
+  start "" "%~dp0ShoggothConnector.exe" "%~f1"
+  exit /b 0
+)
 if "%~1"=="" if exist "%~dp0ShoggothConnector.exe" (
   start "" "%~dp0ShoggothConnector.exe"
   exit /b 0

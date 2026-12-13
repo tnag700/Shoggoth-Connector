@@ -76,6 +76,10 @@ dialog .actions{margin-top:24px;flex-wrap:wrap}
 dialog .danger{margin-right:auto}
 dialog .danger:disabled{cursor:not-allowed}
 dialog label{overflow-wrap:anywhere}
+#downloadInvite{width:100%;margin:18px 0 2px}
+dialog details{border-block:1px solid var(--line);margin:18px 0 0;padding:14px 0}
+dialog summary{font-weight:600;font-size:14px}
+dialog details button{max-width:100%;white-space:normal}
 #accounts .actions{flex-shrink:0;flex-wrap:wrap}
 #code,#link{font:14px/1.5 Consolas,monospace;overflow-wrap:anywhere;padding:12px;background:#f0f5f6;border-radius:10px;margin:12px 0;user-select:all}
 .people{margin-top:20px}

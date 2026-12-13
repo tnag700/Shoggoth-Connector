@@ -1,7 +1,8 @@
 <Window x:Class="ShoggothConnector.ConnectorWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Shoggoth Connector" Width="898" Height="706"
  MinHeight="565" MinWidth="780" WindowStartupLocation="CenterScreen" Background="{DynamicResource CanvasBrush}" FontFamily="Segoe UI"
- FontSize="14" Foreground="{DynamicResource Ink}" TextOptions.TextFormattingMode="Display" UseLayoutRounding="True">
+ FontSize="14" Foreground="{DynamicResource Ink}" TextOptions.TextFormattingMode="Display" UseLayoutRounding="True"
+ AllowDrop="True" PreviewDragOver="InviteDragOver" PreviewDrop="InviteDrop">
  <Window.Resources>
   <SolidColorBrush x:Key="Green" Color="#087665"/>
   <Style TargetType="Button">
@@ -83,32 +84,78 @@
    <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <Grid Margin="0,0,5,0">
      <StackPanel x:Name="AccountPage" Visibility="Collapsed">
+      <Border Style="{StaticResource Card}" Name="InviteStart">
+       <StackPanel>
+        <TextBlock FontSize="19" FontWeight="SemiBold">Впервые в Shoggoth?</TextBlock>
+        <Button Click="OpenInviteClick" Background="{DynamicResource Soft}" BorderBrush="{DynamicResource Soft}"
+                AutomationProperties.Name="Открыть приглашение" HorizontalContentAlignment="Stretch" Margin="0,14,0,6" Padding="16,14">
+         <DockPanel>
+          <TextBlock FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource Accent}" FontSize="23" VerticalAlignment="Center" Margin="0,0,15,0">&#xE8E5;</TextBlock>
+          <TextBlock DockPanel.Dock="Right" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource Accent}" VerticalAlignment="Center">&#xE72A;</TextBlock>
+          <StackPanel>
+           <TextBlock Foreground="{DynamicResource Accent}" FontSize="16">Открыть приглашение</TextBlock>
+           <TextBlock FontWeight="Normal" Margin="0,3,0,0" TextWrapping="Wrap">Выберите файл .shoggoth или перетащите его в окно</TextBlock>
+          </StackPanel>
+         </DockPanel>
+        </Button>
+        <Button Click="ManualClick" Foreground="{DynamicResource Accent}" Background="Transparent" BorderBrush="Transparent"
+                HorizontalAlignment="Left" Padding="0,5">Ввести ссылку и код вручную</Button>
+       </StackPanel>
+      </Border>
       <Border Style="{StaticResource Card}" x:Name="LoginPanel">
        <StackPanel>
-        <TextBlock FontSize="20" FontWeight="SemiBold" Name="LoginHeading">Войти в Shoggoth</TextBlock>
-        <TextBlock Style="{StaticResource Hint}" Name="LoginHint">Войдите, чтобы привязать этот компьютер и управлять своими серверами.</TextBlock>
+        <TextBlock FontSize="19" FontWeight="SemiBold" Name="LoginHeading">Войти в аккаунт</TextBlock>
         <StackPanel x:Name="InvitePanel" Visibility="Collapsed">
-         <DockPanel Margin="0,15,0,6">
-          <Button DockPanel.Dock="Right" Click="OpenInviteClick" Padding="10,5">Открыть файл</Button>
-          <TextBlock VerticalAlignment="Center">Ссылка приглашения</TextBlock>
-         </DockPanel>
-         <TextBox x:Name="InviteLink" MaxLength="512" AutomationProperties.Name="Ссылка приглашения"/>
-         <TextBlock Margin="0,10,0,5">Код приглашения от администратора</TextBlock>
-         <PasswordBox x:Name="InviteCode" MaxLength="20" AutomationProperties.Name="Код приглашения"/>
+         <Border Background="{DynamicResource Soft}" CornerRadius="9" Padding="13,10" Margin="0,13,0,0">
+          <DockPanel>
+           <Button DockPanel.Dock="Right" Click="OpenInviteClick" Name="ReplaceInvite" Padding="10,6" VerticalAlignment="Center" Margin="12,0,0,0"/>
+           <StackPanel VerticalAlignment="Center">
+            <TextBlock Name="InviteStatus" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            <TextBlock Name="InviteHint" Style="{StaticResource Hint}"/>
+           </StackPanel>
+          </DockPanel>
+         </Border>
+         <StackPanel Name="LinkEntry">
+          <TextBlock Margin="0,12,0,5">Ссылка приглашения</TextBlock>
+          <TextBox x:Name="InviteLink" MaxLength="512" AutomationProperties.Name="Ссылка приглашения"/>
+         </StackPanel>
+         <StackPanel Name="CodeEntry">
+          <TextBlock Margin="0,10,0,5">Код приглашения · 20 знаков</TextBlock>
+          <PasswordBox x:Name="InviteCode" MaxLength="20" AutomationProperties.Name="Код приглашения"/>
+         </StackPanel>
         </StackPanel>
-        <TextBlock Margin="0,14,0,5">Логин</TextBlock>
+        <TextBlock Margin="0,14,0,5" Name="LoginLabel" TextWrapping="Wrap">Логин</TextBlock>
         <TextBox x:Name="MemberName" MaxLength="32" AutomationProperties.Name="Логин"/>
         <TextBlock Margin="0,10,0,5">Пароль · от 12 символов</TextBlock>
         <PasswordBox x:Name="MemberPassword" MaxLength="256" AutomationProperties.Name="Пароль" KeyDown="PasswordKey"/>
         <CheckBox x:Name="Remember" IsChecked="True" Margin="0,12,0,14">Запомнить вход на этом компьютере</CheckBox>
         <WrapPanel>
-         <Button x:Name="SubmitAccount" Click="SignInClick" Style="{StaticResource Primary}" Margin="0,0,10,6">Войти</Button>
-         <Button x:Name="ChangeLogin" Click="ToggleRegistration" Margin="0,0,0,6">У меня есть приглашение</Button>
+         <Button x:Name="SubmitAccount" Click="SignInClick" Style="{StaticResource Primary}" MinWidth="110" Margin="0,0,10,0">Войти</Button>
+         <Button x:Name="ChangeLogin" Click="BackToLoginClick" Visibility="Collapsed">Назад ко входу</Button>
         </WrapPanel>
-        <TextBlock Style="{StaticResource Hint}">Привязка не запускает генерацию. Проверьте модели и разрешите подключение в «Обзоре».</TextBlock>
        </StackPanel>
       </Border>
       <StackPanel x:Name="MemberPanel" Visibility="Collapsed">
+       <Border Style="{StaticResource Card}" Name="PendingInvite" Visibility="Collapsed">
+        <StackPanel>
+         <TextBlock Style="{StaticResource Label}">Открыто приглашение для нового аккаунта</TextBlock>
+         <TextBlock Style="{StaticResource Hint}">Чтобы зарегистрироваться, выйдите из текущего аккаунта. Подключённые серверы продолжат работу.</TextBlock>
+         <WrapPanel Margin="0,12,0,0">
+          <Button Click="LogOutClick" Style="{StaticResource Primary}">Выйти и продолжить</Button>
+          <Button Click="BackToLoginClick" Margin="10,0,0,0">Отмена</Button>
+         </WrapPanel>
+        </StackPanel>
+       </Border>
+       <Border Style="{StaticResource Card}" Name="Welcome" Background="{DynamicResource Soft}" Visibility="Collapsed">
+        <StackPanel>
+         <TextBlock Name="WelcomeTitle" FontSize="19" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" TextWrapping="Wrap"/>
+         <TextBlock Margin="0,6,0,14" TextWrapping="Wrap">Для работы с моделями шлюза свой сервер не нужен. Его можно подключить позже в «Обзоре».</TextBlock>
+         <WrapPanel>
+          <Button Click="HarnessClick" Style="{StaticResource Primary}">Подключить Shoggoth</Button>
+          <Button Margin="10,0,0,0" Click="GatewayClick">Посмотреть модели</Button>
+         </WrapPanel>
+        </StackPanel>
+       </Border>
        <Border Style="{StaticResource Card}"><StackPanel>
         <DockPanel>
          <Button DockPanel.Dock="Right" Click="LogOutClick" Padding="12,6">Выйти</Button>
@@ -127,7 +174,6 @@
         <StackPanel Name="MemberSessions"/>
        </StackPanel></Border>
       </StackPanel>
-      <Button Click="AssociateClick" HorizontalAlignment="Left" Padding="12,7">Открывать файлы .shoggoth в коннекторе</Button>
      </StackPanel>
      <StackPanel x:Name="ServersPage" Visibility="Collapsed">
       <DockPanel Margin="0,0,0,16">

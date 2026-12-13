@@ -25,10 +25,12 @@ async function run(args) {
 try {
   const dir=join(root,'fixture'),bin=join(root,'bin');
   const base=await start(gateway({dir,hold:100}));
-  const {link,code}=issueInvite(credentials(dir));
+  const {link,code,until}=issueInvite(credentials(dir));
   const admin=secret();
   credentials(dir).grant('admin',admin);
-  writeFileSync(join(root,'invite.shoggoth'),gatewayUrl+'/account/#join='+link);
+  const url=gatewayUrl+'/account/#join='+link;
+  writeFileSync(join(root,'invite.shoggoth'),JSON.stringify({version:1,url,code,until}));
+  writeFileSync(join(root,'legacy.shoggoth'),url);
   const engines=[];
   const unexpectedRequests=[];
   for (const i of [0,1]) {
@@ -46,7 +48,7 @@ try {
   const connector=readFileSync('connector.mjs','utf8').replace(gatewayUrl,base);
   if (connector.includes(gatewayUrl)) throw Error('Не удалось изолировать тестовый коннектор');
   writeFileSync(join(bin,'connector.mjs'),connector);
-  await run([join(bin,'DesktopTests.dll'),base+'/',root,code,...engines,admin]);
+  await run([join(bin,'DesktopTests.dll'),base+'/',root,...engines,admin]);
   if (unexpectedRequests.length) throw Error('Unexpected engine requests: '+JSON.stringify(unexpectedRequests));
 } finally {
   for(const s of servers){s.closeAllConnections();s.close();}

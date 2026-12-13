@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
@@ -11,23 +12,61 @@ public partial class ConnectorWindow
 {
     private readonly Account _account = new();
     private DateTime _nextAccountCheck;
-    private string? _invitation;
+    private Invitation? _invitation, _queuedInvite;
     private bool Registering => InvitePanel.Visibility==Visibility.Visible;
 
-    private void Registration(bool register)
+    private void Registration(bool register,Invitation? file=null)
     {
+        _invitation=file;
         InvitePanel.Visibility=VisibleIf(register);
-        LoginHeading.Text=register ? "Создать аккаунт" : "Войти в Shoggoth";
-        LoginHint.Text=register ? "Вставьте ссылку или выберите файл .shoggoth и введите код из отдельного сообщения."
-            : "Войдите, чтобы привязать этот компьютер и управлять своими серверами.";
-        ChangeLogin.Content=register ? "Уже есть аккаунт" : "У меня есть приглашение";
+        InviteStart.Visibility=VisibleIf(!register && !_account.HasSession);
+        ChangeLogin.Visibility=VisibleIf(register);
+        PendingInvite.Visibility=Visibility.Collapsed;
+        LoginHeading.Text=register ? "Регистрация на шлюзе" : "Войти в аккаунт";
+        LoginLabel.Text=register ? "Логин · 3–32 знака, латиница, цифры, дефис или подчёркивание" : "Логин";
         SubmitAccount.Content=register ? "Создать аккаунт" : "Войти";
         MemberPassword.Clear();
         InviteCode.Clear();
-        if (!register) { InviteLink.Clear(); _invitation=null; }
+        InviteLink.Clear();
+        if (!register) return;
+
+        LinkEntry.Visibility=VisibleIf(file==null);
+        CodeEntry.Visibility=VisibleIf(file?.Code==null);
+        ReplaceInvite.Content=file==null ? "Открыть файл" : "Другой файл";
+        if (file==null)
+        {
+            InviteStatus.Text="Приглашение из двух сообщений";
+            InviteHint.Text="Вставьте обе части, полученные от администратора.";
+            InviteLink.Focus();
+        }
+        else if (file.Code==null)
+        {
+            InviteStatus.Text="Ссылка загружена из старого файла";
+            InviteHint.Text="Введите код из отдельного сообщения или попросите новый файл со встроенным кодом.";
+            InviteCode.Focus();
+        }
+        else
+        {
+            bool expired=file.Until<=DateTimeOffset.UtcNow;
+            InviteStatus.Text=expired ? "По часам компьютера срок приглашения истёк" : "Приглашение загружено";
+            InviteHint.Text=expired ? "Проверьте время на компьютере или попросите новый файл." :
+                "До "+file.Until?.LocalDateTime.ToString("g")+" · Ссылка и код уже в файле.";
+            MemberName.Focus();
+        }
     }
 
-    private void ToggleRegistration(object sender,RoutedEventArgs e) => Registration(!Registering);
+    private void ManualClick(object sender,RoutedEventArgs e)
+    {
+        Notify("");
+        Registration(true);
+    }
+
+    private void BackToLoginClick(object sender,RoutedEventArgs e)
+    {
+        Notify("");
+        Registration(false);
+        PageScroll.ScrollToTop();
+    }
 
     public void ActivateInvitation()
     {
@@ -37,43 +76,69 @@ public partial class ConnectorWindow
             string pending=Vault.Load("incoming-invite");
             if (pending.Length==0) return;
             Vault.Store("incoming-invite","");
-            _invitation=pending;
-            OpenInvitation();
+            OpenInvitation(Invitation.Decode(pending));
         }
         catch (Exception) { Notify("Приглашение не открыто. Выберите файл в разделе «Аккаунт»."); }
     }
 
-    private void OpenInvitation()
+    private void OpenInvitation(Invitation file)
     {
-        if (_invitation==null) return;
+        // A second instance can deliver a file while a login or startup check is in flight.
+        if (_executing) { _queuedInvite=file; return; }
+        Notify("");
         SwitchPage(AccountPage);
+        Welcome.Visibility=Visibility.Collapsed;
         if (_account.HasSession)
         {
-            Notify("Вы уже вошли. Для регистрации другого аккаунта сначала выйдите.");
+            _invitation=file;
+            PendingInvite.Visibility=Visibility.Visible;
             return;
         }
-        Registration(true);
-        InviteLink.Text=_invitation;
-        InviteCode.Focus();
+        Registration(true,file);
     }
 
-    private void OpenInviteClick(object sender,RoutedEventArgs e)
+    private void OpenInviteClick(object sender,RoutedEventArgs e) => ChooseInvitation();
+
+    private void ChooseInvitation()
     {
         var dialog=new Microsoft.Win32.OpenFileDialog { Filter="Приглашение Shoggoth|*.shoggoth" };
-        if (dialog.ShowDialog(this)!=true) return;
-        try { _invitation=Invitation.Read(dialog.FileName); OpenInvitation(); Notify(""); }
-        catch (Exception) { Notify("Проверьте файл приглашения. Можно также вставить ссылку."); }
+        if (dialog.ShowDialog(this)==true) ImportInvitation(dialog.FileName);
     }
 
-    private void AssociateClick(object sender,RoutedEventArgs e)
+    private void ImportInvitation(string path)
     {
-        try { Invitation.Register(); Notify("Файлы .shoggoth открываются в коннекторе для текущего пользователя Windows."); }
-        catch (Exception ex) { Notify(ex.Message); }
+        try { OpenInvitation(Invitation.Read(path)); }
+        catch (Exception ex)
+        {
+            Notify(ex is ArgumentException or InvalidDataException ? ex.Message :
+                "Не удалось открыть приглашение. Сохраните файл .shoggoth на этом компьютере.");
+        }
+    }
+
+    private static string? DroppedInvite(DragEventArgs e) =>
+        e.Data.GetData(DataFormats.FileDrop) is string[] { Length:1 } files &&
+        files[0].EndsWith(".shoggoth",StringComparison.OrdinalIgnoreCase) ? files[0] : null;
+
+    private void InviteDragOver(object sender,DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        e.Handled=true;
+        e.Effects=DroppedInvite(e)==null ? DragDropEffects.None : DragDropEffects.Copy;
+    }
+
+    private void InviteDrop(object sender,DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        e.Handled=true;
+        if (DroppedInvite(e) is string path) ImportInvitation(path);
+        else Notify("Выберите один файл .shoggoth.");
     }
 
     private void RenderAccount()
     {
         RenderHarness();
+        InviteStart.Visibility=VisibleIf(!_account.HasSession && !Registering);
+        if (!_account.HasSession) Welcome.Visibility=Visibility.Collapsed;
         LoginPanel.Visibility=VisibleIf(!_account.HasSession);
         MemberPanel.Visibility=VisibleIf(_account.HasSession);
         Identity.Text=_account.SignedIn ? _account.Name : "Проверяем вход…";
@@ -158,15 +223,30 @@ public partial class ConnectorWindow
     }
 
     private async void SignInClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{
-        string? link=Registering ? Invitation.Parse(InviteLink.Text) : null;
-        string? code=Registering ? InviteCode.Password.Trim().ToLowerInvariant() : null;
+        bool creating=Registering;
+        string? link=creating ? _invitation?.Link ?? Invitation.Parse(InviteLink.Text) : null;
+        string? code=creating ? _invitation?.Code ?? InviteCode.Password.Trim().ToLowerInvariant() : null;
+        SubmitAccount.Content=creating ? "Создаём аккаунт…" : "Входим…";
         try { await _account.SignIn(MemberName.Text,MemberPassword.Password,Remember.IsChecked==true,link,code); }
-        finally { MemberPassword.Clear(); }
+        finally
+        {
+            SubmitAccount.Content=creating ? "Создать аккаунт" : "Войти";
+            if (!creating || _account.HasSession) MemberPassword.Clear();
+        }
         Registration(false);
+        RenderAccount();
+        if (creating)
+        {
+            SwitchPage(AccountPage);
+            WelcomeTitle.Text="Аккаунт создан. Вы вошли как "+_account.Name;
+            Welcome.Visibility=Visibility.Visible;
+            await RefreshAccount();
+            return;
+        }
         await RefreshAccount();
         if (_returnToGateway) { SwitchPage(GatewayPage); return; }
         if (_returnToHarness) { SwitchPage(HarnessPage); return; }
-        if (_worker.NeedsAddress) { ShowSettings(); return; }
+        if (!_worker.Registered && _worker.Options.Server.Length==0) { SwitchPage(GatewayPage); return; }
         if (!_worker.Registered) await _worker.Attach(_account);
         SwitchPage(Overview);
         await Poll();
@@ -189,8 +269,9 @@ public partial class ConnectorWindow
         catch (Exception) { Notify("Вход удалён на компьютере. Подтвердить завершение сеанса на шлюзе не удалось."); }
         MemberDevices.Children.Clear();
         MemberSessions.Children.Clear();
+        MemberName.Clear();
         MemberPassword.Clear();
         RenderAccount();
-        if (_invitation!=null) OpenInvitation();
+        if (_invitation!=null) OpenInvitation(_invitation);
     });
 }

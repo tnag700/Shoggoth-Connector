@@ -62,7 +62,7 @@ internal sealed class Account : IDisposable
             try { reason=(await response.Content.ReadFromJsonAsync<Failure>())?.Error?.Message; }
             catch (JsonException) { }
             throw new InvalidOperationException(reason switch {
-                "invalid_invitation"=>"Приглашение просрочено, использовано или код не подходит к ссылке.",
+                "invalid_invitation"=>"Приглашение недействительно. Проверьте код или попросите новый файл. Если уже зарегистрировались, вернитесь ко входу.",
                 "invalid_credentials" or "login_failed"=>"Проверьте логин и пароль. Пароль должен содержать не менее 12 символов.",
                 "name_taken"=>"Этот логин уже занят. Выберите другой или войдите.",
                 "retry_later"=>"Слишком много попыток. Попробуйте чуть позже.",
@@ -82,7 +82,9 @@ internal sealed class Account : IDisposable
         if (HasSession) throw new InvalidOperationException("Сначала выйдите из текущего аккаунта.");
         name=name.Trim().ToLowerInvariant();
         if (!Regex.IsMatch(name,@"\A[a-z0-9][a-z0-9_-]{2,31}\z"))
-            throw new ArgumentException("Логин от 3 до 32 символов. Подойдут латинские буквы, цифры, дефис и подчёркивание.");
+            throw new ArgumentException("Логин от 3 до 32 знаков. Начните с латинской буквы или цифры. Далее можно добавить дефис или подчёркивание.");
+        if (link!=null && name is "admin" or "administrator" or "system" or "con" or "aux" or "nul")
+            throw new ArgumentException("Этот логин зарезервирован. Придумайте другой.");
         if (password.Length is <12 or >256) throw new ArgumentException("Введите пароль длиной от 12 до 256 символов.");
         if (link!=null && !Regex.IsMatch(code ?? "",@"\A[0-9a-f]{20}\z"))
             throw new ArgumentException("Введите отдельный код приглашения из 20 знаков.");

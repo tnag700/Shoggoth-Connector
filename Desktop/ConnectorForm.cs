@@ -35,33 +35,37 @@ public partial class ConnectorWindow : Window
     private readonly bool _preview;
     private readonly Drawing.Icon _icon;
 
-    public ConnectorWindow(bool preview,bool tray,string? invitation=null)
+    internal ConnectorWindow(bool preview,bool tray,Invitation? invitation=null)
     {
         InitializeComponent();
         _copyFeedback.Tick+=(_,_)=>ResetCopyFeedback();
         LoadServers();
-        _invitation=invitation;
+        _queuedInvite=invitation;
         ApplyTheme(_worker.Options.Theme);
         Microsoft.Win32.SystemEvents.UserPreferenceChanged+=PreferencesChanged;
         Closed+=(_,_)=>Microsoft.Win32.SystemEvents.UserPreferenceChanged-=PreferencesChanged;
-        AppVersion.Text="Версия "+Updates.Current.ToString(3);
+        string version=Updates.Current.ToString(3);
+        Title="Shoggoth Connector v"+version;
+        AppVersion.Text="Версия "+version;
         _preview=preview;
         _icon=TrayIcon.Create();
         Icon=System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(_icon.Handle,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
         var menu=new Forms.ContextMenuStrip();
-        menu.Items.Add("Открыть Shoggoth Connector",null,(_,_)=>Restore());
+        menu.Items.Add("Открыть "+Title,null,(_,_)=>Restore());
+        menu.Items.Add("Открыть приглашение…",null,(_,_)=>{ Restore(); ChooseInvitation(); });
         _toggle=new Forms.ToolStripMenuItem("Приостановить приём");
         _toggle.Click+=async (_,_)=>await Pause();
         menu.Items.Add(_toggle);
         menu.Items.Add("Настройки",null,(_,_)=>{ Restore(); ShowSettings(); });
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Отключить и выйти",null,async (_,_)=>await Quit());
-        _tray=new Forms.NotifyIcon {Icon=_icon,Text="Shoggoth Connector",ContextMenuStrip=menu,Visible=!preview};
+        _tray=new Forms.NotifyIcon {Icon=_icon,Text=Title,ContextMenuStrip=menu,Visible=!preview};
         _tray.DoubleClick+=(_,_)=>Restore();
         GatewayAddress.Text=Worker.Gateway;
         HarnessUrl.Text=Worker.HarnessUrl;
-        bool firstRun=!_workers.Any(w=>w.Registered) && !_account.HasSession;
-        SwitchPage(firstRun || invitation!=null ? AccountPage : Overview);
+        bool hasDevice=_workers.Any(w=>w.Registered);
+        SwitchPage(invitation!=null || (!hasDevice && !_account.HasSession) ? AccountPage :
+            hasDevice ? Overview : GatewayPage);
         Loaded+=async (_,_)=>{
             if (!preview && invitation==null && (tray || Primary.Options.StartHidden) && _workers.Any(w=>w.Registered)) Hide();
             await Execute(async ()=>{
@@ -70,9 +74,12 @@ public partial class ConnectorWindow : Window
                     try { await RefreshAccount(); }
                     catch (Exception ex) { Notify(ex.Message); }
                 }
-                if (invitation!=null) OpenInvitation();
-                try { await Inspect(); }
-                catch (Exception ex) { Notify(ex.Message); }
+                // A new participant can register and use the pool without a local engine.
+                if (preview || hasDevice || _worker.Options.Server.Length>0)
+                {
+                    try { await Inspect(); }
+                    catch (Exception ex) { Notify(ex.Message); }
+                }
                 await ResumeConnections();
                 await Poll();
             });
@@ -81,9 +88,16 @@ public partial class ConnectorWindow : Window
                 await Task.Delay(350);
                 Capture("overview");
                 SwitchPage(AccountPage);
-                Registration(true);
+                Registration(false);
                 await Task.Delay(150);
                 Capture("account");
+                OpenInvitation(Invitation.Decode(System.Text.Json.JsonSerializer.Serialize(new {
+                    version=1,url=Worker.Gateway+"account/#join="+new string('a',43),code=new string('b',20),
+                    until=DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeMilliseconds()
+                })));
+                await Task.Delay(150);
+                Capture("invite");
+                Registration(false);
                 SwitchPage(ServersPage);
                 DrawServers();
                 await Task.Delay(150);
@@ -218,6 +232,12 @@ public partial class ConnectorWindow : Window
             SaveButton.IsEnabled=true;
             DiscoverButton.IsEnabled=!string.IsNullOrWhiteSpace(ServerUrl.Text);
             if (!_exiting) RenderState();
+            if (!_exiting && _queuedInvite!=null)
+            {
+                var file=_queuedInvite;
+                _queuedInvite=null;
+                OpenInvitation(file);
+            }
         }
     }
 
@@ -345,7 +365,7 @@ public partial class ConnectorWindow : Window
         string status=!ready && !running?"Нужна настройка":!registered?"Нужна привязка":!running?"Отключено":!online?
             "Подключение":pending?"Ждём допуска":paused?"Пауза":busy?"Занят":"На связи";
         StateText.Text="●  "+status;
-        _tray.Text="Shoggoth · "+status;
+        _tray.Text=Title+" · "+status;
         Pill.SetResourceReference(Border.BackgroundProperty,!online?"Offline":paused?"Waiting":"Soft");
         StateText.SetResourceReference(TextBlock.ForegroundProperty,!online?"Muted":paused?"WaitingInk":"Accent");
         PairBox.Visibility=VisibleIf(!registered);
@@ -420,7 +440,7 @@ public partial class ConnectorWindow : Window
     private void SwitchPage(StackPanel page)
     {
         if (page!=AccountPage) _returnToHarness=_returnToGateway=false;
-        Pill.Visibility=VisibleIf(page!=GatewayPage);
+        Pill.Visibility=VisibleIf(page==Overview || page==ServersPage);
         if (page!=HarnessPage) HarnessFeedback.Text="";
         if (page!=SettingsPage) ApplyTheme(Primary.Options.Theme);
         PageScroll.ScrollToTop();
@@ -536,7 +556,7 @@ public partial class ConnectorWindow : Window
         SwitchPage(Overview);
         Log("Настройки сохранены");
         if (changed || _server==null) await Inspect();
-        if (!_worker.Registered && _account.SignedIn && !_rejected)
+        if (address.Length>0 && !_worker.Registered && _account.SignedIn && !_rejected)
         {
             await _worker.Attach(_account);
             await Poll();

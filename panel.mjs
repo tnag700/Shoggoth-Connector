@@ -260,18 +260,26 @@ el('invite').onclick=async()=>{
     const code=node('div',result.code); code.id='code';
     const url=new URL('../account/#join='+result.link,location.href).href;
     const link=node('div',url); link.id='link';
-    const file=button('Скачать приглашение',null,()=>{
-      const href=URL.createObjectURL(new Blob([url],{type:'text/plain;charset=utf-8'}));
+    const file=button('Скачать invite.shoggoth',null,()=>{
+      const invitation=JSON.stringify({version:1,url,code:result.code,until:result.until});
+      const href=URL.createObjectURL(new Blob([invitation],{type:'application/json'}));
       const download=document.createElement('a');
       download.href=href;
       download.download='invite.shoggoth';
       download.click();
       setTimeout(()=>URL.revokeObjectURL(href),30000);
-    });
-    modal('Одноразовое приглашение',node('p','Для регистрации нужны обе части. Действует до '+date(result.until)+'.'),
-      link,button('Копировать ссылку','copy',()=>copy(url)),file,code,button('Копировать код','copy',()=>copy(result.code)),
-      node('p','Передайте файл или ссылку участнику. Код отправьте отдельно. После закрытия окна их нельзя посмотреть снова.'),
-      group('actions',button('Закрыть',null,close,'primary')));
+      file.textContent='Скачать ещё раз';
+    },'primary');
+    file.id='downloadInvite';
+    const separate=node('details');
+    separate.append(node('summary','Передать ссылку и код отдельно'),
+      node('p','Для веб-кабинета и старых версий коннектора. Отправьте эти две части разными каналами.'),
+      link,button('Копировать ссылку','copy',()=>copy(url)),code,button('Копировать код','copy',()=>copy(result.code)));
+    modal('Приглашение готово',node('p','Одна регистрация до '+date(result.until)+'.'),
+      file,node('p','В файле уже есть ссылка и код. Отправьте его лично получателю. Зарегистрироваться сможет любой, у кого есть файл.'),
+      node('p','Получателю достаточно открыть файл в Shoggoth Connector 1.6.1 или новее и придумать логин и пароль.'),
+      separate,node('p','После закрытия окна скачать этот файл повторно нельзя.'),
+      group('actions',button('Закрыть',null,close)));
     await refresh();
   } catch (e) {notice(e.message);}
   finally {el('invite').disabled=false;}
