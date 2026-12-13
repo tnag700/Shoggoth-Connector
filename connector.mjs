@@ -203,6 +203,8 @@ async function main() {
     console.log('Передана команда на отключение коннектора.');
     return;
   }
+  // A fresh desktop install needs a private directory even if hardware detection fails.
+  if (action === 'info') privateDirectory();
   const address = process.env.GPU_SERVER || process.env.GPU_PORT;
   const mode = process.env.GPU_PROTOCOL || 'auto';
   const description = process.env.GPU_DESCRIPTION?.trim();
@@ -232,7 +234,17 @@ async function main() {
   } else {
     try { card = hardware(); plan = profile(card); }
     catch {
-      throw Error('Укажите адрес готового сервера в настройках. Автоустановка доступна для NVIDIA RTX от 8 ГБ.');
+      if (action !== 'info') throw Error('Укажите адрес сервера в настройках. Автоустановка доступна для NVIDIA RTX от 8 ГБ.');
+      // A suggestion is never paired or shared without an explicit user selection.
+      const ports = [11434,1234,19281,8081,8080,8003];
+      const found = await Promise.all(ports.map(async port=>{
+        try {
+          const {protocol,list} = await discover(port);
+          return {address:serverAddress(port),protocol,models:list.map(m=>m.id)};
+        } catch { return null; }
+      }));
+      console.log(JSON.stringify({needsServer:true,suggestion:found.find(Boolean)}));
+      return;
     }
     for (const candidate of [19281,8081,8080,8003]) {
       local = await inspect(candidate, plan).catch(() => null);
@@ -241,7 +253,6 @@ async function main() {
   }
   const models = local?.models.map(m=>m.id) || [];
   if (action === 'info') {
-    privateDirectory();
     console.log(JSON.stringify({ gpu:card?.gpu || '', memory:card?.vramMiB || 0, free:card?.freeMiB || 0,
       engine:local?.engine || plan.engine, model:local?.model || (plan.family+' '+plan.quant), models,
       context:local ? Math.min(...local.models.map(m=>m.context)) : plan.context, origin:local?.origin || '',

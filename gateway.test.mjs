@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync,writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync,writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
@@ -424,6 +424,15 @@ test('Диагностика готового сервера работает б
     assert.equal(exit,0,stderr);
     return stdout;
   };
+  if (process.platform==='win32') {
+    // The first settings save must work even before the user supplies a server.
+    env.GPU_SERVER='';
+    const welcome=JSON.parse(await run('info'));
+    assert.equal(welcome.needsServer,true);
+    assert.ok(existsSync(join(dir,'ShoggothGateway','private')));
+    writeFileSync(join(dir,'ShoggothGateway','private','ui.json'),JSON.stringify({server:url}));
+    env.GPU_SERVER=url;
+  }
   assert.deepEqual(JSON.parse(await run('catalog')),{protocol:'openai',models:['rx-test']});
   assert.match(await run('plan'),/rx-test/);
   if(process.platform==='win32'){

@@ -89,7 +89,16 @@ function api(origin, apiKey, protocol) {
   return {headers,request,protocol};
 }
 
-export async function discover(address,apiKey,mode='auto') {
+function supportsChat(model) {
+  const capabilities = model?.capabilities;
+  if (Array.isArray(capabilities) && capabilities.includes('embedding') &&
+      !capabilities.includes('completion') && !capabilities.includes('chat')) return false;
+  const output = model?.architecture?.output_modalities;
+  return !['embedding','embeddings','rerank'].includes(model?.type) &&
+    (!Array.isArray(output) || !output.length || output.includes('text'));
+}
+
+export async function discover(address,apiKey,mode='auto',checkCapabilities=true) {
   const origin = serverAddress(address);
   if (!['auto','openai','ollama','anthropic'].includes(mode)) throw Error('Неизвестный протокол сервера.');
   const protocols = mode==='auto' ? ['ollama','openai','anthropic'] : [mode];
@@ -107,7 +116,19 @@ export async function discover(address,apiKey,mode='auto') {
       if (typeof id==='string' && modelPattern.test(id) && !unique.has(id)) unique.set(id,{...m,id});
     }
     if (!unique.size) continue;
-    const list = [...unique.values()];
+    let list = [...unique.values()].filter(supportsChat);
+    // Ollama also exposes embedding-only models on its OpenAI-compatible route.
+    // Probe the catalogue in small groups on selection, not on every long poll.
+    if (protocol==='ollama' && checkCapabilities) {
+      const chat = [];
+      for (let i=0; i<list.length; i+=4) {
+        const batch = list.slice(i,i+4);
+        const info = await Promise.all(batch.map(m=>client.request('/api/show',{model:m.id}).catch(()=>null)));
+        chat.push(...batch.filter((m,j)=>supportsChat(info[j])));
+      }
+      list = chat;
+    }
+    if (!list.length) throw Error('На сервере нет моделей для генерации текста.');
     // Some Messages proxies also accept bearer auth on their model list.
     const native = mode==='auto' && protocol==='openai' && list[0].type==='model' && ('display_name' in list[0] || 'has_more' in res);
     return {...(native ? api(origin,apiKey,'anthropic') : client),list};
@@ -122,14 +143,13 @@ export async function catalog(address,apiKey,mode) {
 
 export async function inspect(address, plan, forcedModel, apiKey, mode=plan?'openai':'auto', previous) {
   const origin = serverAddress(address);
-  const {headers,request,list,protocol} = await discover(address,apiKey,mode);
+  const {headers,request,list,protocol} = await discover(address,apiKey,mode,false);
   const ids = Array.isArray(forcedModel) ? forcedModel : forcedModel ? [forcedModel] : [];
   if (!ids.length && !plan && list.length > 1) throw Error('Выберите модели сервера в настройках.');
-  const selected = ids.length ? ids.map(id=>list.find(m=>m.id===id)).filter(Boolean)
+  let selected = ids.length ? ids.map(id=>list.find(m=>m.id===id)).filter(Boolean)
     : [plan ? list.find(m=>matchModel(m, plan)) : list[0]].filter(Boolean);
   if (!selected.length) return null;
   if (ids.length > 16 || new Set(ids).size !== ids.length) throw Error('Выберите от 1 до 16 разных моделей.');
-  const model = selected[0];
   const openai = protocol==='openai', ollama = protocol==='ollama';
   const props = openai ? await request('/props').catch(() => null) : null;
   if (props?.is_sleeping && props.models_autoload === false) return null;
@@ -155,6 +175,9 @@ export async function inspect(address, plan, forcedModel, apiKey, mode=plan?'ope
       extras.set(m.id,publicDetails(show));
     }));
   }
+  selected = selected.filter(m=>supportsChat(extras.get(m.id)));
+  if (!selected.length) return null;
+  const model = selected[0];
   const server = ollama ? (cached ? previous.details.server : await request('/api/version').catch(()=>null)) : props;
   const reported = {...server};
   // Keep the catalogue and other users' slot contents out of the selected-model report.

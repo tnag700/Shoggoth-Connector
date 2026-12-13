@@ -23,6 +23,7 @@ public partial class ConnectorWindow : Window
     private readonly DispatcherTimer _timer = new() { Interval=TimeSpan.FromSeconds(4) };
     private readonly Queue<string> _lines = new();
     private DevicePlan? _plan;
+    private ServerSuggestion? _suggestion;
     private DeviceState? _state;
     private bool _executing, _exiting, _canClose, _rejected;
     private Task _refresh = Task.CompletedTask;
@@ -196,7 +197,20 @@ public partial class ConnectorWindow : Window
         ModelCount.Text=Context.Text="—";
         ServerNote.Text=_worker.Options.Description;
         ServerNote.Visibility=VisibleIf(ServerNote.Text.Length>0);
-        _plan=await _worker.Inspect();
+        _suggestion=null;
+        var result=await _worker.Inspect();
+        if (result.NeedsServer)
+        {
+            _suggestion=result.Suggestion;
+            if (_suggestion!=null)
+            {
+                Endpoint.Text=_suggestion.Address;
+                Model.Text=$"Найден {_suggestion.Protocol}. В настройках выберите модели для публикации.";
+                ModelCount.Text=_suggestion.Models.Length.ToString();
+            }
+            return;
+        }
+        _plan=result;
         bool found=_plan.Origin.Length>0;
         Endpoint.Text=found ? _plan.Origin : "Автоустановка · "+_plan.Engine;
         Endpoint.ToolTip=Endpoint.Text;
@@ -334,14 +348,14 @@ public partial class ConnectorWindow : Window
         option.IsChecked=true;
         Protocol.SelectedItem=Protocol.Items.OfType<ComboBoxItem>().FirstOrDefault(i=>(string)i.Tag==settings.Protocol)
             ?? Protocol.Items[0];
-        ServerUrl.Text=settings.Server;
+        ServerUrl.Text=_suggestion?.Address ?? settings.Server;
         Description.Text=settings.Description;
         ClearKey.IsChecked=false;
         ClearKey.Visibility=VisibleIf(_worker.HasEngineKey);
         ClearKey.IsEnabled=_worker.HasEngineKey;
         EngineKey.Clear();
-        ShowModels(settings.Models ?? [],settings.Models ?? []);
-        DiscoverButton.IsEnabled=!_executing && settings.Server.Length>0;
+        ShowModels(_suggestion?.Models ?? settings.Models ?? [],settings.Models ?? []);
+        DiscoverButton.IsEnabled=!_executing && ServerUrl.Text.Length>0;
         LoginStart.IsChecked=settings.LaunchAtLogin;
         HiddenStart.IsChecked=settings.StartHidden;
         CloseToTray.IsChecked=settings.HideOnClose;

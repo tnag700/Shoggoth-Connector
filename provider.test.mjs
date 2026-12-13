@@ -73,6 +73,16 @@ test('Ollama. Обнаружение, активный контекст, NDJSON 
   assert.equal(calls.at(-1).body.options.num_predict,32);
 });
 
+test('Ollama. Сервер эмбеддингов не получает слот генерации даже при ручном выборе',async t=>{
+  const {url}=await serve(t,({url})=>{
+    if(url==='/api/tags') return {models:[{model:'embed:latest'}]};
+    if(url==='/api/show') return {capabilities:['embedding']};
+    if(url==='/v1/models') return {data:[{id:'embed:latest'}]};
+  });
+  await assert.rejects(discover(url),/генерации/);
+  assert.equal(await inspect(url,null,'embed:latest'),null);
+});
+
 test('Anthropic. Выбор протокола по авторизации, tool_result и фрагменты SSE',async t=>{
   const {url,calls}=await serve(t,({headers,url,body})=>{
     if (headers['x-api-key']!=='client-secret' || headers['anthropic-version']!=='2023-06-01') return;

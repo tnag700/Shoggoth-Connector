@@ -19,8 +19,10 @@ internal sealed record Settings(int Port = 0, string Model = "", bool LaunchAtLo
     string Server = "", string[]? Models = null, string Description = "", string Theme = "system", string Protocol = "auto");
 internal sealed record ModelList(string Protocol, string[] Models);
 
+internal sealed record ServerSuggestion(string Address, string Protocol, string[] Models);
 internal sealed record DevicePlan(string Gpu, int Memory, int Free, string Engine, string Model,
-    int Context, string Origin, int Queue, int Disk, int Ram, bool Registered, string[] Models);
+    int Context, string Origin, int Queue, int Disk, int Ram, bool Registered, string[] Models,
+    bool NeedsServer=false, ServerSuggestion? Suggestion=null);
 internal sealed record DeviceState(string Id, bool Paused, bool LocalPaused, bool NoQueue,
     bool Online, bool Accepting, bool Busy, bool InFlight, int Phantom, int Limit,string? Trust);
 
@@ -51,6 +53,7 @@ internal sealed class Worker : IDisposable
     {
         if (!File.Exists(Path.Combine(_root,"connector.mjs")))
             throw new FileNotFoundException("Распакуйте архив целиком. Рядом с приложением нужен connector.mjs.");
+        Directory.CreateDirectory(Vault.Root);
         Vault.Migrate("device");
         Vault.Migrate("engine-key");
         try { Options = JsonSerializer.Deserialize<Settings>(Read("ui.json"),Json) ?? new(); }
