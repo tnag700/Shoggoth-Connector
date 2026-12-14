@@ -14,6 +14,13 @@ internal static class UpdateTests
         if (old.ChecksEnabled || !new Settings().ChecksEnabled)
             throw new Exception("Изменился выбор фоновой проверки при обновлении");
         var settings=old with { CheckForUpdates=true };
+        if (!Updates.CanRestartAutomatically(new Settings(),false,false,false) ||
+            Updates.CanRestartAutomatically(settings,false,false,false) ||
+            Updates.CanRestartAutomatically(new Settings(CheckForUpdates:false),false,false,false) ||
+            Updates.CanRestartAutomatically(new Settings(),true,false,false) ||
+            Updates.CanRestartAutomatically(new Settings(),false,true,false) ||
+            Updates.CanRestartAutomatically(new Settings(),false,false,true))
+            throw new Exception("Автоперезапуск не учёл выбор участника, черновик, временный вход или активное окно");
         using (var worker=new Worker(storage:directory)) worker.Configure(settings,"",false);
         using (var restored=new Worker(storage:directory))
             if (!restored.Options.ChecksEnabled || restored.Options.AutoUpdate)

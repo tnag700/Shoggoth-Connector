@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Windows;
 
@@ -77,11 +78,23 @@ internal static class Program
         }
         try
         {
-            var window = new ConnectorWindow(preview, Array.Exists(args, a => a == "--tray"),invitation);
+            // The empty profile ID is the primary server. No --resume argument means normal startup.
+            var resume=Array.Exists(args,a=>a=="--restart")
+                ? Array.FindAll(args,a=>a.StartsWith("--resume=",StringComparison.Ordinal))
+                    .Select(a=>a["--resume=".Length..]).ToArray()
+                : null;
+            var window = new ConnectorWindow(preview, Array.Exists(args, a => a == "--tray"),invitation,resume);
             var registration = ThreadPool.RegisterWaitForSingleObject(activate,
                 (_, _) => window.Dispatcher.InvokeAsync(window.ActivateInvitation), null, Timeout.Infinite, false);
             app.Run(window);
             registration.Unregister(null);
+            if (window.RestartAfterClose is { } restart)
+            {
+                // Starting while the mutex exists would only signal the closing window.
+                single.ReleaseMutex();
+                single.Dispose();
+                Process.Start(restart);
+            }
         }
         catch (Exception ex)
         {

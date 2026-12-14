@@ -178,7 +178,9 @@ try
     Check(await Capacity(harnessKey)==HttpStatusCode.OK,"Выход из приложения отключил Shoggoth");
     Check(!File.Exists(Path.Combine(directory,"account.dpapi")),"Сеанс сохранён после выхода");
     Check(!File.ReadAllText(Path.Combine(directory,"ui.json")).Contains("engine-0"),"Ключ попал в настройки");
-    await second.Stop();
+    await second.DrainForUpdate().WaitAsync(TimeSpan.FromSeconds(15));
+    Check(!second.IsRunning,"Подключение не завершилось перед обновлением");
+    await second.DrainForUpdate();
     for (int i=0;i<workers.Length;i++)
     {
         using var restored=new Worker(workers[i].Profile,directory);

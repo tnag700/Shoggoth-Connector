@@ -1,3 +1,4 @@
+import { commonCapabilities } from './capabilities.mjs';
 import { randomUUID } from 'node:crypto';
 
 export function available(w) {
@@ -130,6 +131,7 @@ export function scheduler({ workers, send, timeout, waitMs, maxBytes, dispatch, 
         total_slots:physical, free_slots:members.filter(available).length,
         phantom_slots:phantom, queued, free_phantom_slots:room ? free : 0,
         admission_slots:physical + phantom, queue_timeout_ms:waitMs,
+        capabilities:commonCapabilities(members.map(w=>w.capabilities.get(id))),
         n_ctx:Math.min(...members.map(w => modelContext(w.info,id))),
         path:'p/' + Buffer.from(id).toString('base64url') + '/v1' };
     });
@@ -144,7 +146,8 @@ export function scheduler({ workers, send, timeout, waitMs, maxBytes, dispatch, 
       const {model,context,models,engine,description}=w.info;
       return {
         id:w.id,owner:owners.get(w.id) ?? null,engine,description:description ?? '',
-        models:models ?? [{id:model,context}],available:available(w),queueLimit:queueLimit(w),
+        models:(models ?? [{id:model,context}]).map(m=>({...m,capabilities:w.capabilities.get(m.id)})),
+        available:available(w),queueLimit:queueLimit(w),
         active:w.job ? {model:w.job.model,elapsedSeconds:elapsed(w.lastUsed)} : null
       };
     });

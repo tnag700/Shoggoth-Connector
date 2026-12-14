@@ -61,12 +61,14 @@ public partial class ConnectorWindow
         }
     }
 
-    private async Task ResumeConnections()
+    private async Task ResumeConnections(string[]? resume=null)
     {
         foreach (var worker in _workers)
         {
             if (_exiting || _preview) return;
-            if (!worker.Registered || !worker.Confirmed || worker.IsRunning || !worker.Options.ConnectOnLaunch) continue;
+            // An update must neither republish a manually stopped server nor drop a manual connection.
+            bool connect=resume==null ? worker.Options.ConnectOnLaunch : resume.Contains(worker.Profile);
+            if (!worker.Registered || !worker.Confirmed || worker.IsRunning || !connect) continue;
             try
             {
                 var server=worker==_worker ? _server : await worker.Inspect();

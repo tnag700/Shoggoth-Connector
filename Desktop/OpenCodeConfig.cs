@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.AccessControl;
@@ -56,7 +57,7 @@ internal sealed class OpenCodeConfig(string configDirectory,string privateDirect
         // A request may land on any server advertising the same model.
         var models=overview.Servers.SelectMany(s=>s.Models)
             .GroupBy(m=>m.Id,StringComparer.Ordinal)
-            .Select(g=>new PoolModel(g.Key,g.Min(m=>m.Context)))
+            .Select(CommonModel)
             .OrderBy(m=>m.Id,StringComparer.Ordinal).ToArray();
         if (models.Length==0)
             throw new InvalidOperationException("На шлюзе пока нет моделей. Настройки OpenCode сохранены без изменений. Повторите позже.");
@@ -69,6 +70,8 @@ internal sealed class OpenCodeConfig(string configDirectory,string privateDirect
 
         // One entry per owner and model, even if several of their servers offer it.
         var routes=overview.Servers.Where(s=>s.Owner!=null).ToArray();
+        if (routes.Length==0)
+            throw new InvalidOperationException("Сейчас нет моделей с владельцами. Список OpenCode сохранён без изменений.");
         foreach (var server in routes)
         {
             if (server.OpenCodeRoute is not string route ||
@@ -76,18 +79,34 @@ internal sealed class OpenCodeConfig(string configDirectory,string privateDirect
                 !route.StartsWith(server.Owner+"~",StringComparison.Ordinal))
                 throw new InvalidDataException("Шлюз не подтвердил владельца модели. Обновите список.");
         }
-        var pinned=routes.SelectMany(s=>s.Models.Select(m=>new PoolModel(m.Id+"~"+s.OpenCodeRoute,m.Context)))
+        return routes.SelectMany(s=>s.Models.Select(m=>m with {Id=m.Id+"~"+s.OpenCodeRoute}))
             .GroupBy(m=>m.Id,StringComparer.Ordinal)
-            .Select(g=>new PoolModel(g.Key,g.Min(m=>m.Context)))
-            .OrderBy(m=>m.Id,StringComparer.Ordinal);
-        return [..models,..pinned];
+            .Select(CommonModel)
+            .OrderBy(m=>m.Id,StringComparer.Ordinal).ToArray();
     }
 
-    internal static string ModelName(string id,bool withOwners)
+    // Even a pinned owner can have multiple devices serving the same model.
+    private static PoolModel CommonModel(IGrouping<string,PoolModel> group)
     {
-        if (!withOwners) return id;
+        var model=new PoolModel(group.Key,group.Min(m=>m.Context));
+        var rows=group.Select(m=>m.Capabilities).ToArray();
+        if (rows.All(row=>row==null)) return model; // Earlier gateways did not include this field.
+        bool? Common(Func<ModelCapabilities,bool?> flag)
+        {
+            if (rows.Any(row=>row!=null && flag(row)==false)) return false;
+            return rows.All(row=>row!=null && flag(row)==true) ? true : null;
+        }
+        string[] levels=["none","minimal","low","medium","high","xhigh","max"];
+        var efforts=levels.Where(e=>rows.All(row=>row?.ReasoningEfforts?.Contains(e)==true)).ToArray();
+        var output=rows.Select(row=>row?.MaxOutputTokens).Where(n=>n is >0 and <=4194304).Min();
+        return model with {Capabilities=new(Common(c=>c.Vision),Common(c=>c.Tools),Common(c=>c.Reasoning),
+            output,efforts.Length>0 ? efforts : null,Common(c=>c.ParallelToolCalls),Common(c=>c.StructuredOutputs))};
+    }
+
+    internal static string ModelName(string id)
+    {
         var parts=id.Split('~');
-        return parts.Length==3 ? "@"+parts[1]+" · "+parts[0] : id+" · общий пул";
+        return parts.Length==3 ? "@"+parts[1]+" · "+parts[0] : id;
     }
 
     private string ConfigPath()
@@ -108,7 +127,38 @@ internal sealed class OpenCodeConfig(string configDirectory,string privateDirect
         return File.ReadAllBytes(path);
     }
 
-    internal byte[] Configure(byte[]? original,PoolModel[] models,string keyPath)
+    private static Dictionary<string,object> ModelEntry(PoolModel model,bool modern)
+    {
+        var entry=new Dictionary<string,object>();
+        if (modern) entry["modelID"]=model.Id;
+        entry["name"]=ModelName(model.Id);
+        int output=model.Capabilities?.MaxOutputTokens is >0 and <=4194304
+            ? Math.Min(model.Capabilities.MaxOutputTokens.Value,model.Context-1)
+            : Math.Min(8192,model.Context/4);
+        entry["limit"]=new {context=model.Context,output};
+        if (model.Capabilities is not {} caps) return entry;
+        string[] input=caps.Vision==true ? ["text","image"] : ["text"];
+        string[] text=["text"];
+        if (modern)
+        {
+            var features=new Dictionary<string,object> {["input"]=input,["output"]=text};
+            if (caps.Tools is bool tools) features["tools"]=tools;
+            if (caps.Reasoning is bool supported)
+                features["reasoning"]=supported && caps.ReasoningEfforts is {Length:>0} levels
+                    ? new {supported,effort=levels} : new {supported};
+            entry["capabilities"]=features;
+        }
+        else
+        {
+            entry["modalities"]=new {input,output=text};
+            entry["attachment"]=caps.Vision==true;
+            if (caps.Tools is bool tools) entry["tool_call"]=tools;
+            if (caps.Reasoning is bool reasoning) entry["reasoning"]=reasoning;
+        }
+        return entry;
+    }
+
+    internal byte[] Configure(byte[]? original,PoolModel[] models,string keyPath,bool refreshOnly=false)
     {
         if (keyPath.IndexOfAny(['{','}'])>=0) throw new IOException("Путь к ключу OpenCode не должен содержать фигурные скобки.");
         string reference="{file:"+keyPath.Replace('\\','/')+"}";
@@ -131,24 +181,20 @@ internal sealed class OpenCodeConfig(string configDirectory,string privateDirect
             // OpenCode 2 also supports the V1 entry. A fresh profile can be shared by both CLIs.
             string section=modern ? "providers" : "provider";
             var auth=new {baseURL=baseUrl,apiKey=reference};
-            bool withOwners=models.Any(m=>m.Id.Contains('~'));
-            var catalog=models.ToDictionary(m=>m.Id,m=>{
-                // The gateway advertises context size only. Reserve most of it for input and tools.
-                var limit=new {context=m.Context,output=Math.Min(8192,m.Context/4)};
-                string label=ModelName(m.Id,withOwners);
-                return modern ? (object)new {modelID=m.Id,name=label,limit} : new {name=label,limit};
-            });
+            var catalog=models.ToDictionary(m=>m.Id,m=>ModelEntry(m,modern),StringComparer.Ordinal);
             const string name="Киберколхоз";
             object provider=modern
                 ? new {name,package="@opencode/ai/providers/openai-compatible",settings=auth,models=catalog}
                 : new {name,npm="@ai-sdk/openai-compatible",options=auth,models=catalog};
             string value=JsonSerializer.Serialize(provider,Indented);
             var sectionSlot=Locate(json,section);
+            if (refreshOnly && !sectionSlot.Found) return source;
             if (!sectionSlot.Found)
                 return Insert(source,json,sectionSlot,section,"{\n  \""+Provider+"\": "+Indent(value,2)+"\n}",2);
 
             var providers=json[sectionSlot.Start..sectionSlot.End];
             var slot=Locate(providers,Provider);
+            if (refreshOnly && !slot.Found) return source;
             if (!slot.Found) return Insert(source,providers,slot,Provider,value,4);
             var prior=root.GetProperty(section).GetProperty(Provider);
             string options=modern ? "settings" : "options";
@@ -162,13 +208,83 @@ internal sealed class OpenCodeConfig(string configDirectory,string privateDirect
             // Preserve any additional user settings on the provider when refreshing its models.
             var existing=providers[slot.Start..slot.End];
             var modelSlot=Locate(existing,"models");
-            if (!modelSlot.Found) throw new JsonException();
+            if (!modelSlot.Found || prior.GetProperty("models").ValueKind!=JsonValueKind.Object)
+                throw new JsonException();
+            if (refreshOnly)
+                return RefreshEntries(source,existing,modelSlot,prior.GetProperty("models"),catalog);
+            // Legacy gateway: keep a manually configured modality for the same route only.
+            // Carry local modalities only across an exact route match, including its registration ID.
+            foreach (var previous in prior.GetProperty("models").EnumerateObject())
+            {
+                if (catalog.TryGetValue(previous.Name,out var entry) && !entry.ContainsKey("modalities") &&
+                    !entry.ContainsKey("capabilities") && previous.Value.ValueKind==JsonValueKind.Object &&
+                    previous.Value.TryGetProperty("modalities",out var modalities) && modalities.ValueKind==JsonValueKind.Object)
+                    entry["modalities"]=modalities;
+            }
             return Replace(source,existing,modelSlot,Indent(JsonSerializer.Serialize(catalog,Indented),6));
         }
         catch (JsonException)
         {
             throw new InvalidDataException("Проверьте синтаксис и повторяющиеся поля в настройках OpenCode. Файл не изменён.");
         }
+    }
+
+    // Periodic updates never add/remove IDs, change the selected owner, issue a key or rewrite other providers.
+    private static byte[] RefreshEntries(byte[] source,ReadOnlySpan<byte> provider,Slot modelSlot,
+        JsonElement previous,Dictionary<string,Dictionary<string,object>> catalog)
+    {
+        var entries=provider[modelSlot.Start..modelSlot.End];
+        source.AsSpan().Overlaps(entries,out int offset);
+        var edits=new List<(Slot Position,string Value)>();
+        foreach (var item in previous.EnumerateObject())
+        {
+            if (!catalog.TryGetValue(item.Name,out var replacement) ||
+                (!replacement.ContainsKey("modalities") && !replacement.ContainsKey("capabilities"))) continue;
+            // Do not silently overwrite custom model settings, including manually configured variants.
+            if (item.Value.ValueKind!=JsonValueKind.Object || !item.Value.TryGetProperty("name",out var name) ||
+                name.ToString()!=ModelName(item.Name) || item.Value.EnumerateObject().Any(p=>p.Name is not
+                    ("name" or "modelID" or "limit" or "modalities" or "attachment" or "reasoning" or "tool_call" or "capabilities")))
+                continue;
+            var value=Indent(JsonSerializer.Serialize(replacement,Indented),8);
+            if (item.Value.GetRawText()!=value) edits.Add((Locate(entries,item.Name),value));
+        }
+        if (edits.Count==0) return source;
+        using var buffer=new MemoryStream();
+        int from=0;
+        foreach (var (position,value) in edits)
+        {
+            buffer.Write(source,from,offset+position.Start-from);
+            buffer.Write(Encoding.UTF8.GetBytes(value));
+            from=offset+position.End;
+        }
+        buffer.Write(source,from,source.Length-from);
+        return buffer.ToArray();
+    }
+
+    internal async Task<bool> RefreshCapabilities(Account account,bool owners,CancellationToken ct)
+    {
+        if (!account.SignedIn) return false;
+        string login=account.Name;
+        string keyPath=Path.Combine(privateDirectory,"opencode-"+login+".key");
+        if (!File.Exists(keyPath)) return false;
+        string path=ConfigPath();
+        byte[]? original=ReadConfig(path);
+        if (original==null) return false;
+        var overview=await account.Overview(ct,owners);
+        ct.ThrowIfCancellationRequested();
+        if (login!=account.Name || overview.Servers is {Length:0}) return false;
+        overview.Validate();
+        var updated=Configure(original,Catalog(overview,owners),keyPath,refreshOnly:true);
+        if (original.AsSpan().SequenceEqual(updated) || updated.Length>4*1024*1024) return false;
+        string staged=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try
+        {
+            File.WriteAllBytes(staged,updated);
+            if (ConfigPath()!=path || !original.AsSpan().SequenceEqual(ReadConfig(path))) return false;
+            File.Replace(staged,path,path+".cyberkolkhoz.bak");
+            return true;
+        }
+        finally { File.Delete(staged); }
     }
 
     private static bool Listed(JsonElement ids)

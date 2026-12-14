@@ -8,6 +8,7 @@ import { credentials, digest, retireScopedKeys } from './access.mjs';
 import { accounts } from './accounts.mjs';
 import { release } from './downloads.mjs';
 import { security } from './security.mjs';
+import { detectCapabilities } from './capabilities.mjs';
 import { publicDetails } from './metadata.mjs';
 import { chatError, engineField, modelPattern } from './chat.mjs';
 
@@ -147,6 +148,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     if (info.details!==undefined) w.details = publicDetails(info.details);
     else if (w.info?.model !== desc.model || w.info?.protocol !== desc.protocol ||
       JSON.stringify(w.info?.models)!==JSON.stringify(desc.models)) w.details = undefined;
+    w.capabilities = detectCapabilities(desc,w.details,w.chatParts);
     w.info = desc;
     w.seen = Date.now();
     panel.remember(w);
@@ -335,7 +337,11 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
         for (const slot of slots) slot.owner=owners.get(slot.id) ?? null;
       }
       if (!scope && route === '/v1/servers') {
-        const servers = slots.map(slot=>({...slot,details:workers.get(slot.id)?.details ?? {}}));
+        const servers = slots.map(slot=>{
+          const worker=workers.get(slot.id);
+          return {...slot,details:worker.details ?? {},imageTransport:worker.chatParts,
+            capabilitiesByModel:Object.fromEntries(worker.capabilities)};
+        });
         return send(res,200,{servers});
       }
       if (route === '/v1/capacity') return send(res, 200, { models, slots });
@@ -345,7 +351,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
         if (models.length !== 1) fail(409, 'select_one_model');
         const m = models[0];
         // Shoggoth uses total_slots as an admission limit, including requests it can wait on.
-        return send(res,200,{model_alias:m.id, total_slots:m.admission_slots, n_ctx:m.n_ctx,
+        return send(res,200,{model_alias:m.id, capabilities:m.capabilities, total_slots:m.admission_slots, n_ctx:m.n_ctx,
           physical_slots:m.total_slots, free_slots:m.free_slots, phantom_slots:m.phantom_slots,
           free_phantom_slots:m.free_phantom_slots, queued:m.queued});
       }

@@ -211,6 +211,15 @@ internal sealed class Worker : IDisposable
         Log?.Invoke(s);
     }
 
+    // Only the desktop worker owns this pipe. Never force-stop the engine or another connector.
+    internal async Task DrainForUpdate()
+    {
+        if (_process is not {HasExited:false} process) return;
+        try { await process.StandardInput.WriteLineAsync("drain"); }
+        catch (IOException) when (process.HasExited) { return; }
+        await process.WaitForExitAsync();
+    }
+
     public async Task Stop()
     {
         if (!IsRunning) return;

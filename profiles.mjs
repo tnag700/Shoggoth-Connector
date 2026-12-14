@@ -163,7 +163,7 @@ export async function inspect(address, forcedModel, apiKey, mode='auto', previou
   if (!selected.length) return null;
   const model = selected[0];
   const server = ollama ? (cached ? previous.details.server : await request('/api/version').catch(()=>null)) : props;
-  const reported = {...server};
+  const reported = {...server,model_count:list.length};
   // Keep the catalogue and other users' slot contents out of the selected-model report.
   delete reported.models;
   if (Array.isArray(slots)) reported.slots = slots.filter(Boolean).map(({id,n_ctx,is_processing,state,tok_s,generated,ctx_used})=>

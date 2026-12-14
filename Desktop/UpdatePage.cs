@@ -16,12 +16,19 @@ public partial class ConnectorWindow
     private DateTime _nextCheck;
     private CancellationTokenSource? _checking;
     private string? _stagedVersion;
+    private DateTime _restartAfter;
 
     private Worker? UpdateDevice => _workers.FirstOrDefault(w=>w.Registered && (w!=_worker || !_rejected));
 
     private void CheckForUpdatesIfDue()
     {
-        if (_checking!=null || !Primary.Options.ChecksEnabled || DateTime.UtcNow<_nextCheck) return;
+        if (_checking!=null || !Primary.Options.ChecksEnabled) return;
+        if (_stagedVersion!=null && DateTime.UtcNow>=_restartAfter && CanRestartInBackground())
+        {
+            _=RestartConnector(automatic:true);
+            return;
+        }
+        if (DateTime.UtcNow<_nextCheck) return;
         if (_account.HasSession || UpdateDevice!=null) _=CheckUpdates();
     }
 
@@ -29,6 +36,7 @@ public partial class ConnectorWindow
     {
         _nextCheck=DateTime.MinValue;
         _checking?.Cancel();
+        if (_stagedVersion!=null) ShowReadyUpdate();
     }
 
     private async void CheckClick(object sender,RoutedEventArgs e) => await CheckUpdates();
@@ -39,7 +47,7 @@ public partial class ConnectorWindow
         if (_checking!=null || _preview || _exiting) return;
         using var check=CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
         _checking=check;
-        CheckUpdate.IsEnabled=DownloadUpdate.IsEnabled=false;
+        RestartUpdate.IsEnabled=CheckUpdate.IsEnabled=DownloadUpdate.IsEnabled=false;
         UpdateStatus.Text="Проверяем обновления…";
         string? available=null;
         try
@@ -71,7 +79,7 @@ public partial class ConnectorWindow
                     UpdateStatus.Text=$"Доступна версия {available} · {release.Size/1048576d:N1} МБ.";
                     return;
                 }
-                if (!downloadNow && _state is { Busy:true } or { InFlight:true })
+                if (!downloadNow && _state is ({ Busy:true } or { InFlight:true }))
                 {
                     UpdateStatus.Text=$"Версия {available} доступна. Загрузим после завершения генерации.";
                     _nextCheck=DateTime.UtcNow.AddMinutes(1);
@@ -79,9 +87,10 @@ public partial class ConnectorWindow
                 }
                 await DownloadRelease(http,release,check.Token);
                 _stagedVersion=release.Version;
+                _restartAfter=DateTime.UtcNow.AddMinutes(1);
                 available=null;
             }
-            UpdateStatus.Text=$"Версия {_stagedVersion} готова. Установится при следующем запуске.";
+            ShowReadyUpdate();
         }
         catch (OperationCanceledException) when (check.IsCancellationRequested)
         {
@@ -97,8 +106,94 @@ public partial class ConnectorWindow
         {
             _checking=null;
             DownloadUpdate.Visibility=VisibleIf(available!=null);
-            CheckUpdate.IsEnabled=DownloadUpdate.IsEnabled=true;
+            RestartUpdate.IsEnabled=CheckUpdate.IsEnabled=DownloadUpdate.IsEnabled=true;
             if (!_exiting) Log(UpdateStatus.Text);
+        }
+    }
+
+    private void ShowReadyUpdate()
+    {
+        RestartUpdate.Content="Перезапустить и обновить";
+        var options=Primary.Options;
+        string action=_account.TemporarySession ? "После перезапуска потребуется войти заново." :
+            options.ChecksEnabled && options.AutoUpdate
+                ? "Перезапустите сейчас или оставьте коннектор в фоне. Дождёмся текущих ответов."
+                : "Перезапустите коннектор для установки.";
+        UpdateStatus.Text=$"Версия {_stagedVersion} проверена. {action}";
+    }
+
+    private bool UnsavedOptions()
+    {
+        var current=Primary.Options;
+        return AppPage.Visibility==Visibility.Visible &&
+            (current.Theme!=_theme || current.LaunchAtLogin!=LoginStart.IsChecked ||
+             current.StartHidden!=HiddenStart.IsChecked || current.HideOnClose!=CloseToTray.IsChecked ||
+             current.AutoUpdate!=AutoUpdate.IsChecked || current.ChecksEnabled!=CheckForUpdates.IsChecked);
+    }
+
+    private bool CanRestartInBackground()
+    {
+        // IsVisible also goes false when the window is hidden. Retain drafts in the tray.
+        bool editing=SettingsPage.Visibility==Visibility.Visible || AccountPage.Visibility==Visibility.Visible ||
+            _queuedInvite!=null || UnsavedOptions();
+        return Updates.CanRestartAutomatically(Primary.Options,editing,_account.TemporarySession,IsActive && IsVisible);
+    }
+
+    private async void RestartUpdateClick(object sender,RoutedEventArgs e)
+    {
+        if (UnsavedOptions())
+        {
+            UpdateStatus.Text="Сначала сохраните изменения в настройках.";
+            return;
+        }
+        await RestartConnector(automatic:false);
+    }
+
+    private async Task RestartConnector(bool automatic)
+    {
+        if (_checking!=null || _preview || _exiting || _executing) return;
+        _exiting=true;
+        _timer.Stop();
+        try
+        {
+            await Task.WhenAll(_refresh,_openCodeRefresh);
+            var next=await Task.Run(Updates.NextExecutable);
+            if (next==null && _stagedVersion!=null) throw new InvalidDataException();
+            if (automatic && !CanRestartInBackground()) return;
+            var executable=next ?? Environment.ProcessPath ?? throw new IOException();
+            var start=new ProcessStartInfo(executable) { WorkingDirectory=Path.GetDirectoryName(executable)!,UseShellExecute=false };
+            start.ArgumentList.Add("--restart");
+            var connected=_workers.Where(w=>w.IsRunning).ToArray();
+            foreach (var worker in connected) start.ArgumentList.Add("--resume="+worker.Profile);
+
+            UpdateStatus.Text="Завершаем текущие ответы перед перезапуском…";
+            IsEnabled=false;
+            _poolRequest?.Cancel();
+            // The normal Quit path can kill a slow worker. An update must always wait for the full response.
+            await Task.WhenAll(connected.Select(worker=>worker.DrainForUpdate()));
+            if (!IsVisible || WindowState==WindowState.Minimized) start.ArgumentList.Add("--tray");
+            RestartAfterClose=start;
+            _shutdown.Cancel();
+            _canClose=true;
+            Close();
+        }
+        catch (Exception)
+        {
+            _restartAfter=DateTime.UtcNow.AddMinutes(30);
+            _stagedVersion=null;
+            RestartUpdate.Content="Перезапустить коннектор";
+            UpdateStatus.Text="Не удалось подготовить перезапуск. Проверьте обновления ещё раз.";
+            _nextCheck=_restartAfter;
+            Log(UpdateStatus.Text);
+        }
+        finally
+        {
+            if (!_canClose)
+            {
+                IsEnabled=true;
+                _exiting=false;
+                _timer.Start();
+            }
         }
     }
 

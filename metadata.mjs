@@ -12,7 +12,7 @@ const allowed = new Set((
   'temperature top_k top_p min_p typical_p seed n_predict repeat_penalty repeat_last_n presence_penalty '+
   'frequency_penalty dry_multiplier dry_base dry_allowed_length dry_penalty_last_n mirostat mirostat_tau '+
   'mirostat_eta dynatemp_range dynatemp_exponent samplers reasoning_budget reasoning_format reasoning_effort '+
-  'stream supports_tools supports_thinking supports_vision supports_embeddings supports_completion '+
+  'stream model_count supports_reasoning supports_structured_outputs supports_tools supports_thinking supports_vision supports_embeddings supports_completion '+
   'tools tool_use tool_choice parallel_tool_calls thinking vision completion chat supported enabled '+
   'citations code_execution structured_outputs image_input pdf_input adaptive effort low medium high '+
   'model_info details meta default_generation_settings generation_settings basalt server models running '+

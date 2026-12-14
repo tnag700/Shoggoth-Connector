@@ -33,7 +33,9 @@ public partial class ConnectorWindow : Window
     private readonly bool _preview;
     private readonly Drawing.Icon _icon;
 
-    internal ConnectorWindow(bool preview,bool tray,Invitation? invitation=null)
+    internal ProcessStartInfo? RestartAfterClose { get; private set; }
+
+    internal ConnectorWindow(bool preview,bool tray,Invitation? invitation=null,string[]? resume=null)
     {
         InitializeComponent();
         _copyFeedback.Tick+=(_,_)=>ResetCopyFeedback();
@@ -67,7 +69,8 @@ public partial class ConnectorWindow : Window
         SwitchPage(invitation!=null || (NeedsLogin && !preview) ? AccountPage :
             hasDevice || preview ? Overview : GatewayPage);
         Loaded+=async (_,_)=>{
-            if (!preview && invitation==null && (tray || Primary.Options.StartHidden) && _workers.Any(w=>w.Registered)) Hide();
+            if (!preview && invitation==null && (resume!=null ? tray :
+                (tray || Primary.Options.StartHidden) && _workers.Any(w=>w.Registered))) Hide();
             _=ProbeGateway();
             await Execute(async ()=>{
                 if (!preview && _account.HasSession)
@@ -81,7 +84,7 @@ public partial class ConnectorWindow : Window
                     try { await Inspect(); }
                     catch (Exception ex) { Notify(ex.Message); }
                 }
-                await ResumeConnections();
+                await ResumeConnections(resume);
                 await Poll();
             });
             if (preview)
@@ -124,6 +127,13 @@ public partial class ConnectorWindow : Window
                 await Task.Delay(180);
                 Capture("update-progress");
                 DownloadDetails.Visibility=Visibility.Collapsed;
+                _stagedVersion="1.11.1";
+                ShowReadyUpdate();
+                UpdatesCard.BringIntoView();
+                await Task.Delay(180);
+                Capture("update-ready");
+                _stagedVersion=null;
+                RestartUpdate.Content="Перезапустить коннектор";
                 UpdateStatus.Text="Проверка ещё не выполнялась.";
                 ThemeDark.IsChecked=true;
                 await Task.Delay(180);
@@ -145,6 +155,9 @@ public partial class ConnectorWindow : Window
             if (EfficiencyPage.IsVisible && !_executing && DateTime.UtcNow>=_nextRating) RefreshRating();
             if(!_executing && !_exiting && _refresh.IsCompleted) _refresh=RefreshState();
             if (!_executing && !_exiting) CheckForUpdatesIfDue();
+            if (!_executing && !_exiting && !_preview && _account.SignedIn &&
+                _openCodeRefresh.IsCompleted && DateTime.UtcNow>=_nextOpenCodeRefresh)
+                _openCodeRefresh=RefreshOpenCodeCapabilities();
         };
         StateChanged+=(_,_)=>{ if(WindowState==WindowState.Minimized) Hide(); };
         Closing+=ClosingWindow;

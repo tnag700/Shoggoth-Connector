@@ -7,6 +7,26 @@ namespace ShoggothConnector;
 
 public partial class ConnectorWindow
 {
+    private DateTime _nextOpenCodeRefresh;
+    private System.Threading.Tasks.Task _openCodeRefresh=System.Threading.Tasks.Task.CompletedTask;
+
+    private async System.Threading.Tasks.Task RefreshOpenCodeCapabilities()
+    {
+        _nextOpenCodeRefresh=DateTime.UtcNow.AddMinutes(1);
+        try
+        {
+            bool changed=await OpenCodeConfig.ForUser().RefreshCapabilities(_account,Primary.Options.OpenCodeOwners,_shutdown.Token);
+            if (changed && !_executing)
+                OpenCodeStatus.Text="Возможности подключённых моделей обновлены. Перезапустите OpenCode.";
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception)
+        {
+            if (!_executing && OpenCodePage.IsVisible)
+                OpenCodeStatus.Text="Не удалось обновить возможности автоматически. Повторим через минуту.";
+        }
+    }
+
     private bool _returnToOpenCode;
     private bool? _openCodeSignedIn;
 
@@ -58,11 +78,11 @@ public partial class ConnectorWindow
                 bool includeOwners=OpenCodeOwners.IsChecked==true;
                 var models=await OpenCodeConfig.ForUser().Connect(_account,_shutdown.Token,includeOwners);
                 OpenCodeConnect.Content="Обновить модели и ключ";
-                int pinned=models.Count(m=>m.Id.Contains('~'));
-                int owners=models.Where(m=>m.Id.Contains('~')).Select(m=>m.Id.Split('~')[1]).Distinct().Count();
-                string details=includeOwners ? $"  ·  Владельцев — {owners}  ·  Персональных вариантов — {pinned}" : "";
-                OpenCodeStatus.Text=$"Готово  ·  Моделей в пуле — {models.Length-pinned}"+details+". Перезапустите OpenCode.";
-                OpenCodeModels.Text=string.Join("\n",models.Take(6).Select(m=>OpenCodeConfig.ModelName(m.Id,pinned>0)+"  ·  "+m.ContextLabel));
+                string summary=includeOwners
+                    ? $"Моделей с ником — {models.Length}  ·  Владельцев — {models.Select(m=>m.Id.Split('~')[1]).Distinct().Count()}"
+                    : $"Моделей общего пула — {models.Length}";
+                OpenCodeStatus.Text=$"Готово  ·  {summary}. Перезапустите OpenCode.";
+                OpenCodeModels.Text=string.Join("\n",models.Take(6).Select(m=>OpenCodeConfig.ModelName(m.Id)+"  ·  "+m.ContextLabel));
                 if (models.Length>6) OpenCodeModels.Text+="\nЕщё "+(models.Length-6)+" в списке OpenCode";
                 if (includeOwners!=Primary.Options.OpenCodeOwners)
                 {

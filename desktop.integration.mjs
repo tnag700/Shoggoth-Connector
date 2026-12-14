@@ -19,6 +19,8 @@ async function chat(req,res) {
   for await (const chunk of req) text+=chunk;
   const body=JSON.parse(text);
   if (!body.stream || body.model!=='model-0') return res.writeHead(400).end();
+  const image=body.messages.some(m=>m.role==='user' && Array.isArray(m.content) &&
+    m.content.some(p=>p.type==='image_url' && p.image_url?.url?.startsWith('data:image/png;base64,')));
   const result=body.messages.find(m=>m.role==='tool');
   const read=body.tools?.find(t=>t.function?.name==='read');
   // OpenCode 1 requires filePath, OpenCode 2 requires path.
@@ -26,7 +28,7 @@ async function chat(req,res) {
   const call=read && !result;
   const delta=call ? {role:'assistant',tool_calls:[{index:0,id:'call_demo',type:'function',
     function:{name:'read',arguments:JSON.stringify({[pathField]:join(root,'профиль OpenCode','project','fixture.txt')})}}]} :
-    {role:'assistant',content:JSON.stringify(result?.content ?? '').includes('LOCAL_FIXTURE_82931') ? 'TOOL_ROUNDTRIP_OK' : 'Fixture'};
+    {role:'assistant',content:image && JSON.stringify(result?.content ?? '').includes('LOCAL_FIXTURE_82931') ? 'TOOL_ROUNDTRIP_OK' : 'Fixture'};
   res.writeHead(200,{'Content-Type':'text/event-stream'});
   const chunk=(delta,finish_reason)=>'data: '+JSON.stringify({id:'chatcmpl-demo',model:body.model,
     object:'chat.completion.chunk',created:Math.floor(Date.now()/1000),choices:[{index:0,delta,finish_reason}]})+'\n\n';
@@ -61,7 +63,9 @@ try {
       if (clients.length && i===0 && req.method==='POST' && req.url==='/v1/chat/completions') return chat(req,res);
       if (req.method!=='GET') unexpectedRequests.push([req.method,req.url]);
       if(req.url!=='/v1/models') return res.writeHead(404).end();
-      res.end(JSON.stringify({data:[{id:'model-'+i,context_length:32768,owned_by:i===0?'basalt':'llamacpp'}]}));
+      res.end(JSON.stringify({data:[{id:'model-'+i,context_length:32768,owned_by:i===0?'basalt':'llamacpp',
+        architecture:{input_modalities:i===0?['text','image']:['text']},supports_tools:true,
+        reasoning:{supported_efforts:['medium','high']},max_output_tokens:4096}]}));
     })));
   }
   await run(['build','DesktopTests/DesktopTests.csproj','-c','Release','-o',bin,'-v','quiet']);

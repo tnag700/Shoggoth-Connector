@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Security.Principal;
 using System.Text;
+using System.Text.Json;
 using ShoggothConnector;
 
 internal static class OpenCodeTests
@@ -32,6 +33,15 @@ internal static class OpenCodeTests
             new("aaaabbbbcccc",null,"Basalt","",[new("team/Qwen:4",32768)],true,0,null),
             new("111122223333",null,"Strata","",[new("team/Qwen:4",8192)],false,1,null)
         ],[]);
+        var rich=new ModelCapabilities(Vision:true,Tools:true,Reasoning:true,MaxOutputTokens:1024,ReasoningEfforts:["medium","high"]);
+        var plain=new ModelCapabilities(Vision:false,Tools:true);
+        var mixedPool=overview with { Servers=[
+            overview.Servers[0] with { Models=[new("same",8192,Capabilities:rich)] },
+            overview.Servers[1] with { Models=[new("same",8192,Capabilities:plain)] }
+        ]};
+        var common=OpenCodeConfig.Catalog(mixedPool).Single().Capabilities!;
+        Check(common.Vision==false && common.Tools==true && common.Reasoning==null &&
+            common.ReasoningEfforts==null && common.MaxOutputTokens==1024,"возможности общего пула");
         var grouped=OpenCodeConfig.Catalog(overview);
         Check(grouped.Length==1 && grouped[0].Context==8192,"контекст общего пула");
         MustReject(()=>OpenCodeConfig.Catalog(overview,true));
@@ -42,8 +52,9 @@ internal static class OpenCodeTests
             overview.Servers[1]
         ]};
         var expanded=OpenCodeConfig.Catalog(owned,true);
-        Check(expanded.Length==3 && expanded[0].Context==8192 && expanded[1].Context==16384 && expanded[2].Context==8192,
-            "общий минимум и независимые контексты двух исполнителей");
+        Check(expanded.Length==2 && expanded[0].Context==16384 && expanded[1].Context==8192 &&
+            expanded.All(m=>m.Id.Contains('~')),"только владельцы, один вариант на ник и модель");
+        MustReject(()=>OpenCodeConfig.Catalog(overview with {OpenCodeOwners=true},true));
         MustReject(()=>OpenCodeConfig.Catalog(owned with {Servers=[owned.Servers[0] with {Owner="fake"}]},true));
         MustReject(()=>OpenCodeConfig.Catalog(owned with {Servers=[owned.Servers[0] with {OpenCodeRoute="{file:key}"}]},true));
         MustReject(()=>OpenCodeConfig.Catalog(new GatewayOverview([],[])));
@@ -67,6 +78,33 @@ internal static class OpenCodeTests
             var ownerConfig=target.Configure(saved,expanded,keyPath);
             Check(Encoding.UTF8.GetString(ownerConfig).Contains("@alice · team/Qwen:4"),"подпись владельца");
             Check(target.Configure(ownerConfig,grouped,keyPath).SequenceEqual(saved),"выключение режима владельцев");
+            // Simulate a 1.10.0 profile containing both forms and a local vision setting.
+            var mixed=target.Configure(saved,[..grouped,..expanded],keyPath);
+            const string vision="\"modalities\":{\"input\":[\"text\",\"image\"],\"output\":[\"text\"]},";
+            string mixedJson=Encoding.UTF8.GetString(mixed).Replace("\"name\": \"@alice",vision+"\"name\": \"@alice");
+            var refreshed=target.Configure(Encoding.UTF8.GetBytes(mixedJson),expanded,keyPath);
+            using var doc=JsonDocument.Parse(refreshed.AsMemory(Encoding.UTF8.Preamble.Length),
+                new JsonDocumentOptions { CommentHandling=JsonCommentHandling.Skip,AllowTrailingCommas=true });
+            var entries=doc.RootElement.GetProperty(section).GetProperty("cyberkolkhoz").GetProperty("models");
+            Check(entries.EnumerateObject().Count()==2 && !entries.TryGetProperty(grouped[0].Id,out _),
+                "при обновлении осталась модель без ника");
+            Check(entries.GetProperty(expanded[0].Id).GetProperty("modalities").GetProperty("input")[1].GetString()=="image" &&
+                !entries.GetProperty(expanded[1].Id).TryGetProperty("modalities",out _),"зрение относится только к своему маршруту");
+            Check(target.Configure(refreshed,expanded,keyPath).SequenceEqual(refreshed),"повторное обновление списка владельцев");
+            var visionModel=expanded[0] with {Capabilities=rich};
+            var active=target.Configure(refreshed,[visionModel],keyPath,refreshOnly:true);
+            Check(active.SequenceEqual(target.Configure(active,[visionModel],keyPath,refreshOnly:true)),"повторная синхронизация");
+            Check(target.Configure(original,[visionModel],keyPath,refreshOnly:true).SequenceEqual(original),"создан чужой провайдер");
+            using var auto=JsonDocument.Parse(active.AsMemory(Encoding.UTF8.Preamble.Length),
+                new JsonDocumentOptions { CommentHandling=JsonCommentHandling.Skip,AllowTrailingCommas=true });
+            var after=auto.RootElement.GetProperty(section).GetProperty("cyberkolkhoz").GetProperty("models");
+            var entry=after.GetProperty(visionModel.Id);
+            var features=entry.GetProperty(modern ? "capabilities" : "modalities");
+            Check(features.GetProperty("input")[1].GetString()=="image" &&
+                entry.GetProperty("limit").GetProperty("output").GetInt32()==1024,"автоматическое зрение и лимит");
+            Check(after.EnumerateObject().Count()==2 && after.TryGetProperty(expanded[1].Id,out _),"потерян офлайн-маршрут");
+            var reduced=target.Configure(active,[visionModel with {Capabilities=plain}],keyPath,refreshOnly:true);
+            Check(!Encoding.UTF8.GetString(reduced).Contains("\"image\""),"устаревшее зрение осталось в профиле");
             var changed=target.Configure(saved,[new("model-0",16384)],keyPath);
             Check(!Encoding.UTF8.GetString(changed).Contains("team/Qwen:4"),"устаревшая модель");
             MustReject(()=>target.Configure(saved,grouped,keyPath+".other"));
@@ -80,6 +118,9 @@ internal static class OpenCodeTests
         Directory.Delete(keyPath);
         var models=await target.Connect(account,default);
         Check(models.Length==2 && File.Exists(jsonc),"каталог шлюза");
+        Check(models.Single(m=>m.Id=="model-0").Capabilities is {Vision:true,Tools:true,Reasoning:true},
+            "не дошли сведения о модели");
+        Check(!await target.RefreshCapabilities(account,false,default),"первое обновление изменило готовый каталог");
         string key=await account.GetHarnessKey();
         string settings=File.ReadAllText(jsonc);
         Check(File.ReadAllText(keyPath)==key && !settings.Contains(key),"секрет в JSON");
@@ -106,20 +147,23 @@ internal static class OpenCodeTests
             {
                 if (native) File.WriteAllText(jsonc,"// настройки OpenCode 2\n{\"providers\":{},}");
                 else File.Delete(jsonc);
-                var catalog=await target.Connect(account,default,true);
-                string pinned=catalog.Single(m=>m.Id.StartsWith("model-0~contributor~")).Id;
-                string listing=modern ? await RunCli(executable,home,"models","--standalone")
-                    : await RunCli(executable,home,"models","cyberkolkhoz");
-                Check(listing.Contains("cyberkolkhoz/model-0") && listing.Contains("cyberkolkhoz/model-1"),"список CLI");
-                Check(listing.Contains("cyberkolkhoz/"+pinned),"нет модели с владельцем");
-                foreach (string model in new[]{"model-0",pinned})
+                foreach (bool owners in new[]{false,true})
                 {
+                    var catalog=await target.Connect(account,default,owners);
+                    string model=owners ? catalog.Single(m=>m.Id.StartsWith("model-0~contributor~")).Id : "model-0";
+                    string listing=modern ? await RunCli(executable,home,"models","--standalone")
+                        : await RunCli(executable,home,"models","cyberkolkhoz");
+                    var entries=listing.Split(['\r','\n'],StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)
+                        .Where(line=>line.StartsWith("cyberkolkhoz/",StringComparison.Ordinal)).ToArray();
+                    Check(entries.Contains("cyberkolkhoz/"+model) && entries.All(id=>id.Contains('~')==owners),
+                        "CLI смешивает варианты с никами и общий пул");
                     var run=new List<string>{"run","-m","cyberkolkhoz/"+model,"Read fixture.txt using read."};
+                    run.AddRange(["--file","fixture.png"]);
                     if (modern) run.Insert(1,"--standalone");
                     string response=await RunCli(executable,home,run.ToArray());
                     Check(response.Contains("TOOL_ROUNDTRIP_OK"),"нет ответа после вызова инструмента");
                 }
-                Console.WriteLine($"OpenCode {version} ({(native ? "providers" : "provider")}) -> pool + owner -> gateway -> worker -> SSE + read + final OK");
+                Console.WriteLine($"OpenCode {version} ({(native ? "providers" : "provider")}) -> pool then owners-only -> gateway -> worker -> SSE + read + final OK");
             }
         }
     }
@@ -128,6 +172,8 @@ internal static class OpenCodeTests
     {
         string project=Directory.CreateDirectory(Path.Combine(home,"project")).FullName;
         File.WriteAllText(Path.Combine(project,"fixture.txt"),"LOCAL_FIXTURE_82931");
+        File.WriteAllBytes(Path.Combine(project,"fixture.png"),Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="));
         var start=new ProcessStartInfo(executable) {
             WorkingDirectory=project,UseShellExecute=false,CreateNoWindow=true,
             RedirectStandardInput=true,RedirectStandardError=true,RedirectStandardOutput=true

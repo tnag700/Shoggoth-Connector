@@ -29,6 +29,7 @@ internal sealed class Account : IDisposable
     public bool SignedIn => Name.Length!=0;
     internal string UpdateKey => _token;
     public bool HasSession => _token.Length>0;
+    internal bool TemporarySession => HasSession && !File.Exists(Path.Combine(_directory,"account.dpapi"));
     public bool HasHarnessKey { get; private set; }
 
     public Account(string? directory=null,HttpMessageHandler? handler=null)

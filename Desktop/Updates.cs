@@ -118,6 +118,12 @@ internal static class Updates
         if (Authenticate(m)<=Current) throw new InvalidDataException("Версия уже установлена.");
         Directory.CreateDirectory(Folder);
         var path=Path.Combine(Folder,m.Sha256+".zip");
+        if (File.Exists(path))
+        {
+            // Recover from a damaged cache rather than retrying the same corrupt file forever.
+            try { await Task.Run(()=>{using var valid=OpenVerified(path,m);},ct); }
+            catch (InvalidDataException) { File.Delete(path); }
+        }
         if(!File.Exists(path))
         {
             using var response=await http.GetAsync(Endpoint+"/zip",HttpCompletionOption.ResponseHeadersRead,ct);
@@ -144,7 +150,10 @@ internal static class Updates
         File.Move(Latest+".new",Latest,true);
     }
 
-    // Never interrupt an active generation. Hand over on the next launch.
+    // A verified update is used both on ordinary startup and on the restart requested by the UI.
+    internal static bool CanRestartAutomatically(Settings options,bool editing,bool temporarySession,bool active) =>
+        options.ChecksEnabled && options.AutoUpdate && !editing && !temporarySession && !active;
+
     internal static string? NextExecutable()
     {
         if(!File.Exists(Latest)) return null;

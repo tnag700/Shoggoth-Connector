@@ -327,6 +327,55 @@ test('Приглашение видно один раз, отзыв ключа �
   assert.equal((await call('/worker/poll',gpu,queuedInfo)).status,401);
 });
 
+test('Обновление дожидается полного SSE-ответа и отключает освободившийся слот', async t=>{
+  const {base,gpu,api,call,slots}=await setup(t);
+  let drain=false,finish;
+  const release=new Promise(resolve=>{finish=resolve;});
+  const origin=await listen(t,createServer(async(req,res)=>{
+    req.resume();
+    res.writeHead(200,{'content-type':'text/event-stream'});
+    res.write('data: first\n\n');
+    await release;
+    res.end('data: last\n\ndata: [DONE]\n\n');
+  }));
+  const stop=new AbortController();
+  const worker=connect({base,key:gpu,local:{...info,origin,headers:{}},signal:stop.signal,
+    draining:()=>drain,log:()=>{}});
+  try {
+    await until(async()=> (await slots()).length===1);
+    const response=await call('/v1/chat/completions',api,{...chat,stream:true});
+    const result=response.text();
+    drain=true;
+    await sleep(100);
+    assert.equal((await slots())[0].available,false);
+    finish();
+    assert.equal(await result,'data: first\n\ndata: last\n\ndata: [DONE]\n\n');
+    await until(async()=> (await slots()).length===0);
+  } finally { finish(); stop.abort(); await worker; }
+});
+
+test('Запрос из открытого poll при перезапуске отрабатывает ровно один раз', async t=>{
+  const {base,gpu,api,call,slots}=await setup(t,{hold:1500});
+  let drain=false,requests=0;
+  const origin=await listen(t,createServer((req,res)=>{
+    req.resume();
+    requests++;
+    res.writeHead(200,{'content-type':'application/json'});
+    res.end('{"choices":[]}');
+  }));
+  const stop=new AbortController();
+  const worker=connect({base,key:gpu,local:{...info,origin,headers:{}},signal:stop.signal,
+    draining:()=>drain,log:()=>{}});
+  try {
+    await until(async()=> (await slots()).length===1);
+    drain=true;
+    const response=await call('/v1/chat/completions',api,chat);
+    assert.deepEqual(await response.json(),{choices:[]});
+    await until(async()=> (await slots()).length===0);
+    assert.equal(requests,1);
+  } finally { stop.abort(); await worker; }
+});
+
 test('Коннектор передаёт поток, вызовы инструментов и завершение, ключи разделены', async t => {
   const {base,gpu,api,call,slots}=await setup(t);
   let forwarded;
@@ -364,7 +413,8 @@ test('Готовый сервер без NVIDIA. Выбор нескольких
     assert.equal(req.headers.authorization,'Bearer engine-only');
     res.setHeader('content-type','application/json');
     if(req.url==='/llm/v1/models') return res.end(JSON.stringify({data:[
-      {id:'a',context_length:8192},{id:'org/b',max_model_len:16384},{id:'a'},{id:'private'},{id:42}
+      {id:'a',context_length:8192,input_modalities:['text']},
+      {id:'org/b',max_model_len:16384,architecture:{input_modalities:['text','image']},supports_tools:true},{id:'a'},{id:'private'},{id:42}
     ]}));
     if(req.url==='/llm/v1/chat/completions'){
       let body='';
@@ -397,6 +447,11 @@ test('Готовый сервер без NVIDIA. Выбор нескольких
     const {servers}=await (await call('/v1/servers')).json();
     assert.equal(servers[0].protocol,'openai');
     assert.equal(servers[0].details.models[1].max_model_len,16384);
+    assert.deepEqual(capacity.models.map(m=>m.capabilities),[{vision:false},{vision:true,tools:true}]);
+    assert.deepEqual(servers[0].capabilitiesByModel['org/b'],capacity.models[1].capabilities);
+    assert.equal(servers[0].imageTransport,true);
+    const scopedModels=await (await call('/'+capacity.models[1].path+'/models')).json();
+    assert.deepEqual(scopedModels.data.map(m=>m.capabilities),[{vision:true,tools:true}]);
     assert.equal((await call('/v1/servers',gpu)).status,401);
     assert.ok(!JSON.stringify(servers).includes('private'));
     assert.equal((await (await call('/admin/state',admin)).json()).devices[0].info.description,local.description);

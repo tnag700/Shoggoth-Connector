@@ -463,7 +463,7 @@
                 ToolTip="Проверять версию через шлюз после входа или запуска и затем каждые 12 часов. Проверка работает и в трее.">Проверять обновления</CheckBox>
         <TextBlock Style="{StaticResource Hint}" Margin="20,0,0,4">Когда выйдет новая версия, Windows покажет уведомление.</TextBlock>
         <CheckBox x:Name="AutoUpdate" IsEnabled="{Binding IsChecked, ElementName=CheckForUpdates}" Margin="20,4,0,5"
-                ToolTip="Если снять флажок, вы получите уведомление и сможете скачать обновление вручную. Установка при следующем запуске.">Загружать автоматически</CheckBox>
+                ToolTip="После проверки подписи коннектор перезапустится в фоне. Текущие генерации завершатся. Если отключить, пакет можно скачать вручную.">Обновлять автоматически</CheckBox>
         <TextBlock Style="{StaticResource Hint}" Name="UpdateStatus" AutomationProperties.LiveSetting="Polite">Проверка ещё не выполнялась.</TextBlock>
         <StackPanel x:Name="DownloadDetails" Visibility="Collapsed" Margin="0,8,0,0">
          <ProgressBar x:Name="DownloadBar" Height="7" Foreground="{DynamicResource Accent}" Maximum="100"
@@ -477,8 +477,10 @@
          <Button x:Name="CheckUpdate" Padding="12,7" ToolTip="Сверить версию со шлюзом. Ручная проверка доступна и при отключённой фоновой проверке."
                  Click="CheckClick">Проверить сейчас</Button>
          <Button Name="DownloadUpdate" Style="{StaticResource Primary}" Margin="8,0,0,0" Padding="12,7" Visibility="Collapsed"
-                 ToolTip="Скачать подписанный пакет. Обновление установится после полного выхода из коннектора и повторного запуска."
+                 ToolTip="Скачать и проверить подписанный пакет. Затем нажмите «Перезапустить и обновить»."
                  Click="DownloadUpdateClick">Загрузить обновление</Button>
+         <Button x:Name="RestartUpdate" Margin="8,0,0,0" Padding="12,7" Click="RestartUpdateClick"
+                 ToolTip="Перезапустить только коннектор. Дождёмся текущих ответов и восстановим подключения.">Перезапустить коннектор</Button>
         </WrapPanel>
       </StackPanel></Border>
      </StackPanel>
@@ -666,13 +668,13 @@
      <StackPanel x:Name="OpenCodePage" Visibility="Collapsed">
       <Border Style="{StaticResource Card}"><StackPanel>
        <TextBlock Style="{StaticResource Label}">Киберколхоз  ·  OpenCode 1.x и 2.x</TextBlock>
-       <TextBlock Style="{StaticResource Hint}">Добавим провайдера и модели шлюза в настройки OpenCode на этом ПК. Текущая модель и другие провайдеры сохранятся.</TextBlock>
+       <TextBlock Style="{StaticResource Hint}">Добавим провайдера и модели шлюза в настройки OpenCode на этом ПК. Настройки других провайдеров сохранятся.</TextBlock>
        <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0">Личный ключ Shoggoth будет храниться в отдельном файле вашего профиля Windows. Запросы и переданный код увидит участник, который их обработает.</TextBlock>
        <CheckBox Name="OpenCodeOwners" Margin="0,16,0,0" FontWeight="SemiBold"
                  ToolTip="Снимите флажок и обновите список, чтобы оставить только общий пул.">
-        Добавить модели по владельцам
+        Показывать только модели с никами владельцев
        </CheckBox>
-       <TextBlock Style="{StaticResource Hint}" Margin="20,4,0,0">Общий пул останется. У каждой доступной модели появятся варианты с никами участников. Запрос к @нику останется у него даже в очереди. Если все его серверы отключены, выберите общий пул.</TextBlock>
+       <TextBlock Style="{StaticResource Hint}" Margin="20,4,0,0">С флажком в списке останутся только варианты с @ником. Без флажка шлюз сам выберет исполнителя из общего пула. После смены режима обновите список и выберите модель в OpenCode.</TextBlock>
        <Button Name="OpenCodeConnect" Style="{StaticResource Primary}" HorizontalAlignment="Left" Margin="0,16,0,0"
                ToolTip="Получить список моделей и указать адрес шлюза и ссылку на ключ в глобальном файле настроек OpenCode. Повторное нажатие обновит список."
                Click="OpenCodeConnectClick">Подключить Киберколхоз к OpenCode</Button>

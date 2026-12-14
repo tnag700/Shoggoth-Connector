@@ -133,17 +133,20 @@ async function generate(base, key, local, job, signal) {
   if (status !== 200 || !result.ok) throw Error('Движок HTTP ' + status + ', шлюз HTTP ' + result.status);
 }
 
-export async function connect({ base, key, local, signal, log = console.log, health }) {
+export async function connect({ base, key, local, signal, log = console.log, health, draining = () => false }) {
   let lastDetails, refreshDetailsAt = 0;
   let running, retry = 1000, online = false;
   try {
-    while (!signal.aborted) {
+    // Finish a job even if it arrived from an outstanding long poll during restart.
+    // Heartbeats and cancellation remain active until its result reaches the gateway.
+    while (!signal.aborted && (running || !draining())) {
       try {
         if (!running && health && !await health()) {
           if (online) await exchange(base, '/worker/leave', key, {}, signal);
           online = false;
           throw Error('Локальная модель недоступна');
         }
+        if (!running && draining()) break;
         const current = running;
         const details = JSON.stringify(local.details);
         const publish = !online || details!==lastDetails || Date.now() >= refreshDetailsAt;
@@ -336,7 +339,12 @@ async function main() {
     };
     const state = await exchange(gatewayUrl,'/worker/control',key,{},stop.signal).catch(() => null);
     if (state?.localPaused || state?.paused) console.log('Сервер на паузе. Настройки — Control.cmd.');
-    await connect({ base: gatewayUrl, key, local, signal: stop.signal, health: check });
+    let drain=false;
+    const commands=action==='desktop' ? createInterface({input:process.stdin}) : null;
+    commands?.on('line',line=>{ if (line==='drain') drain=true; });
+    try {
+      await connect({ base:gatewayUrl,key,local,signal:stop.signal,health:check,draining:()=>drain });
+    } finally { commands?.close(); }
   } finally {
     clearInterval(watch);
     stop.abort();

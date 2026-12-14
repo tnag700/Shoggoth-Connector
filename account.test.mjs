@@ -72,7 +72,7 @@ test('Обзор доступен участнику и допущенному �
   const view=await read();
   assert.equal(view.status,200);
   assert.deepEqual(view.servers,[{id,owner:'provider',engine:'Basalt',description:'Shared',
-    models:info.models,available:true,queueLimit:2,active:null}]);
+    models:info.models.map(m=>({...m,capabilities:{vision:false}})),available:true,queueLimit:2,active:null}]);
   assert.deepEqual(view.queue,[]);
   assert.deepEqual((await post('/worker/overview',{},device)).servers,view.servers);
   assert.equal((await post('/account/devices',{},viewer)).hasHarnessKey,false);
@@ -119,7 +119,7 @@ test('Старое устройство без аккаунта не припи�
   await post('/worker/poll',info,device);
   const read=()=>post('/worker/overview',{},device);
   assert.deepEqual((await read()).servers,[{id,owner:null,engine:'Basalt',description:'',
-    available:false,active:null,models:[{id:'qwen4',context:32768}],queueLimit:0}]);
+    available:false,active:null,models:[{id:'qwen4',context:32768,capabilities:{vision:false}}],queueLimit:0}]);
   await post('/admin/change',{...settings,paused:true},admin);
   assert.deepEqual((await read()).servers,[]);
   await post('/admin/change',{...settings,trust:'blocked'},admin);

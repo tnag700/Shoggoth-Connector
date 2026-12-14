@@ -25,9 +25,15 @@ internal sealed record EfficiencyBoard(int Hours,string Me,EfficiencyRow[] Rows,
     }
 }
 
-internal sealed record PoolModel(string Id,int Context,string? Description=null)
+internal sealed record ModelCapabilities(bool? Vision=null,bool? Tools=null,bool? Reasoning=null,
+    int? MaxOutputTokens=null,string[]? ReasoningEfforts=null,bool? ParallelToolCalls=null,bool? StructuredOutputs=null);
+
+internal sealed record PoolModel(string Id,int Context,string? Description=null,ModelCapabilities? Capabilities=null)
 {
-    public string ContextLabel => Context.ToString("N0")+" ток.";
+    public string ContextLabel => Context.ToString("N0")+" ток."
+        +(Capabilities?.Vision==true ? " · Зрение" : "")
+        +(Capabilities?.Tools==true ? " · Инструменты" : "")
+        +(Capabilities?.Reasoning==true ? " · Рассуждение" : "");
 }
 
 internal sealed record PoolRequest(string Model,int ElapsedSeconds)
