@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { inspect, discover } from './profiles.mjs';
-import { chatResponse } from './providers.mjs';
+import { inspect, discover } from '../../src/worker/profiles.mjs';
+import { chatResponse } from '../../src/worker/providers.mjs';
 
 const request = {
   messages:[{role:'system',content:'Respond briefly'},{role:'user',content:'weather?'},

@@ -17,5 +17,5 @@ Invite.cmd
 deploy.sh
 *.env
 *.txt
-!QUICKSTART.txt
+!docs/QUICKSTART.txt
 !LICENSE.txt

@@ -5,7 +5,7 @@ $certificate=$null
 if ($Thumbprint) {
     $certificate=Get-Item -LiteralPath "Cert:\CurrentUser\My\$Thumbprint"
     $rsa=[Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($certificate)
-    if ($rsa.ExportSubjectPublicKeyInfoPem().Trim().Replace("`r","") -cne (Get-Content signer.pem -Raw).Trim().Replace("`r","")) {
+    if ($rsa.ExportSubjectPublicKeyInfoPem().Trim().Replace("`r","") -cne (Get-Content packaging/signer.pem -Raw).Trim().Replace("`r","")) {
         throw 'Certificate does not match pinned update key'
     }
 }
@@ -53,9 +53,9 @@ $desktop=Join-Path $root 'app'
 $worker=Join-Path $root 'worker'
 $runtime=Join-Path $worker 'runtime'
 New-Item -ItemType Directory -Path $runtime | Out-Null
-dotnet publish Desktop/Connector.csproj -c Release -r win-x64 --self-contained true -o $desktop --nologo -p:DebugType=None -p:DebugSymbols=false
+dotnet publish src/Desktop/Connector.csproj -c Release -r win-x64 --self-contained true -o $desktop --nologo -p:DebugType=None -p:DebugSymbols=false
 if ($LASTEXITCODE) {throw 'Desktop publish failed'}
-$version=([xml](Get-Content Desktop/Connector.csproj -Raw)).Project.PropertyGroup.Version
+$version=([xml](Get-Content src/Desktop/Connector.csproj -Raw)).Project.PropertyGroup.Version
 $info=[Diagnostics.FileVersionInfo]::GetVersionInfo("$desktop\ShoggothConnector.exe")
 if ($info.FileVersion -ne "$version.0" -or $info.FileDescription -ne "Shoggoth Connector v$version") {throw 'Wrong desktop version'}
 
@@ -75,11 +75,16 @@ if ($certificate) {
         if ((Get-AuthenticodeSignature -FilePath $exe).SignerCertificate.Thumbprint -ne $Thumbprint) {throw 'Executable signing failed'}
     }
 }
-foreach ($name in 'Start.cmd','QUICKSTART.txt') {Copy-Item -LiteralPath $name -Destination $root}
-Copy-Item -LiteralPath 'Start.cmd' -Destination (Join-Path $root ($info.FileDescription+'.cmd'))
-foreach ($name in 'Stop.cmd','Plan.cmd','Control.cmd','Toggle.cmd','connector.mjs','profiles.mjs','providers.mjs','metadata.mjs','chat.mjs') {
-    Copy-Item -LiteralPath $name -Destination $worker
+Copy-Item -LiteralPath 'packaging/windows/Start.cmd','docs/QUICKSTART.txt' -Destination $root
+Copy-Item -LiteralPath 'packaging/windows/Start.cmd' -Destination (Join-Path $root ($info.FileDescription+'.cmd'))
+foreach ($name in 'Stop.cmd','Plan.cmd','Control.cmd','Toggle.cmd') {
+    Copy-Item -LiteralPath "packaging/windows/$name" -Destination $worker
 }
+foreach ($name in 'connector.mjs','profiles.mjs','providers.mjs') {
+    Copy-Item -LiteralPath "src/worker/$name" -Destination $worker
+}
+$shared=New-Item -ItemType Directory -Path (Join-Path $root 'shared')
+Copy-Item -LiteralPath 'src/shared/chat.mjs','src/shared/metadata.mjs' -Destination $shared.FullName
 $node=(Get-Command node.exe).Source
 Copy-Item -LiteralPath $node -Destination $runtime
 Copy-Item -LiteralPath (Join-Path (Split-Path $node) 'LICENSE') -Destination $runtime

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chatError, engineField } from './chat.mjs';
+import { chatError, engineField } from '../../src/shared/chat.mjs';
 
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 const image=(url='data:image/png;base64,'+png)=>({type:'image_url',image_url:{url}});

@@ -3,7 +3,7 @@ import {createReadStream,readFileSync,statSync} from 'node:fs';
 import {join} from 'node:path';
 import {pipeline} from 'node:stream/promises';
 
-const publicKey=readFileSync(new URL('./signer.pem',import.meta.url));
+const publicKey=readFileSync(new URL('../../packaging/signer.pem',import.meta.url));
 export const archive='Shoggoth-Connector-Windows-x64.zip';
 export const payload=m=>Buffer.from(['Shoggoth-Connector-Windows-x64',m.version,m.size,m.sha256].join('\n'));
 

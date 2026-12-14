@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
-import { gatewayUrl,home } from './connector.mjs';
-import { credentials, secret,digest } from './access.mjs';
-import { gateway } from './server.mjs';
+import { gatewayUrl,home } from '../../src/worker/connector.mjs';
+import { credentials, secret,digest } from '../../src/gateway/access.mjs';
+import { gateway } from '../../src/gateway/server.mjs';
 
 const live=process.argv.includes('--live');
 const loginName='member-with-long-username-123456';

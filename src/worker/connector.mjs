@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createInterface } from 'node:readline/promises';
 import { inspect, discover, serverAddress, engineLabel } from './profiles.mjs';
 import { chatResponse } from './providers.mjs';
-import { chatError, engineField } from './chat.mjs';
+import { chatError, engineField } from '../shared/chat.mjs';
 
 export const gatewayUrl = 'https://cyberkolkhoz.2-26-19-137.sslip.io/gpu';
 export const home = join(process.env.LOCALAPPDATA || '.', 'ShoggothGateway');

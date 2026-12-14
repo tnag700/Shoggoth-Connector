@@ -20,7 +20,7 @@ export function staticPage(route, res) {
   }
   if (!assets.has(route)) return false;
   const [file,type] = assets.get(route);
-  const bytes = readFileSync(new URL(file,import.meta.url));
+  const bytes = readFileSync(new URL('./web/'+file,import.meta.url));
   res.writeHead(200, {
     'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store',
     'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',

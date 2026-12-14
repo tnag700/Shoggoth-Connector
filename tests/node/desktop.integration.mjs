@@ -4,10 +4,10 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { gateway } from './server.mjs';
-import { credentials, secret } from './access.mjs';
-import { issueInvite } from './accounts.mjs';
-import { gatewayUrl } from './connector.mjs';
+import { gateway } from '../../src/gateway/server.mjs';
+import { credentials, secret } from '../../src/gateway/access.mjs';
+import { issueInvite } from '../../src/gateway/accounts.mjs';
+import { gatewayUrl } from '../../src/worker/connector.mjs';
 
 const root=mkdtempSync(join(tmpdir(),'connector-integration-'));
 const servers=[];
@@ -68,13 +68,16 @@ try {
         reasoning:{supported_efforts:['medium','high']},max_output_tokens:4096}]}));
     })));
   }
-  await run(['build','DesktopTests/DesktopTests.csproj','-c','Release','-o',bin,'-v','quiet']);
-  mkdirSync(join(bin,'runtime'));
-  copyFileSync(process.execPath,join(bin,'runtime','node.exe'));
-  for(const name of ['profiles','chat','providers','metadata']) copyFileSync(name+'.mjs',join(bin,name+'.mjs'));
-  const connector=readFileSync('connector.mjs','utf8').replace(gatewayUrl,base);
+  await run(['build','tests/DesktopTests/DesktopTests.csproj','-c','Release','-o',bin,'-v','quiet']);
+  const worker=join(root,'worker');
+  mkdirSync(join(worker,'runtime'),{recursive:true});
+  mkdirSync(join(root,'shared'));
+  copyFileSync(process.execPath,join(worker,'runtime','node.exe'));
+  for(const name of ['worker/profiles','worker/providers','shared/chat','shared/metadata'])
+    copyFileSync('src/'+name+'.mjs',join(root,name+'.mjs'));
+  const connector=readFileSync('src/worker/connector.mjs','utf8').replace(gatewayUrl,base);
   if (connector.includes(gatewayUrl)) throw Error('Не удалось изолировать тестовый коннектор');
-  writeFileSync(join(bin,'connector.mjs'),connector);
+  writeFileSync(join(worker,'connector.mjs'),connector);
   await run([join(bin,'DesktopTests.dll'),base+'/',root,...engines,admin,...clients]);
   if (unexpectedRequests.length) throw Error('Unexpected engine requests: '+JSON.stringify(unexpectedRequests));
 } finally {

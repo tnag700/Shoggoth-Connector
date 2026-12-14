@@ -16,6 +16,6 @@
     <AssemblyTitle>$(Product) v$(Version)</AssemblyTitle>
   </PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="../signer.pem" LogicalName="release-key" />
+    <EmbeddedResource Include="../../packaging/signer.pem" LogicalName="release-key" />
   </ItemGroup>
 </Project>

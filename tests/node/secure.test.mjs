@@ -4,9 +4,9 @@ import {existsSync,mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {once} from 'node:events';
-import {gateway} from './server.mjs';
-import {security} from './security.mjs';
-import {credentials,secret,digest} from './access.mjs';
+import {gateway} from '../../src/gateway/server.mjs';
+import {security} from '../../src/gateway/security.mjs';
+import {credentials,secret,digest} from '../../src/gateway/access.mjs';
 
 const info={gpu:'NVIDIA RTX',engine:'Basalt',model:'test',context:8192,vramMiB:16303,queue:{limit:2,reason:'basalt'}};
 const chat={model:'test',messages:[{role:'user',content:'audit-canary'}],max_tokens:5};

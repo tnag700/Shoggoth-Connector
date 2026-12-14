@@ -1,5 +1,5 @@
-import { publicDetails } from './metadata.mjs';
-import { modelPattern } from './chat.mjs';
+import { publicDetails } from '../shared/metadata.mjs';
+import { modelPattern } from '../shared/chat.mjs';
 
 // A waiting place is useful only when the connector can distinguish a busy
 // engine from an idle one. Never probe the queue with a second paid request.

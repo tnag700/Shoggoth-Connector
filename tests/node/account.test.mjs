@@ -4,9 +4,9 @@ import { mkdtempSync, rmSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
-import { gateway } from './server.mjs';
-import { accounts } from './accounts.mjs';
-import { credentials, secret } from './access.mjs';
+import { gateway } from '../../src/gateway/server.mjs';
+import { accounts } from '../../src/gateway/accounts.mjs';
+import { credentials, secret } from '../../src/gateway/access.mjs';
 
 async function fixture(t) {
   const dir=mkdtempSync(join(tmpdir(),'gateway-accounts-'));

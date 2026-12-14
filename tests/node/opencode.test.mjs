@@ -5,8 +5,8 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
-import {gateway} from './server.mjs';
-import {credentials,secret} from './access.mjs';
+import {gateway} from '../../src/gateway/server.mjs';
+import {credentials,secret} from '../../src/gateway/access.mjs';
 
 async function fixture(t) {
   const dir=mkdtempSync(join(tmpdir(),'opencode-owners-'));

@@ -9,8 +9,8 @@ import { accounts } from './accounts.mjs';
 import { release } from './downloads.mjs';
 import { security } from './security.mjs';
 import { detectCapabilities } from './capabilities.mjs';
-import { publicDetails } from './metadata.mjs';
-import { chatError, engineField, modelPattern } from './chat.mjs';
+import { publicDetails } from '../shared/metadata.mjs';
+import { chatError, engineField, modelPattern } from '../shared/chat.mjs';
 
 const MiB = 1024 * 1024;
 const fail = (status, message, param) => { throw Object.assign(Error(message), { status, param }); };

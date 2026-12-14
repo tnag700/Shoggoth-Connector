@@ -7,10 +7,10 @@ import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { gateway } from './server.mjs';
-import { secret, credentials, digest } from './access.mjs';
-import { connect } from './connector.mjs';
-import { detectQueue, inspect, serverAddress, catalog } from './profiles.mjs';
+import { gateway } from '../../src/gateway/server.mjs';
+import { secret, credentials, digest } from '../../src/gateway/access.mjs';
+import { connect } from '../../src/worker/connector.mjs';
+import { detectQueue, inspect, serverAddress, catalog } from '../../src/worker/profiles.mjs';
 
 const info = { gpu:'RTX 5070 Ti', vramMiB:16303, context:65536, model:'qwen4', engine:'Basalt' };
 const chat = { model: info.model, messages:[{role:'user',content:'ping'}] };
@@ -54,7 +54,7 @@ test('Без адреса даже старое согласие на устан
   const device=join(storage,'device.dpapi');
   writeFileSync(device,'unchanged');
   for (const action of ['desktop','start','reset']) {
-    const child=spawn(process.execPath,['connector.mjs',action],{env,windowsHide:true});
+    const child=spawn(process.execPath,['src/worker/connector.mjs',action],{env,windowsHide:true});
     let stderr='';
     child.stderr.on('data',part=>stderr+=part);
     child.stdin.end();
@@ -498,7 +498,7 @@ test('Диагностика готового сервера работает б
   }));
   const env={SystemRoot:process.env.SystemRoot, PATH:dir, LOCALAPPDATA:dir, GPU_SERVER:url+'/v1'};
   const run=async action=>{
-    const child=spawn(process.execPath,['connector.mjs',action],{env,windowsHide:true});
+    const child=spawn(process.execPath,['src/worker/connector.mjs',action],{env,windowsHide:true});
     let stdout='',stderr='';
     child.stdout.on('data',part=>stdout+=part);
     child.stderr.on('data',part=>stderr+=part);

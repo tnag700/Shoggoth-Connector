@@ -1,4 +1,4 @@
-import { gatewayUrl,home } from './connector.mjs';
+import { gatewayUrl,home } from '../src/worker/connector.mjs';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';

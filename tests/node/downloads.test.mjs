@@ -5,9 +5,9 @@ import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {once} from 'node:events';
-import {gateway} from './server.mjs';
-import {payload} from './downloads.mjs';
-import {credentials,secret} from './access.mjs';
+import {gateway} from '../../src/gateway/server.mjs';
+import {payload} from '../../src/gateway/downloads.mjs';
+import {credentials,secret} from '../../src/gateway/access.mjs';
 
 test('signed ZIP ranges use the normal device gate and preserve full downloads',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'release-ranges-'));
@@ -22,7 +22,11 @@ test('signed ZIP ranges use the normal device gate and preserve full downloads',
   writeFileSync(join(folder,'latest.json'),JSON.stringify(manifest));
   writeFileSync(join(folder,manifest.sha256+'.zip'),bytes);
   const server=gateway({dir,hold:20,releaseKey:publicKey});
-  t.after(()=>{server.close();rmSync(dir,{recursive:true,force:true,maxRetries:3});});
+  t.after(async ()=>{
+    server.closeAllConnections();
+    await new Promise(resolve=>server.close(resolve));
+    rmSync(dir,{recursive:true,force:true,maxRetries:3});
+  });
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
   const url='http://127.0.0.1:'+server.address().port+'/releases/windows-x64/zip';

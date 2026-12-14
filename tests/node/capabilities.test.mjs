@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detectCapabilities,commonCapabilities } from './capabilities.mjs';
-import { publicDetails } from './metadata.mjs';
+import { detectCapabilities,commonCapabilities } from '../../src/gateway/capabilities.mjs';
+import { publicDetails } from '../../src/shared/metadata.mjs';
 
 const info={model:'q',protocol:'openai'};
 const detect=(row,server={},parts=true,protocol='openai')=>

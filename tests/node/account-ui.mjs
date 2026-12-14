@@ -1,14 +1,14 @@
 import {launchBrowser} from './browser-test.mjs';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import {createHash,generateKeyPairSync,sign} from 'node:crypto';
-import {payload} from './downloads.mjs';
+import {payload} from '../../src/gateway/downloads.mjs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { credentials, secret } from './access.mjs';
-import { gateway } from './server.mjs';
-import { issueInvite } from './accounts.mjs';
+import { credentials, secret } from '../../src/gateway/access.mjs';
+import { gateway } from '../../src/gateway/server.mjs';
+import { issueInvite } from '../../src/gateway/accounts.mjs';
 const browser=await launchBrowser();
 const dir=mkdtempSync(join(tmpdir(),'account-ui-'));
 const {publicKey,privateKey}=generateKeyPairSync('rsa',{modulusLength:2048});
