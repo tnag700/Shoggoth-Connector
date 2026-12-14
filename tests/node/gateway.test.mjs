@@ -125,6 +125,141 @@ test('Слот исчезает после потери связи и откло
   assert.equal((await call('/v1/chat/completions',api,chat)).status,503);
 });
 
+test('После потери связи невыданное задание дожидается только своего устройства',async t=>{
+  const {call,api,gpu,slots,keys}=await setup(t,{hold:10,ttl:180,waitMs:1800});
+  const poll=async key=>(await call('/worker/poll',key,queuedInfo)).json();
+  await poll(gpu);
+  const ticket='a'.repeat(32);
+  const headers={authorization:'Bearer '+api,'x-shoggoth-queue-id':ticket};
+  const result=submission(call,api,17,{headers});
+  await until(async()=> (await slots())[0]?.available===false);
+  await sleep(220);
+  assert.deepEqual(await slots(),[]);
+  const status=await call('/v1/queue',api,undefined,{headers});
+  assert.equal((await status.json()).state,'assigned');
+  const second=secret();
+  keys.grant('device',second);
+  assert.equal((await poll(second)).id,undefined);
+  assert.equal((await submission(call,api,18,{headers})).status,409);
+  const job=await poll(gpu);
+  assert.equal(job.request.seed,17);
+  await answer(call,gpu,job);
+  assert.equal((await result).status,200);
+  assert.equal((await poll(gpu)).id,undefined);
+});
+
+test('До выдачи можно дождаться восстановления движка, но остановка снимает задание',async t=>{
+  const {call,api,gpu,slots}=await setup(t,{hold:15,waitMs:1500});
+  const instance='b'.repeat(32);
+  const poll=async ()=>(await call('/worker/poll',gpu,{...queuedInfo,instance})).json();
+  await poll();
+  for (const reason of ['engine_unavailable','stop']) {
+    const result=submission(call,api,37);
+    await until(async()=> (await slots())[0]?.available===false);
+    await call('/worker/leave',gpu,{instance,reason});
+    assert.deepEqual(await slots(),[]);
+    const returned=await poll();
+    if (reason==='stop') {
+      assert.equal(returned.id,undefined);
+      assert.equal((await result).status,503);
+      continue;
+    }
+    assert.equal(returned.request?.seed,37);
+    await answer(call,gpu,returned);
+    assert.equal((await result).status,200);
+    assert.equal((await poll()).id,undefined);
+  }
+});
+
+for (const reason of ['revoke','key_removed','blocked','paused','stop']) {
+  test('Резерв отключённого коннектора снимается сразу при '+reason,async t=>{
+    const {call,api,gpu,admin,keys,slots}=await setup(t,{hold:10});
+    const instance='d'.repeat(32);
+    const id='device-'+digest(gpu).slice(0,12);
+    const headers={authorization:'Bearer '+api,'x-shoggoth-queue-id':'b'.repeat(32)};
+    const state=async()=> (await (await call('/v1/queue',api,undefined,{headers})).json()).state;
+    await call('/worker/poll',gpu,{...queuedInfo,instance});
+    const result=submission(call,api,38,{headers}).then(r=>r.status,err=>err.name);
+    await until(async()=> (await slots())[0]?.available===false);
+    await call('/worker/leave',gpu,{instance,reason:'engine_unavailable'});
+    await call('/worker/leave',gpu,{instance:'e'.repeat(32),reason:'stop'});
+    assert.equal(await state(),'assigned');
+    if (reason==='stop') await call('/worker/leave',gpu,{instance,reason});
+    if (reason==='key_removed') keys.revoke(id);
+    if (reason==='revoke') await call('/admin/change',admin,{action:'revoke',id});
+    if (reason==='blocked') await call('/admin/change',admin,{action:'settings',id,trust:reason});
+    if (reason==='paused') await call('/worker/control',gpu,{localPaused:true});
+    assert.equal(await state(),'unknown');
+    assert.equal(await result,503);
+  });
+}
+
+test('Переподключение не перезапускает таймер задания',async t=>{
+  const {call,api,gpu,slots}=await setup(t,{hold:10,timeout:600,waitMs:1500});
+  await call('/worker/poll',gpu,queuedInfo);
+  const result=submission(call,api,39);
+  await until(async()=> (await slots())[0]?.available===false);
+  await call('/worker/leave',gpu,{reason:'engine_unavailable'});
+  await sleep(350);
+  const job=await (await call('/worker/poll',gpu,queuedInfo)).json();
+  assert.equal(job.request?.seed,39);
+  await sleep(350);
+  assert.equal((await answer(call,gpu,job)).status,409);
+  assert.equal((await result).status,504);
+});
+
+test('Шлюз не выдаёт повторно уже отправленную генерацию после потери связи',async t=>{
+  const {call,api,gpu,slots}=await setup(t,{hold:10,ttl:150});
+  await call('/worker/poll',gpu,queuedInfo);
+  const result=submission(call,api,25);
+  const job=await (await call('/worker/poll',gpu,queuedInfo)).json();
+  assert.equal(job.request.seed,25);
+  await sleep(190);
+  assert.deepEqual(await slots(),[]);
+  assert.equal((await result).status,503);
+  assert.equal((await (await call('/worker/poll',gpu,queuedInfo)).json()).id,undefined);
+  assert.equal((await answer(call,gpu,job)).status,409);
+});
+
+test('При возврате проверяем контекст устройства, без мест или памяти сразу возвращаем 503',async t=>{
+  for (const [server,maxBytes] of [[info,4096],[queuedInfo,1],[queuedInfo,4096]]) {
+    const {call,api,gpu,slots}=await setup(t,{hold:10,ttl:170,maxBytes});
+    await call('/worker/poll',gpu,server);
+    const result=submission(call,api,14);
+    await until(async()=> (await slots())[0]?.available===false);
+    await sleep(220);
+    assert.deepEqual(await slots(),[]);
+    const returned=await call('/worker/poll',gpu,{...server,context:4096});
+    assert.equal((await returned.json()).id,undefined);
+    const response=await result;
+    assert.equal(response.status,503);
+    const reason=server===info || maxBytes===1 ? 'worker_offline' : 'model_offline';
+    assert.equal((await response.json()).error.message,reason);
+  }
+});
+
+test('Ожидание повторного подключения ограничено бюджетом очереди и снимается при отмене',async t=>{
+  const {call,api,gpu,slots}=await setup(t,{hold:10,ttl:160,waitMs:500});
+  await call('/worker/poll',gpu,queuedInfo);
+  const result=submission(call,api,7);
+  await until(async()=> (await slots())[0]?.available===false);
+  await sleep(200);
+  assert.deepEqual(await slots(),[]);
+  await sleep(540);
+  await slots();
+  assert.equal((await result).status,504);
+  await call('/worker/poll',gpu,queuedInfo);
+  const stop=new AbortController();
+  const canceled=submission(call,api,8,{signal:stop.signal}).catch(e=>e.name);
+  await until(async()=> (await slots())[0]?.available===false);
+  await sleep(200);
+  assert.deepEqual(await slots(),[]);
+  stop.abort();
+  assert.equal(await canceled,'AbortError');
+  await sleep(30);
+  assert.equal((await (await call('/worker/poll',gpu,queuedInfo)).json()).id,undefined);
+});
+
 test('Отмена генерации до ответа освобождает слот и обесценивает запоздалый результат', async t => {
   const {api,gpu,call,slots}=await setup(t);
   await call('/worker/poll',gpu,info);
