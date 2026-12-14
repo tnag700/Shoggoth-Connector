@@ -68,7 +68,7 @@ public partial class ConnectorWindow
             if (_exiting || _preview) return;
             // An update must neither republish a manually stopped server nor drop a manual connection.
             bool connect=resume==null ? worker.Options.ConnectOnLaunch : resume.Contains(worker.Profile);
-            if (!worker.Registered || !worker.Confirmed || worker.IsRunning || !connect) continue;
+            if (!worker.Registered || !worker.Confirmed || worker.ConnectedOrRecovering || !connect) continue;
             try
             {
                 var server=worker==_worker ? _server : await worker.Inspect();
@@ -101,7 +101,7 @@ public partial class ConnectorWindow
         {
             var options=worker.Options;
             string address=KnownAddress(worker) ?? (worker==Primary ? "Основной сервер · адрес не выбран" : "Новый сервер");
-            string state=worker.IsRunning ? "Коннектор запущен" : worker.Registered ? "Отключён" : "Нужна привязка";
+            string state=worker.Recovering ? "Восстанавливаем подключение" : worker.ConnectedOrRecovering ? "Коннектор запущен" : worker.Registered ? "Отключён" : "Нужна привязка";
             var models=options.Models is {Length:>0} ? options.Models : worker.DetectedModels;
             var body=new StackPanel();
             body.Children.Add(AccountRow(address,state+(worker==_worker ? " · Выбран" : ""),"Открыть",
@@ -116,7 +116,7 @@ public partial class ConnectorWindow
                 buttons.Children.Add(button);
             }
             Add("Настроить","Изменить параметры и описания этого подключения.",()=>SelectServer(worker,true));
-            if (worker.IsRunning)
+            if (worker.ConnectedOrRecovering)
                 Add("Отключить","Запрос на этом сервере может прерваться. Другие подключения продолжат работу.",
                     async ()=>{await worker.Stop(); DrawServers();});
             else

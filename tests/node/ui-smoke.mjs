@@ -24,6 +24,12 @@ try {
     keys.grant('admin',token);
     const gpu=secret();
     keys.grant('device',gpu);
+    const crash=await fetch(base+'/worker/leave',{method:'POST',headers:{authorization:'Bearer '+gpu},
+      body:JSON.stringify({reason:'process_exit',exitCode:17,update:'checking'})});
+    assert.equal(crash.status,200);
+    const upload=await fetch(base+'/worker/diagnostics',{method:'POST',headers:{authorization:'Bearer '+gpu},
+      body:JSON.stringify({entries:[{time:Date.now(),reason:'process_exit',code:17,update:'checking'}],version:'1.14.4'})});
+    assert.equal(upload.status,200);
     writeFileSync(join(data,'policy-'+digest(gpu).slice(0,12)+'.json'),JSON.stringify({trust:'trusted'}));
     await fetch(base+'/worker/poll',{method:'POST',headers:{authorization:'Bearer '+gpu},body:JSON.stringify({
       model:'qwen4-35b-a3b-nvfp4',context:500000,engine:'OpenAI',description:'Сервер <AMD>',connectorVersion:'1.13.4',
@@ -60,6 +66,11 @@ try {
     assert.equal(await page.locator('#free').textContent(),'1');
     assert.equal(await page.locator('#waiting').textContent(),'Мест: 2');
     assert.match(await page.locator('#devices').textContent(),/Сервер <AMD>/);
+    assert.match(await page.locator('#devices').textContent(),/Последнее отключение.*код 17.*проверка/);
+    await page.getByRole('button',{name:'Журнал устройства'}).click();
+    await page.waitForSelector('#modal .report-entry');
+    assert.match(await page.locator('#modal').textContent(),/код 17/);
+    await page.keyboard.press('Escape');
     assert.match(await page.locator('#devices').textContent(),/Зрение · заявлено .*Инструменты · предполагается/);
     assert.match(await page.locator('#devices .telemetry').textContent(),/GPU 72%.*63 °C.*VRAM 10 \/ 16/);
     assert.match(await page.locator('#devices').textContent(),/model\/test/);

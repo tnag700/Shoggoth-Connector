@@ -138,7 +138,19 @@ async function generate(base, key, local, job, signal) {
   if (status !== 200 || !result.ok) throw Error('Движок HTTP ' + status + ', шлюз HTTP ' + result.status);
 }
 
-export async function connect({ base, key, local, signal, log = console.log, health, shareHardware = () => false, draining = () => false }) {
+// The desktop can disappear while a response is still in flight. A write to its
+// closed pipe must not tear down the model stream or leave a stale PID file.
+export function watchDesktopPipe(stream,detach) {
+  stream.on('error',error=>{
+    if (error.code!=='EPIPE' && error.code!=='ERR_STREAM_DESTROYED') throw error;
+    detach();
+  });
+}
+
+export async function connect({ base, key, local, signal, log = console.log, health, shareHardware = () => false,
+    draining = () => false, reason = () => 'stop', instance, update = () => undefined }) {
+  const leave=(cause,token)=>exchange(base,'/worker/leave',key,{instance,reason:cause,update:update()},token);
+  let misses=0;
   let lastDetails, refreshDetailsAt = 0;
   const samples=gauges(local,signal);
   let running, retry = 1000, online = false;
@@ -148,16 +160,22 @@ export async function connect({ base, key, local, signal, log = console.log, hea
     while (!signal.aborted && (running || !draining())) {
       try {
         if (!running && health && !await health()) {
-          if (online) await exchange(base, '/worker/leave', key, {}, signal);
+          // Withhold new polls during confirmation. A single slow /models need not evict the worker.
+          if (online && ++misses<3) {
+            await sleep(1000,undefined,{signal});
+            continue;
+          }
+          if (online) await leave('engine_unavailable',signal);
           online = false;
           throw Error('Локальная модель недоступна');
         }
-        if (!running && draining()) break;
+        misses=0;
+        if (signal.aborted || (!running && draining())) break;
         const current = running;
         const details = JSON.stringify(local.details);
         const publish = !online || details!==lastDetails || Date.now() >= refreshDetailsAt;
         const job = await exchange(base, '/worker/poll', key,
-          { model:local.model, context:local.context, engine:local.engine,
+          { instance, model:local.model, context:local.context, engine:local.engine,
             protocol:local.protocol, engineName:local.displayEngine, connectorVersion, chatParts:1, details:publish ? local.details : undefined,
             models:local.models?.length > 1 || local.models?.[0]?.description ? local.models : undefined,
             description:local.description,
@@ -185,8 +203,8 @@ export async function connect({ base, key, local, signal, log = console.log, hea
         }
       } catch (e) {
         if (signal.aborted) break;
-        if (e.status === 401) throw Error('Доступ отозван. Получите код устройства в кабинете и заново привяжите сервер.');
-        if (e.status === 400) throw Error('Шлюз не принял описание модели.');
+        if (e.status === 401) throw Object.assign(Error('Доступ отозван. Получите код устройства в кабинете и заново привяжите сервер.'),{exitCode:77});
+        if (e.status === 400) throw Object.assign(Error('Шлюз не принял описание модели.'),{exitCode:78});
         log(e.message + ' Повтор через ' + retry/1000 + ' с.');
         await sleep(retry, undefined, { signal }).catch(() => {});
         retry = Math.min(30000, retry * 2);
@@ -194,7 +212,7 @@ export async function connect({ base, key, local, signal, log = console.log, hea
     }
   } finally {
     running?.abort.abort();
-    await exchange(base, '/worker/leave', key, {}, AbortSignal.timeout(3000)).catch(() => {});
+    if (online) await leave(reason(),AbortSignal.timeout(3000)).catch(()=>{});
   }
 }
 
@@ -247,6 +265,13 @@ async function localServers() {
 
 async function main() {
   const action = process.argv[2] || 'start';
+  let drain=false, cause='stop', updateState=process.env.SHOGGOTH_UPDATE_STATE;
+  if (action==='desktop') {
+    const detach=()=>{ if (!drain) { cause='desktop_lost'; drain=true; } };
+    watchDesktopPipe(process.stdout,detach);
+    watchDesktopPipe(process.stderr,detach);
+    process.stdin.once('end',detach);
+  }
   if (action === 'scan') return console.log(JSON.stringify(await localServers()));
   if (action === 'toggle' || action === 'control') return controls(action);
   if (action === 'stop') {
@@ -353,11 +378,17 @@ async function main() {
         return profile.server===address && profile.shareHardware===true;
       } catch { return false; }
     }
-    let drain=false;
     const commands=action==='desktop' ? createInterface({input:process.stdin}) : null;
-    commands?.on('line',line=>{ if (line==='drain') drain=true; });
+    commands?.on('line',line=>{
+      if (line==='drain' || line==='restart') {
+        drain=true;
+        cause=line==='drain' ? 'update' : 'restart';
+        if (cause==='update') updateState='installing';
+      } else if (line.startsWith('update:')) updateState=line.slice(7);
+    });
     try {
-      await connect({ base:gatewayUrl,key,local,signal:stop.signal,health:check,shareHardware,draining:()=>drain });
+      await connect({ base:gatewayUrl,key,local,signal:stop.signal,health:check,shareHardware,
+        instance:process.env.SHOGGOTH_WORKER_INSTANCE,draining:()=>drain,reason:()=>cause,update:()=>updateState });
     } finally { commands?.close(); }
   } finally {
     clearInterval(watch);
@@ -367,4 +398,4 @@ async function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  main().catch(e => { console.error(e.message); process.exitCode = 1; });
+  main().catch(e => { console.error(e.message); process.exitCode = e.exitCode ?? 1; });

@@ -39,6 +39,20 @@ internal static class UpdateTests
             if (restored.Options.UpdateNotifications || !Updates.CanRestartAutomatically(restored.Options,false,false,false))
                 throw new Exception("Не сохранился тихий режим");
 
+        if (OperatingSystem.IsWindows())
+        {
+            // A simultaneous reader can temporarily deny replacement of the Windows profile.
+            using var worker=new Worker(storage:directory);
+            using var reader=File.Open(Path.Combine(directory,"ui.json"),FileMode.Open,FileAccess.Read,FileShare.Read);
+            var release=new Thread(()=>{Thread.Sleep(25); reader.Dispose();});
+            release.Start();
+            try { worker.Configure(defaults with {Description="locked"},"",false); }
+            finally { release.Join(); }
+            using var reopened=new Worker(storage:directory);
+            if (reopened.Options.Description!="locked") throw new Exception("После снятия блокировки настройки не сохранены");
+            worker.Configure(defaults,"",false);
+        }
+
         var folder=Path.Combine(directory,"updates");
         var notices=new UpdateNotice(folder);
         int shown=0;

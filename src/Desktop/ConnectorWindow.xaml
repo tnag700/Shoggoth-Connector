@@ -118,7 +118,7 @@
              ToolTip="Тема, запуск с Windows, поведение окна и обновления. Адрес движка меняется в «Обзор → Настроить»."
              Style="{StaticResource Nav}" Click="SettingsClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE713;</TextBlock><TextBlock>Настройки</TextBlock></StackPanel></Button>
      <Button x:Name="LogNav"
-             ToolTip="Последние 120 событий этого запуска. При сбое подключения начните с последней записи."
+             ToolTip="Журнал текущего запуска и отправка технических событий администратору шлюза."
              Style="{StaticResource Nav}" Click="LogClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE9D2;</TextBlock><TextBlock>События</TextBlock></StackPanel></Button>
     </StackPanel>
     </ScrollViewer>
@@ -817,6 +817,20 @@
       </StackPanel></Border>
      </StackPanel>
      <StackPanel x:Name="LogPage" Visibility="Collapsed">
+      <Border Style="{StaticResource Card}"><StackPanel>
+       <TextBlock Style="{StaticResource Label}">Диагностика подключения</TextBlock>
+       <TextBlock x:Name="DiagnosticTarget" Style="{StaticResource Hint}"/>
+       <TextBlock Style="{StaticResource Hint}">Администратор получит версию приложения и до 60 событий за последние 72 часа. Без адресов, ключей и переписки. Новый отчёт заменит предыдущий.</TextBlock>
+       <Expander Header="Показать события для отправки" Margin="0,10,0,8" Foreground="{DynamicResource Ink}">
+        <TextBox x:Name="DiagnosticPreview" FontFamily="Consolas" FontSize="13" MaxHeight="175"
+                 IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="{DynamicResource Field}"/>
+       </Expander>
+       <WrapPanel>
+        <Button x:Name="UploadLog" Click="UploadLogClick" Style="{StaticResource Primary}" Content="Отправить журнал на шлюз"/>
+        <Button Click="ReloadLogClick" Content="Обновить список" Margin="8,0,0,0"/>
+       </WrapPanel>
+       <TextBlock x:Name="DiagnosticStatus" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
+      </StackPanel></Border>
       <Border Style="{StaticResource Card}"><StackPanel>
        <TextBlock Style="{StaticResource Label}">Журнал подключения</TextBlock>
        <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,15">Последние события этого запуска. Содержимое диалогов не записывается.</TextBlock>

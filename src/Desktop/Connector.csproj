@@ -11,7 +11,7 @@
     <SelfContained>true</SelfContained>
     <PublishSingleFile>false</PublishSingleFile>
     <SatelliteResourceLanguages>ru;en</SatelliteResourceLanguages>
-    <Version>1.14.3</Version>
+    <Version>1.14.4</Version>
     <Product>Shoggoth Connector</Product>
     <AssemblyTitle>$(Product) v$(Version)</AssemblyTitle>
   </PropertyGroup>

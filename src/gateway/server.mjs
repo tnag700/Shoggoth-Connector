@@ -1,3 +1,4 @@
+import {disconnects, leaveReport, validInstance} from './disconnects.mjs';
 import { observeGeneration, requestedFeatures } from './generation.mjs';
 import { telemetry, updateGauges } from './telemetry.mjs';
 import { createServer } from 'node:http';
@@ -88,8 +89,10 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
   const pool = scheduler({performance:stats.snapshot,workers,send,dispatch,timeout,waitMs,maxBytes,ownerOf:id=>members.openCodeRoute(id)});
   const members = accounts({dir,keys,fail});
   const download=release(dir,send,fail,releaseKey);
-  const panel = dashboard({performance:stats.snapshot,dir,keys,workers,pool,send,fail,retire,members});
-  function retire(w, message) {
+  const history=disconnects(dir);
+  const panel = dashboard({performance:stats.snapshot,dir,keys,workers,pool,send,fail,retire,members,forget:history.forget});
+  function retire(w, message, report) {
+    if (message!=='access_revoked') history.record(w.id,report ?? {reason:message});
     if (w.waiting) send(w.waiting, 200, { retry: true });
     if (w.job) send(w.job.client, 503, { error: { message } });
     workers.delete(w.id);
@@ -98,6 +101,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
   function sweep() {
     const now = Date.now();
     stats.sweep(now);
+    history.sweep(now);
     for (const w of workers.values()) {
       if (now - w.seen > ttl || !keys.deviceActive(w.hash)) retire(w, 'worker_offline');
       else if (w.job && now > w.job.deadline) {
@@ -149,6 +153,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     if (w.waiting) send(w.waiting, 200, { retry: true });
     w.waiting = null;
     // A reconnect may downgrade the connector between reservation and dispatch.
+    w.instance=validInstance(info.instance) ? info.instance : undefined;
     w.connectorVersion=connectorVersion(info.connectorVersion);
     w.chatParts=info.chatParts===1;
     if (w.job && !w.job.sent && w.job.extended && !w.chatParts) {
@@ -262,8 +267,14 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
         audit('admin.logout',actor);
         return send(res,200,{ok:true});
       }
+      const diagnosticRoute=/^\/admin\/diagnostics\/([a-f0-9]{12})$/.exec(route);
+      if (req.method==='GET' && diagnosticRoute) {
+        const report=history.report(diagnosticRoute[1]);
+        if (!report) fail(404,'report_not_found');
+        return send(res,200,report);
+      }
       if (req.method === 'GET' && route === '/admin/state')
-        return send(res,200,{...panel.state(),events:auth.recent.slice().reverse()});
+        return send(res,200,{...history.adminState(panel.state()),events:auth.recent.slice().reverse()});
       if (post && route === '/admin/change') {
         const change = await readJson(req,2048);
         auth.current(token);
@@ -355,8 +366,19 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
         return poll(digest(token),info,res);
       }
       if (post && route === '/worker/result') return result(req, res, workers.get(id));
+      if (post && route === '/worker/diagnostics') {
+        const body=await readJson(req,12*1024);
+        if (!keys.allowed('device',token)) fail(401,'unauthorized');
+        return send(res,200,history.upload(id,connectorVersion(body.version),body.entries,fail));
+      }
       if (post && route === '/worker/leave') {
-        if (workers.has(id)) retire(workers.get(id), 'worker_disconnected');
+        const body=req.headers['content-length']==='0' ? {} : await readJson(req,1024);
+        if (!keys.allowed('device',token)) fail(401,'unauthorized');
+        const report=leaveReport(body,fail);
+        const w=workers.get(id);
+        // A delayed crash report must never close the new instance's poll or generation.
+        if (w && w.instance===body.instance) retire(w,'worker_disconnected',report);
+        else if (!w && report.reason==='process_exit') history.record(id,report);
         pool.advance();
         return send(res, 200, {});
       }

@@ -165,14 +165,14 @@ public partial class ConnectorWindow
             var executable=next ?? Environment.ProcessPath ?? throw new IOException();
             var start=new ProcessStartInfo(executable) { WorkingDirectory=Path.GetDirectoryName(executable)!,UseShellExecute=false };
             start.ArgumentList.Add("--restart");
-            var connected=_workers.Where(w=>w.IsRunning).ToArray();
+            var connected=_workers.Where(w=>w.ConnectedOrRecovering).ToArray();
             foreach (var worker in connected) start.ArgumentList.Add("--resume="+worker.Profile);
 
             UpdateStatus.Text="Завершаем текущие ответы перед перезапуском…";
             IsEnabled=false;
             _poolRequest?.Cancel();
             // The normal Quit path can kill a slow worker. An update must always wait for the full response.
-            await Task.WhenAll(connected.Select(worker=>worker.DrainForUpdate()));
+            await Task.WhenAll(connected.Select(worker=>worker.DrainForUpdate(next!=null)));
             if (!IsVisible || WindowState==WindowState.Minimized || (automatic && !Primary.Options.UpdateNotifications))
                 start.ArgumentList.Add("--tray");
             RestartAfterClose=start;

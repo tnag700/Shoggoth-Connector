@@ -67,7 +67,7 @@ using (var replay=new Account(args[1],new LocalGateway(url)))
 using var account=new Account(directory,new LocalGateway(url));
 Check((await account.Refresh()).Name=="contributor","Сеанс не восстановлен");
 using var first=new Worker(storage:directory);
-using var second=new Worker(Guid.NewGuid().ToString("N"),directory);
+using var second=new Worker(Guid.NewGuid().ToString("N"),directory,new LocalGateway(url));
 using var http=new HttpClient { BaseAddress=url };
 Check(Worker.HarnessUrl==Worker.Gateway+"v1","Неверный URL подключения харнеса");
 async Task<HttpStatusCode> Capacity(string key)
@@ -206,6 +206,58 @@ try
     secondResponse.EnsureSuccessStatusCode();
     var other=await secondResponse.Content.ReadFromJsonAsync<DeviceState>();
     Check(other!.Online && !other.LocalPaused,"Пауза затронула второй сервер");
+    // Kill only our isolated loopback worker. A clean stop or update must cancel retries.
+    var pidFile=Path.Combine(directory,"servers",second.Profile,"running.pid");
+    int previousPid=int.Parse(File.ReadAllText(pidFile));
+    async Task CrashWorker()
+    {
+        using var child=System.Diagnostics.Process.GetProcessById(int.Parse(File.ReadAllText(pidFile)));
+        Check(child.MainModule!.FileName==Path.Combine(args[1],"worker","runtime","node.exe"),"Unexpected child path");
+        child.Kill();
+        await child.WaitForExitAsync();
+    }
+    await CrashWorker();
+    var now=DateTimeOffset.UtcNow;
+    await second.Supervise(now,"checking");
+    Check(second.Recovering && !second.IsRunning,"Crash must schedule a delayed restart");
+    await second.Supervise(now.AddSeconds(10),"enabled");
+    await WaitFor(async ()=> (await account.Overview(CancellationToken.None)).Servers.Any(s=>s.Id==second.DeviceId));
+    Check(int.Parse(File.ReadAllText(pidFile))!=previousPid && !second.Recovering,"Worker was not replaced");
+    var history=Path.Combine(Path.GetDirectoryName(pidFile)!,"recovery.jsonl");
+    Check(File.ReadAllText(history).Contains("process_exit"),"Crash not recorded");
+    File.AppendAllText(history,"not-json\n"+System.Text.Json.JsonSerializer.Serialize(
+        new {Time=DateTimeOffset.UtcNow,Reason="private-canary",Code=1,Update="enabled"})+"\n");
+    var report=second.DiagnosticEntries();
+    Check(report.Any(e=>e.Reason=="process_exit") && !System.Text.Json.JsonSerializer.Serialize(report).Contains("private-canary"),
+        "Unsafe report or missing exit event");
+    await second.UploadDiagnostics(report);
+    RecoveryLog.Prune(Path.GetDirectoryName(history)!,now.AddHours(73));
+    Check(!File.Exists(history) || File.ReadAllText(history).Length==0,"Old diagnostics were retained");
+    // A user disconnect cancels a pending restart.
+    await CrashWorker();
+    await second.Supervise(now.AddSeconds(12),"disabled");
+    Check(second.Recovering,"Missing second retry");
+    await second.Stop();
+    await second.Supervise(now.AddSeconds(60),"enabled");
+    Check(!second.IsRunning && !second.Recovering,"Manual stop did not cancel recovery");
+    // Four consecutive failures allow only three restarts. A new manual start resets the limit.
+    second.Start(await second.Inspect());
+    var tick=DateTimeOffset.UtcNow;
+    foreach (var delay in new[]{4,12,30,0})
+    {
+        await WaitFor(async ()=> (await account.Overview(CancellationToken.None)).Servers.Any(s=>s.Id==second.DeviceId));
+        await CrashWorker();
+        await second.Supervise(tick,"enabled");
+        if (delay==0) break;
+        tick=tick.AddSeconds(delay);
+        await second.Supervise(tick.AddMilliseconds(-1),"enabled");
+        Check(!second.IsRunning && second.Recovering,"Retry skipped backoff");
+        await second.Supervise(tick,"enabled");
+    }
+    await second.Supervise(tick.AddMinutes(2),"enabled");
+    Check(!second.IsRunning && !second.Recovering,"Crash loop exceeded retry limit");
+    second.Start(await second.Inspect());
+    await WaitFor(async ()=> (await account.Overview(CancellationToken.None)).Servers.Any(s=>s.Id==second.DeviceId));
     await account.Revoke(first.DeviceId!);
     await first.Stop();
     Check(second.IsRunning && (await account.Refresh()).Devices.Single().Id==second.DeviceId,"Остановлен второй сервер");
@@ -215,8 +267,18 @@ try
     Check(!File.Exists(Path.Combine(directory,"account.dpapi")),"Сеанс сохранён после выхода");
     Check(!File.ReadAllText(Path.Combine(directory,"ui.json")).Contains("engine-0"),"Ключ попал в настройки");
     await second.DrainForUpdate().WaitAsync(TimeSpan.FromSeconds(15));
-    Check(!second.IsRunning,"Подключение не завершилось перед обновлением");
+    await second.Supervise(now.AddMinutes(2),"ready");
+    Check(!second.Recovering && !second.IsRunning,"Подключение не завершилось перед обновлением");
     await second.DrainForUpdate();
+    var extra=new Worker(Guid.NewGuid().ToString("N"),directory);
+    string extraDirectory=Path.Combine(directory,"servers",extra.Profile);
+    RecoveryLog.Record(extraDirectory,DateTimeOffset.UtcNow,"gateway_error",0,"enabled");
+    extra.ForgetDevice();
+    Check(extra.DiagnosticEntries().Length==0,"Diagnostic history leaked across device changes");
+    RecoveryLog.Record(extraDirectory,DateTimeOffset.UtcNow,"start",0,"enabled");
+    extra.RemoveLocal();
+    extra.Dispose();
+    Check(!Directory.Exists(extraDirectory),"Removed profile left diagnostics on disk");
     for (int i=0;i<workers.Length;i++)
     {
         using var restored=new Worker(workers[i].Profile,directory);
@@ -242,7 +304,7 @@ sealed class LocalGateway(Uri origin) : DelegatingHandler(new HttpClientHandler 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
     {
         var route=request.RequestUri!.AbsoluteUri;
-        if(!route.StartsWith(Worker.Gateway+"account/",StringComparison.Ordinal)) throw new InvalidOperationException(route);
+        if(route!=Worker.Gateway+"worker/diagnostics" && route!=Worker.Gateway+"worker/leave" && !route.StartsWith(Worker.Gateway+"account/",StringComparison.Ordinal)) throw new InvalidOperationException(route);
         request.RequestUri=new Uri(origin,route[Worker.Gateway.Length..]);
         return base.SendAsync(request,ct);
     }

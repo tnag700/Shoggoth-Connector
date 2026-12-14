@@ -33,29 +33,55 @@ internal sealed record ServerInfo(string Engine, string[] Models, int Context, s
 internal sealed record DeviceState(string Id, bool Paused, bool LocalPaused, bool NoQueue,
     bool Online, bool Accepting, bool Busy, bool InFlight, int Phantom, int Limit,string? Trust);
 
-internal sealed class Worker : IDisposable
+internal sealed partial class Worker : IDisposable
 {
     internal const string Gateway = "https://cyberkolkhoz.2-26-19-137.sslip.io/gpu/";
     internal const string HarnessUrl = Gateway+"v1";
     // Packaged workers live next to app/. Keep the original layout for development and tests.
     private readonly string _root = File.Exists(Path.Combine(AppContext.BaseDirectory,"connector.mjs"))
         ? AppContext.BaseDirectory : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","worker"));
-    private readonly HttpClient _http = new(new HttpClientHandler {AllowAutoRedirect=false, UseCookies=false})
-    {
-        BaseAddress = new Uri(Gateway), Timeout = TimeSpan.FromSeconds(8), MaxResponseContentBufferSize=1024*1024
-    };
+    private readonly HttpClient _http;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public string Profile { get; }
     private readonly string _directory;
     private string Private(string file) => Path.Combine(_directory,file);
     public string DeviceKey => Vault.Load("device",_directory);
     public string? DeviceId => Registered ? Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(DeviceKey)))[..12] : null;
-    public void ForgetDevice() => Vault.Store("device","",_directory);
-    private string Read(string file) => File.Exists(Private(file)) ? File.ReadAllText(Private(file)).Trim() : "";
+    private void ClearHistory()
+    {
+        File.Delete(Private("recovery.jsonl"));
+        File.Delete(Private("recovery.jsonl.new"));
+        _lastConnection=null;
+    }
+
+    public void ForgetDevice()
+    {
+        CancelRecovery();
+        ClearHistory();
+        Vault.Store("device","",_directory);
+    }
+    private string Read(string file)
+    {
+        // The worker removes running.pid as it exits, including between two UI ticks.
+        try { return File.ReadAllText(Private(file)).Trim(); }
+        catch (FileNotFoundException) { return ""; }
+    }
+
     private void Save(string file,string value)
     {
-        File.WriteAllText(Private(file+".new"),value);
-        File.Move(Private(file+".new"),Private(file),true);
+        string pending=Private(file+".new"),target=Private(file);
+        File.WriteAllText(pending,value);
+        // An open Windows reader can briefly block replacement. Keep the old file
+        // intact and surface persistent access errors after at most 120 ms of waits.
+        for (int delay=8; ;delay*=2)
+        {
+            try { File.Move(pending,target,true); return; }
+            catch (Exception ex) when (OperatingSystem.IsWindows() && delay<=64 &&
+                ex is IOException or UnauthorizedAccessException && (ex.HResult & 0xffff) is 5 or 32 or 33)
+            {
+                Thread.Sleep(delay);
+            }
+        }
     }
     private Process? _process;
     public Settings Options { get; private set; }
@@ -67,15 +93,20 @@ internal sealed class Worker : IDisposable
     public bool HasEngineKey => File.Exists(Private("engine-key.dpapi"));
     public event Action<string>? Log;
 
-    public Worker(string profile="",string? storage=null)
+    public Worker(string profile="",string? storage=null,HttpMessageHandler? handler=null)
     {
         if (profile.Length>0 && !Guid.TryParseExact(profile,"N",out _)) throw new ArgumentException("Неверный профиль.");
+        _http=new HttpClient(handler ?? new HttpClientHandler {AllowAutoRedirect=false,UseCookies=false})
+        {
+            BaseAddress=new Uri(Gateway),Timeout=TimeSpan.FromSeconds(8),MaxResponseContentBufferSize=1024*1024
+        };
         Profile=profile;
         string folder=storage ?? Vault.Root;
         _directory=profile.Length==0 ? folder : Path.Combine(folder,"servers",profile);
         if (!File.Exists(Path.Combine(_root,"connector.mjs")))
             throw new FileNotFoundException("Распакуйте архив целиком. В папке worker нужен connector.mjs.");
         Directory.CreateDirectory(_directory);
+        RecoveryLog.Prune(_directory,DateTimeOffset.UtcNow);
         if (profile.Length==0 && storage==null)
         {
             Vault.Migrate("device");
@@ -83,6 +114,7 @@ internal sealed class Worker : IDisposable
         }
         try { Options = JsonSerializer.Deserialize<Settings>(Read("ui.json"),Json) ?? new(); }
         catch (JsonException) { Options = new(); }
+        _update=Options.ChecksEnabled && Options.AutoUpdate ? "enabled" : "disabled";
         // Keep the address of the legacy local API key intact across the upgrade.
         if (Options.Port>0 && Options.Server.Length==0)
             Options=Options with { Server="http://127.0.0.1:"+Options.Port, Port=0,
@@ -197,16 +229,30 @@ internal sealed class Worker : IDisposable
         if (IsRunning) return;
         if (Options.Server.Length==0 || server.NeedsServer || string.IsNullOrEmpty(server.Origin))
             throw new InvalidOperationException("Сначала выберите движок через «Настроить».");
-        var start=Node("desktop");
-        _process?.Dispose();
-        _process=new Process {StartInfo=start};
-        _process.OutputDataReceived+=Report;
-        _process.ErrorDataReceived+=Report;
-        _process.Start();
+        CancelRecovery();
+        Launch();
         ActiveAddress=server.Origin;
         File.Delete(Private("confirm"));
-        _process.BeginOutputReadLine();
-        _process.BeginErrorReadLine();
+    }
+
+    private void Launch()
+    {
+        var start=Node("desktop");
+        _instance=Guid.NewGuid().ToString("N");
+        start.Environment["SHOGGOTH_WORKER_INSTANCE"]=_instance;
+        start.Environment["SHOGGOTH_UPDATE_STATE"]=_update;
+        var child=new Process {StartInfo=start};
+        child.OutputDataReceived+=Report;
+        child.ErrorDataReceived+=Report;
+        try { child.Start(); }
+        catch { child.Dispose(); throw; }
+        _process?.Dispose();
+        _process=child;
+        _started=DateTimeOffset.UtcNow;
+        _wanted=true;
+        child.BeginOutputReadLine();
+        child.BeginErrorReadLine();
+        RecordEvent("start");
     }
 
     private void Report(object sender,DataReceivedEventArgs line)
@@ -217,16 +263,20 @@ internal sealed class Worker : IDisposable
     }
 
     // Only the desktop worker owns this pipe. Never force-stop the engine or another connector.
-    internal async Task DrainForUpdate()
+    internal async Task DrainForUpdate(bool installing=true)
     {
+        CancelRecovery();
         if (_process is not {HasExited:false} process) return;
-        try { await process.StandardInput.WriteLineAsync("drain"); }
+        RecordEvent(installing ? "update" : "restart");
+        try { await process.StandardInput.WriteLineAsync(installing ? "drain" : "restart"); }
         catch (IOException) when (process.HasExited) { return; }
         await process.WaitForExitAsync();
     }
 
     public async Task Stop()
     {
+        if (_wanted) RecordEvent("stop");
+        CancelRecovery();
         if (!IsRunning) return;
         for(int i=0;i<36 && IsRunning;i++)
         {
@@ -263,6 +313,7 @@ internal sealed class Worker : IDisposable
             Vault.Store(pending,key,_directory);
         }
         RequireConfirmation();
+        ClearHistory();
         await account.Attach(key);
         Vault.Store("device",key,_directory);
         Vault.Store(pending,"",_directory);
@@ -271,6 +322,7 @@ internal sealed class Worker : IDisposable
     public void RemoveLocal()
     {
         if (Profile.Length==0 || IsRunning || Registered) throw new InvalidOperationException("Сначала отвяжите сервер.");
+        ClearHistory();
         foreach (var file in new[]{"ui.json","engine-key.dpapi","stop","running.pid","confirm"})
             File.Delete(Private(file));
         foreach (var file in Directory.GetFiles(_directory,"pending-*.dpapi")) File.Delete(file);
@@ -283,6 +335,7 @@ internal sealed class Worker : IDisposable
         if (code.Length!=43) throw new ArgumentException("Вставьте код устройства из кабинета, а не код приглашения.");
         if (IsRunning) throw new InvalidOperationException("Сначала отключите устройство.");
         string device=Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+','-').Replace('/','_');
+        ClearHistory();
         using var response=await Post("enroll",code,new {device});
         RequireConfirmation();
         Vault.Store("device",device,_directory);
@@ -312,6 +365,7 @@ internal sealed class Worker : IDisposable
 
     public void Dispose()
     {
+        CancelRecovery();
         _process?.Dispose();
         _http.Dispose();
     }

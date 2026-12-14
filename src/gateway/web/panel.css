@@ -137,3 +137,6 @@ summary{cursor:pointer}
   .sample{background:#111d27}
   .sample.current{background:#153c38;color:#8ce5ce}
 }
+.diagnostics{grid-column:1/-1;align-items:center;font-size:13px}
+.report-entry{padding:10px 0;border-bottom:1px solid var(--line);font-size:14px;overflow-wrap:anywhere}
+.report-entry small{display:block;margin-bottom:4px}

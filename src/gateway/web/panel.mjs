@@ -69,11 +69,11 @@ el('logout').onclick=()=>{
   logout();
 };
 
-async function api(body) {
+async function api(body,readPath='state') {
   const session=key;
   let r;
   try {
-    r=await fetch(body?'change':'state',{method:body?'POST':'GET',cache:'no-store',redirect:'error',
+    r=await fetch(body?'change':readPath,{method:body?'POST':'GET',cache:'no-store',redirect:'error',
       headers:{Authorization:'Bearer '+session,'Content-Type':'application/json'},
       body:body ? JSON.stringify(body):undefined,signal:AbortSignal.timeout(8000)});
   } catch { throw Error('Нет связи со шлюзом. Проверьте подключение.'); }
@@ -207,6 +207,42 @@ function capabilityLabel(caps) {
   return 'Зрение · '+support('vision')+' / Инструменты · '+support('tools');
 }
 
+function describeEvent(event) {
+  const reasons={stop:'Остановка',restart:'Перезапуск',update:'Установка обновления',
+    desktop_lost:'Потеря связи с приложением',engine_unavailable:'Движок не прошёл три проверки',
+    process_exit:'Рабочий процесс завершился с ошибкой',worker_offline:'Истёк срок ожидания связи',
+    worker_disconnected:'Коннектор отключился',start:'Запуск',start_failed:'Не удалось запустить процесс',
+    retry:'Повторный запуск',retry_limit:'Попытки исчерпаны',desktop_error:'Ошибка приложения',
+    online:'Сервер в пуле',offline:'Сервер вне пула',gateway_error:'Нет связи со шлюзом'};
+  const updates={enabled:'включено',disabled:'выключено',checking:'проверка',downloading:'загрузка',
+    ready:'готово',installing:'установка',unknown:'нет данных'};
+  const fields=[reasons[event.reason] ?? 'Причина неизвестна'];
+  if (Number.isInteger(event.exitCode)) fields.push('код '+event.exitCode);
+  if (event.update) fields.push('обновление — '+updates[event.update]);
+  return fields.join(' · ');
+}
+
+async function viewDiagnostics(id) {
+  try {
+    const report=await api(null,'diagnostics/'+id);
+    modal('Журнал устройства',node('small','Коннектор v'+report.version+' · получено '+date(report.time)),
+      ...report.entries.slice().reverse().map(e=>group('report-entry',
+        node('small',new Date(e.time).toLocaleString('ru-RU')),
+        node('span',describeEvent({...e,exitCode:e.code || undefined})))),
+      group('actions',button('Закрыть',null,close)));
+  } catch (error) { notice(error.message); }
+}
+
+function diagnosticsRow(d) {
+  const event=d.lastDisconnect;
+  if (!event && !d.diagnostics) return [];
+  const row=group('sample diagnostics');
+  if (event) row.append(node('b','Последнее отключение · '+date(event.time)),node('span',describeEvent(event)));
+  if (d.diagnostics) row.append(button('Журнал устройства',null,()=>viewDiagnostics(d.id)),
+    node('small',date(d.diagnostics.time)+' · событий '+d.diagnostics.count));
+  return [row];
+}
+
 function deviceRow(d) {
   const info=d.info;
   const name=d.alias||info?.engine||'Новый сервер';
@@ -228,7 +264,7 @@ function deviceRow(d) {
       ()=>change({action:'settings',id:'device-'+d.id,paused:!d.paused},d.paused?'Пауза шлюза снята':'Новые задачи приостановлены'),
       '',d.paused?'Снять паузу шлюза':'Поставить на паузу'),
       button('','edit',()=>edit(d),'icon','Настройки '+name)),
-    ...performanceRows(d.performance));
+    ...diagnosticsRow(d),...performanceRows(d.performance));
 }
 async function copy(value) {
   try { await navigator.clipboard.writeText(value); }

@@ -30,7 +30,7 @@ export function staticPage(route, res) {
   return true;
 }
 
-export function dashboard({performance,dir,keys,workers,pool,send,fail,retire,members}) {
+export function dashboard({performance,dir,keys,workers,pool,send,fail,retire,members,forget}) {
   const policies = new Map();
   const path = id => join(dir,'policy-'+id+'.json');
   function settings(id) {
@@ -116,6 +116,7 @@ export function dashboard({performance,dir,keys,workers,pool,send,fail,retire,me
       if (id.startsWith('device-')) {
         const w = workers.get(short);
         if (w) retire(w,'access_revoked');
+        forget(short);
         policies.delete(short);
         if (existsSync(path(short))) unlinkSync(path(short));
         pool.advance();

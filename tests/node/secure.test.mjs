@@ -191,3 +191,77 @@ test('Шлюз проверяет параметры длины ответа д�
   assert.equal((await call(postChat,consumer,{...chat,max_tokens:1.2})).status,400);
   assert.equal((await call('/v1/capacity',consumer)).models[0].free_slots,1);
 });
+
+test('disconnect reports are scoped to a single worker run and only shown to admins',async t=>{
+  const {call,token,device,dir}=await setup(t);
+  const instance='d'.repeat(32);
+  const leave=body=>call('/worker/leave',device,body);
+  const state=async()=> (await call('/admin/state',token)).devices[0];
+  await call('/worker/poll',device,{...info,instance});
+  await leave({instance:'a'.repeat(32),reason:'process_exit',exitCode:1});
+  assert.equal((await state()).online,true);
+  for (const invalid of [{instance:'bad'}, {reason:'secret prompt'}, {update:'secret'}, {exitCode:0.5},
+      {exitCode:2147483648}, {exitCode:'audit-canary'}])
+    assert.equal((await leave({instance,...invalid})).status,400);
+  assert.equal((await state()).online,true);
+  await leave({instance,reason:'process_exit',exitCode:-1,update:'checking',message:'audit-canary'});
+  const report=(await state()).lastDisconnect;
+  assert.equal(report.reason,'process_exit');
+  assert.equal(report.exitCode,-1);
+  assert.equal(report.update,'checking');
+  assert.ok(report.time<=Date.now());
+  assert.equal((await call('/worker/control',device,{})).lastDisconnect,undefined);
+  assert.ok(!readFileSync(join(dir,'disconnects.json'),'utf8').includes('audit-canary'));
+  await call('/worker/poll',device,info);
+  assert.equal((await state()).lastDisconnect.time,report.time);
+  assert.equal((await leave({})).status,200);
+  assert.equal((await state()).lastDisconnect.reason,'worker_disconnected');
+  assert.ok(!readFileSync(join(dir,'disconnects.json'),'utf8').includes('audit-canary'));
+});
+
+test('last disconnect survives a gateway restart and expires even while idle',async t=>{
+  const {disconnects}=await import('../../src/gateway/disconnects.mjs');
+  const dir=mkdtempSync(join(tmpdir(),'gateway-history-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const id='123456789abc';
+  const history=disconnects(dir);
+  const state=store=>store.adminState({devices:[{id}]}).devices[0].lastDisconnect;
+  history.record(id,{reason:'engine_unavailable'});
+  const restored=disconnects(dir);
+  const event=state(restored);
+  assert.equal(event.reason,'engine_unavailable');
+  restored.sweep(event.time+72*3600000);
+  assert.equal(state(restored),undefined);
+  assert.equal(state(disconnects(dir)),undefined);
+});
+
+test('an explicit diagnostic upload is private, bounded and cannot withdraw a server',async t=>{
+  const {call,device,consumer,token,id,dir}=await setup(t);
+  const event={time:Date.now(),reason:'process_exit',code:19,update:'enabled'};
+  const upload=(entries,key=device)=>call('/worker/diagnostics',key,{entries,version:'1.14.4'});
+  const report='/admin/diagnostics/'+id;
+  await call('/worker/poll',device,info);
+  assert.equal((await upload([event],consumer)).status,401);
+  assert.equal((await upload([])).status,400);
+  assert.equal((await upload(Array(61).fill(event))).status,400);
+  for (const extra of [{reason:'audit-canary'},{update:'audit-canary'},{message:'audit-canary'},
+      {time:Date.now()-72*3600000},{code:'audit-canary'}])
+    assert.equal((await upload([{...event,...extra}])).status,400);
+  assert.equal((await upload([event])).status,200);
+  assert.equal((await call(report,device)).status,401);
+  assert.equal((await call(report,consumer)).status,401);
+  assert.deepEqual((await call(report,token)).entries,[event]);
+  const state=(await call('/admin/state',token)).devices[0];
+  assert.ok(state.online);
+  assert.equal(state.diagnostics.count,1);
+  assert.equal(state.diagnostics.entries,undefined);
+  assert.equal((await call('/worker/control',device,{})).diagnostics,undefined);
+  assert.ok(!readFileSync(join(dir,'disconnects.json'),'utf8').includes('audit-canary'));
+  const {disconnects}=await import('../../src/gateway/disconnects.mjs');
+  const history=disconnects(dir);
+  assert.deepEqual(history.report(id).entries,[event]);
+  history.sweep(Date.now()+72*3600000);
+  assert.equal(disconnects(dir).report(id),undefined);
+  await call('/admin/change',token,{action:'revoke',id:'device-'+id});
+  assert.equal((await call(report,token)).status,404);
+});

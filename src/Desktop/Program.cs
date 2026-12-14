@@ -98,6 +98,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
+            if (!preview) RecoveryLog.Record(Vault.Root,DateTimeOffset.UtcNow,"desktop_error",ex.HResult,"unknown");
             if (preview) File.WriteAllText(Path.Combine(Path.GetTempPath(), "connector-preview-error.log"),ex.ToString());
             else MessageBox.Show(ex.Message, "Shoggoth Connector", MessageBoxButton.OK, MessageBoxImage.Error);
             Environment.ExitCode = 1;

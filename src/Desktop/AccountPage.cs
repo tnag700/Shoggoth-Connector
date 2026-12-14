@@ -198,7 +198,7 @@ public partial class ConnectorWindow
                 await _account.Revoke(device.Id);
                 if (local!=null)
                 {
-                    if (local.IsRunning) await local.Stop();
+                    if (local.ConnectedOrRecovering) await local.Stop();
                     local.ForgetDevice();
                     if (local==_worker) { _state=null; _rejected=false; }
                 }
@@ -270,7 +270,7 @@ public partial class ConnectorWindow
     {
         if (!_account.SignedIn) { AccountClick(sender,e); return; }
         await Execute(async ()=>{
-            if (_rejected && !_worker.IsRunning) _worker.ForgetDevice();
+            if (_rejected && !_worker.ConnectedOrRecovering) _worker.ForgetDevice();
             await _worker.Attach(_account);
             _rejected=false;
             await Poll();

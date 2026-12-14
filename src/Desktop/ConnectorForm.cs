@@ -102,6 +102,10 @@ public partial class ConnectorWindow : Window
                 GatewayResponded(true);
                 await Task.Delay(350);
                 Capture("overview");
+                SwitchPage(LogPage);
+                PreviewDiagnostics();
+                await Task.Delay(150);
+                Capture("diagnostics");
                 SwitchPage(AccountPage);
                 Registration(false);
                 await Task.Delay(150);
@@ -140,7 +144,7 @@ public partial class ConnectorWindow : Window
                 await Task.Delay(180);
                 Capture("update-progress");
                 DownloadDetails.Visibility=Visibility.Collapsed;
-                _stagedVersion="1.14.3";
+                _stagedVersion=Updates.Current.ToString(3);
                 ShowReadyUpdate();
                 UpdatesCard.BringIntoView();
                 await Task.Delay(180);
@@ -215,7 +219,7 @@ public partial class ConnectorWindow : Window
         _lines.Enqueue($"{DateTime.Now:HH:mm:ss}   {text}");
         Journal.Text=string.Join(Environment.NewLine,_lines);
         Journal.ScrollToEnd();
-        if (_worker.IsRunning && _state?.Online!=true) Detail.Text=text;
+        if (_worker.ConnectedOrRecovering && _state?.Online!=true) Detail.Text=text;
     }
 
     private void Notify(string text)
@@ -229,6 +233,11 @@ public partial class ConnectorWindow : Window
     {
         try
         {
+            var update=_stagedVersion!=null ? "ready" : _checking!=null ?
+                (DownloadDetails.Visibility==Visibility.Visible ? "downloading" : "checking") :
+                Primary.Options.ChecksEnabled && Primary.Options.AutoUpdate ? "enabled" : "disabled";
+            var now=DateTimeOffset.UtcNow;
+            await Task.WhenAll(_workers.Select(w=>w.Supervise(now,update)));
             await Poll();
             if (_account.HasSession && DateTime.UtcNow>=_nextAccountCheck) await RefreshAccount();
         }
@@ -337,7 +346,7 @@ public partial class ConnectorWindow : Window
             _suggestion=result.Suggestion;
             // An older worker can still be serving an automatically chosen endpoint.
             // A scan cannot tell which address that worker is actually using.
-            if (_worker.IsRunning)
+            if (_worker.ConnectedOrRecovering)
             {
                 ShowEngine("Подключение прежней версии");
                 Model.Text="После отключения выберите адрес и модели через «Настроить».";
@@ -364,6 +373,7 @@ public partial class ConnectorWindow : Window
         try
         {
             _state=await _worker.Control();
+            _worker.ObserveConnection(_state.Online);
             GatewayResponded(true);
             if (Message.Text.StartsWith("Нет связи")) Notify("");
         }
@@ -372,12 +382,13 @@ public partial class ConnectorWindow : Window
             _state=null;
             _rejected=true;
             GatewayResponded(true);
-            if (!_preview && _worker.IsRunning) await _worker.Stop();
+            if (!_preview && _worker.ConnectedOrRecovering) await _worker.Stop();
             throw;
         }
         catch (Exception)
         {
             _state=null;
+            _worker.ObserveConnection(null);
             GatewayResponded(false);
             Notify("Нет связи со шлюзом. Повторяем подключение.");
         }
@@ -387,7 +398,7 @@ public partial class ConnectorWindow : Window
     {
         RenderAccount();
         bool registered=_worker.Registered && !_rejected;
-        bool running=_worker.IsRunning;
+        bool running=_worker.ConnectedOrRecovering;
         bool online=running && _state?.Online==true;
         bool pending=_state?.Trust=="blocked";
         bool paused=_state is { LocalPaused:true } or { Paused:true };
@@ -414,7 +425,7 @@ public partial class ConnectorWindow : Window
         ConnectButton.ToolTip=running ? "Разорвать связь этого движка со шлюзом. Запрос может прерваться. Чтобы дождаться ответа, сначала выключите «Принимать задачи»." :
             ready ? "Разрешить шлюзу направлять запросы участников на выбранные модели. Если включена пауза, она сохранится." :
             "Запустите движок, проверьте адрес и модели через «Настроить», затем нажмите «Обновить».";
-        Activity.Text=!running?"Отключено от шлюза":!online?"Ожидаем подключения":pending?"Администратор должен разрешить генерацию для этого сервера.":paused?
+        Activity.Text=_worker.Recovering?"Восстанавливаем подключение…":!running?"Отключено от шлюза":!online?"Ожидаем подключения":pending?"Администратор должен разрешить генерацию для этого сервера.":paused?
             (_state!.InFlight?"Завершаем текущий ответ":"Новые запросы приостановлены"):
             busy || _state!.InFlight ? "Идёт генерация" :
             _state.Accepting ? "Готов принимать запросы участников шлюза" : "Ожидаем разрешения на приём запросов";
@@ -427,7 +438,7 @@ public partial class ConnectorWindow : Window
 
     private void Start()
     {
-        if (_exiting || _server is null || _worker.IsRunning) return;
+        if (_exiting || _server is null || _worker.ConnectedOrRecovering) return;
         EnsureUnique(_worker,_server.Origin);
         _worker.Start(_server);
         Log("Запускаем коннектор…");
@@ -459,7 +470,7 @@ public partial class ConnectorWindow : Window
     });
     private async void ScanClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{await Inspect();await Poll();});
     private async void ConnectionClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{
-        if (_worker.IsRunning)
+        if (_worker.ConnectedOrRecovering)
         {
             await _worker.Stop();
             Log("Коннектор остановлен");
@@ -636,7 +647,7 @@ public partial class ConnectorWindow : Window
             throw new ArgumentException("Описания должны быть в одну строку, до 200 знаков.");
         bool changed=ApiMode!=current.Protocol || address!=current.Server || !ids.SequenceEqual(current.Models ?? []) ||
             EngineKey.Password.Length>0 || ClearKey.IsChecked==true;
-        if(changed && _worker.IsRunning) throw new InvalidOperationException("Сначала отключитесь в разделе «Обзор».");
+        if(changed && _worker.ConnectedOrRecovering) throw new InvalidOperationException("Сначала отключитесь в разделе «Обзор».");
         var next=current with { Port=0, Model="", ConnectOnLaunch=Automatic.IsChecked==true,
             Server=address, Models=ids, Description=description, Protocol=ApiMode,
             ShareHardware=ShareHardware.IsChecked==true,
@@ -657,7 +668,76 @@ public partial class ConnectorWindow : Window
     });
     private void SettingsClick(object sender,RoutedEventArgs e) => ShowAppSettings();
     private void EditConnectionClick(object sender,RoutedEventArgs e) => ShowConnection();
-    private void LogClick(object sender,RoutedEventArgs e) => SwitchPage(LogPage);
+    private DiagnosticEntry[] _diagnostics=[];
+    private string? _diagnosticDevice;
+
+    private void LogClick(object sender,RoutedEventArgs e)
+    {
+        if (_executing) return;
+        SwitchPage(LogPage);
+        PreviewDiagnostics();
+    }
+
+    private void ReloadLogClick(object sender,RoutedEventArgs e)
+    {
+        if (!_executing) PreviewDiagnostics();
+    }
+
+    private static string DescribeEvent(DiagnosticEntry entry)
+    {
+        string action=entry.Reason switch
+        {
+            "start"=>"Запуск", "stop"=>"Остановка", "retry"=>"Новая попытка", "retry_limit"=>"Попытки исчерпаны",
+            "restart"=>"Перезапуск", "update"=>"Установка", "start_failed"=>"Ошибка запуска",
+            "process_exit"=>"Сбой процесса", "desktop_error"=>"Ошибка приложения",
+            "online"=>"В пуле", "offline"=>"Вне пула", _=>"Нет связи со шлюзом"
+        };
+        string update=entry.Update switch
+        {
+            "enabled"=>"включено", "disabled"=>"выключено", "ready"=>"готово", "checking"=>"проверка",
+            "downloading"=>"загрузка", "installing"=>"установка", _=>"нет данных"
+        };
+        var time=DateTimeOffset.FromUnixTimeMilliseconds(entry.Time).ToLocalTime();
+        return $"{time:dd.MM HH:mm:ss} · {action} · код {entry.Code} · обновление {update}";
+    }
+
+    private void PreviewDiagnostics()
+    {
+        UploadLog.IsEnabled=false;
+        DiagnosticPreview.Clear();
+        DiagnosticStatus.Text="";
+        try
+        {
+            _diagnosticDevice=_worker.DeviceId;
+            DiagnosticTarget.Text=_diagnosticDevice==null ? "Сначала привяжите сервер в разделе «Обзор»." :
+                $"Подключение {_diagnosticDevice} · коннектор {Updates.Current.ToString(3)}";
+            _diagnostics=_worker.DiagnosticEntries();
+            DiagnosticPreview.Text=string.Join(Environment.NewLine,_diagnostics.Reverse().Select(DescribeEvent));
+            DiagnosticStatus.Text=_diagnostics.Length==0 ? "Событий пока нет." : $"Событий для отправки — {_diagnostics.Length}.";
+            UploadLog.IsEnabled=_diagnosticDevice!=null && _diagnostics.Length>0;
+        }
+        catch (Exception) { DiagnosticStatus.Text="Не удалось прочитать локальный журнал."; }
+    }
+
+    private async void UploadLogClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{
+        if (_diagnosticDevice==null || _diagnosticDevice!=_worker.DeviceId)
+        {
+            PreviewDiagnostics();
+            return;
+        }
+        UploadLog.IsEnabled=false;
+        DiagnosticStatus.Text="Отправляем журнал…";
+        try
+        {
+            await _worker.UploadDiagnostics(_diagnostics);
+            DiagnosticStatus.Text=$"Передано событий — {_diagnostics.Length}. Администратор увидит их в карточке устройства.";
+        }
+        catch (Exception)
+        {
+            DiagnosticStatus.Text="Не удалось отправить журнал. Обновите список и проверьте соединение и привязку.";
+            UploadLog.IsEnabled=true;
+        }
+    });
     private async void OverviewClick(object sender,RoutedEventArgs e)
     {
         if (_executing) return;
