@@ -34,6 +34,18 @@ internal static class OpenCodeTests
         ],[]);
         var grouped=OpenCodeConfig.Catalog(overview);
         Check(grouped.Length==1 && grouped[0].Context==8192,"контекст общего пула");
+        MustReject(()=>OpenCodeConfig.Catalog(overview,true));
+        var owned=overview with {OpenCodeOwners=true,Servers=[
+            overview.Servers[0] with {Owner="alice",OpenCodeRoute="alice~1234567890abcdef"},
+            overview.Servers[1] with {Owner="bob",OpenCodeRoute="bob~fedcba0987654321"},
+            overview.Servers[1] with {Owner="alice",OpenCodeRoute="alice~1234567890abcdef",Models=[new("team/Qwen:4",16384)]},
+            overview.Servers[1]
+        ]};
+        var expanded=OpenCodeConfig.Catalog(owned,true);
+        Check(expanded.Length==3 && expanded[0].Context==8192 && expanded[1].Context==16384 && expanded[2].Context==8192,
+            "общий минимум и независимые контексты двух исполнителей");
+        MustReject(()=>OpenCodeConfig.Catalog(owned with {Servers=[owned.Servers[0] with {Owner="fake"}]},true));
+        MustReject(()=>OpenCodeConfig.Catalog(owned with {Servers=[owned.Servers[0] with {OpenCodeRoute="{file:key}"}]},true));
         MustReject(()=>OpenCodeConfig.Catalog(new GatewayOverview([],[])));
         MustReject(()=>OpenCodeConfig.Catalog(new GatewayOverview([
             overview.Servers[0] with {Models=[new("{file:example}",4096)]}],[])));
@@ -52,6 +64,9 @@ internal static class OpenCodeTests
             Check(saved.AsSpan().StartsWith(Encoding.UTF8.Preamble) &&
                 Encoding.UTF8.GetString(saved).Contains("/* оставить */ "+other+",}"),"комментарии или второй провайдер");
             Check(target.Configure(saved,grouped,keyPath).SequenceEqual(saved),"повторное подключение изменило файл");
+            var ownerConfig=target.Configure(saved,expanded,keyPath);
+            Check(Encoding.UTF8.GetString(ownerConfig).Contains("@alice · team/Qwen:4"),"подпись владельца");
+            Check(target.Configure(ownerConfig,grouped,keyPath).SequenceEqual(saved),"выключение режима владельцев");
             var changed=target.Configure(saved,[new("model-0",16384)],keyPath);
             Check(!Encoding.UTF8.GetString(changed).Contains("team/Qwen:4"),"устаревшая модель");
             MustReject(()=>target.Configure(saved,grouped,keyPath+".other"));
@@ -91,15 +106,20 @@ internal static class OpenCodeTests
             {
                 if (native) File.WriteAllText(jsonc,"// настройки OpenCode 2\n{\"providers\":{},}");
                 else File.Delete(jsonc);
-                await target.Connect(account,default);
+                var catalog=await target.Connect(account,default,true);
+                string pinned=catalog.Single(m=>m.Id.StartsWith("model-0~contributor~")).Id;
                 string listing=modern ? await RunCli(executable,home,"models","--standalone")
                     : await RunCli(executable,home,"models","cyberkolkhoz");
                 Check(listing.Contains("cyberkolkhoz/model-0") && listing.Contains("cyberkolkhoz/model-1"),"список CLI");
-                var run=new List<string>{"run","-m","cyberkolkhoz/model-0","Read fixture.txt using read."};
-                if (modern) run.Insert(1,"--standalone");
-                string response=await RunCli(executable,home,run.ToArray());
-                Check(response.Contains("TOOL_ROUNDTRIP_OK"),"нет ответа после вызова инструмента");
-                Console.WriteLine($"OpenCode {version} ({(native ? "providers" : "provider")}) -> gateway -> worker -> SSE + read + final OK");
+                Check(listing.Contains("cyberkolkhoz/"+pinned),"нет модели с владельцем");
+                foreach (string model in new[]{"model-0",pinned})
+                {
+                    var run=new List<string>{"run","-m","cyberkolkhoz/"+model,"Read fixture.txt using read."};
+                    if (modern) run.Insert(1,"--standalone");
+                    string response=await RunCli(executable,home,run.ToArray());
+                    Check(response.Contains("TOOL_ROUNDTRIP_OK"),"нет ответа после вызова инструмента");
+                }
+                Console.WriteLine($"OpenCode {version} ({(native ? "providers" : "provider")}) -> pool + owner -> gateway -> worker -> SSE + read + final OK");
             }
         }
     }

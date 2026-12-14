@@ -125,7 +125,8 @@ internal sealed class Account : IDisposable
     }
 
     public Task<EfficiencyBoard> Efficiency(CancellationToken ct) => Post<EfficiencyBoard>("efficiency",new {},ct:ct);
-    public Task<GatewayOverview> Overview(CancellationToken ct) => Post<GatewayOverview>("overview",new {},ct:ct);
+    public Task<GatewayOverview> Overview(CancellationToken ct,bool openCodeOwners=false) =>
+        Post<GatewayOverview>("overview",openCodeOwners ? new { openCodeOwners=true } : new {},ct:ct);
     public Task Attach(string device) => Post<object>("connect",new {device});
     public Task Revoke(string id) => Post<object>("revoke",new {id});
     public Task EndSession(string id) => Post<object>("end-session",new {id});

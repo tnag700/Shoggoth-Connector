@@ -32,16 +32,18 @@ internal sealed class OpenCodeConfig(string configDirectory,string privateDirect
         WriteIndented=true,Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    internal async Task<PoolModel[]> Connect(Account account,CancellationToken ct)
+    internal async Task<PoolModel[]> Connect(Account account,CancellationToken ct,bool includeOwners=false)
     {
         if (!account.SignedIn) throw new InvalidOperationException("Сначала войдите в аккаунт шлюза.");
-        var overview=await account.Overview(ct);
+        var overview=await account.Overview(ct,includeOwners);
         overview.Validate();
-        var models=Catalog(overview);
+        var models=Catalog(overview,includeOwners);
         string keyPath=Path.Combine(privateDirectory,"opencode-"+account.Name+".key");
         string path=ConfigPath();
         byte[]? original=ReadConfig(path);
         byte[] updated=Configure(original,models,keyPath);
+        if (updated.Length>4*1024*1024)
+            throw new InvalidOperationException("Список не помещается в настройки OpenCode. Оставьте только общий пул.");
         ct.ThrowIfCancellationRequested();
         string key=await account.GetHarnessKey();
         ct.ThrowIfCancellationRequested();
@@ -49,7 +51,7 @@ internal sealed class OpenCodeConfig(string configDirectory,string privateDirect
         return models;
     }
 
-    internal static PoolModel[] Catalog(GatewayOverview overview)
+    internal static PoolModel[] Catalog(GatewayOverview overview,bool includeOwners=false)
     {
         // A request may land on any server advertising the same model.
         var models=overview.Servers.SelectMany(s=>s.Models)
@@ -61,7 +63,31 @@ internal sealed class OpenCodeConfig(string configDirectory,string privateDirect
         if (models.Any(m=>!Regex.IsMatch(m.Id,@"\A[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}\z") ||
             m.Id is "constructor" or "prototype" || m.Context is <512 or >4194304))
             throw new InvalidDataException("Шлюз прислал некорректное имя модели или размер контекста.");
-        return models;
+        if (!includeOwners) return models;
+        if (!overview.OpenCodeOwners)
+            throw new InvalidOperationException("Шлюз ещё не поддерживает выбор владельца. Снимите флажок для общего пула.");
+
+        // One entry per owner and model, even if several of their servers offer it.
+        var routes=overview.Servers.Where(s=>s.Owner!=null).ToArray();
+        foreach (var server in routes)
+        {
+            if (server.OpenCodeRoute is not string route ||
+                !Regex.IsMatch(route,@"\A[a-z0-9][a-z0-9_-]{2,31}~[a-f0-9]{16}\z") ||
+                !route.StartsWith(server.Owner+"~",StringComparison.Ordinal))
+                throw new InvalidDataException("Шлюз не подтвердил владельца модели. Обновите список.");
+        }
+        var pinned=routes.SelectMany(s=>s.Models.Select(m=>new PoolModel(m.Id+"~"+s.OpenCodeRoute,m.Context)))
+            .GroupBy(m=>m.Id,StringComparer.Ordinal)
+            .Select(g=>new PoolModel(g.Key,g.Min(m=>m.Context)))
+            .OrderBy(m=>m.Id,StringComparer.Ordinal);
+        return [..models,..pinned];
+    }
+
+    internal static string ModelName(string id,bool withOwners)
+    {
+        if (!withOwners) return id;
+        var parts=id.Split('~');
+        return parts.Length==3 ? "@"+parts[1]+" · "+parts[0] : id+" · общий пул";
     }
 
     private string ConfigPath()
@@ -105,10 +131,12 @@ internal sealed class OpenCodeConfig(string configDirectory,string privateDirect
             // OpenCode 2 also supports the V1 entry. A fresh profile can be shared by both CLIs.
             string section=modern ? "providers" : "provider";
             var auth=new {baseURL=baseUrl,apiKey=reference};
+            bool withOwners=models.Any(m=>m.Id.Contains('~'));
             var catalog=models.ToDictionary(m=>m.Id,m=>{
                 // The gateway advertises context size only. Reserve most of it for input and tools.
                 var limit=new {context=m.Context,output=Math.Min(8192,m.Context/4)};
-                return modern ? (object)new {modelID=m.Id,name=m.Id,limit} : new {name=m.Id,limit};
+                string label=ModelName(m.Id,withOwners);
+                return modern ? (object)new {modelID=m.Id,name=label,limit} : new {name=label,limit};
             });
             const string name="Киберколхоз";
             object provider=modern

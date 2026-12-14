@@ -22,6 +22,8 @@ public partial class ConnectorWindow
         bool signedIn=_account.SignedIn || _preview;
         if (_openCodeSignedIn==signedIn && signedIn) return;
         _openCodeSignedIn=signedIn;
+        OpenCodeOwners.Visibility=VisibleIf(signedIn);
+        OpenCodeOwners.IsChecked=Primary.Options.OpenCodeOwners;
         if (signedIn)
         {
             OpenCodeConnect.Content="Подключить Киберколхоз к OpenCode";
@@ -53,11 +55,23 @@ public partial class ConnectorWindow
             OpenCodeModels.Text="";
             try
             {
-                var models=await OpenCodeConfig.ForUser().Connect(_account,_shutdown.Token);
+                bool includeOwners=OpenCodeOwners.IsChecked==true;
+                var models=await OpenCodeConfig.ForUser().Connect(_account,_shutdown.Token,includeOwners);
                 OpenCodeConnect.Content="Обновить модели и ключ";
-                OpenCodeStatus.Text="Готово  ·  Моделей в настройках — "+models.Length+". Перезапустите OpenCode и выберите модель.";
-                OpenCodeModels.Text=string.Join("\n",models.Take(6).Select(m=>m.Id+"  ·  "+m.ContextLabel));
+                int pinned=models.Count(m=>m.Id.Contains('~'));
+                int owners=models.Where(m=>m.Id.Contains('~')).Select(m=>m.Id.Split('~')[1]).Distinct().Count();
+                string details=includeOwners ? $"  ·  Владельцев — {owners}  ·  Персональных вариантов — {pinned}" : "";
+                OpenCodeStatus.Text=$"Готово  ·  Моделей в пуле — {models.Length-pinned}"+details+". Перезапустите OpenCode.";
+                OpenCodeModels.Text=string.Join("\n",models.Take(6).Select(m=>OpenCodeConfig.ModelName(m.Id,pinned>0)+"  ·  "+m.ContextLabel));
                 if (models.Length>6) OpenCodeModels.Text+="\nЕщё "+(models.Length-6)+" в списке OpenCode";
+                if (includeOwners!=Primary.Options.OpenCodeOwners)
+                {
+                    try { Primary.Configure(Primary.Options with {OpenCodeOwners=includeOwners},"",false); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        OpenCodeStatus.Text+=" Список обновлён, но запомнить флажок не удалось.";
+                    }
+                }
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
             {

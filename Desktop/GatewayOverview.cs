@@ -38,6 +38,7 @@ internal sealed record PoolRequest(string Model,int ElapsedSeconds)
 internal sealed record PoolServer(string Id,string? Owner,string Engine,string Description,
     PoolModel[] Models,bool Available,int QueueLimit,PoolRequest? Active)
 {
+    public string? OpenCodeRoute { get; init; }
     internal bool IsLocal { get; init; }
     public string OwnerLabel => (Owner==null ? "Без аккаунта" : "@"+Owner)+(IsLocal ? "  ·  этот ПК" : "");
     public string ServerLabel => (Engine=="OpenAI" ? "OpenAI API" : Engine)+"  ·  "+Id[..6];
@@ -48,6 +49,7 @@ internal sealed record PoolServer(string Id,string? Owner,string Engine,string D
 
 internal sealed record GatewayOverview(PoolServer[] Servers,PoolRequest[] Queue)
 {
+    public bool OpenCodeOwners { get; init; }
     // One slot per server, even if it offers several models. Queue entries have no server yet.
     public int Free => Servers.Count(s=>s.Available);
     public int ModelCount => Servers.SelectMany(s=>s.Models).Select(m=>m.Id).Distinct().Count();

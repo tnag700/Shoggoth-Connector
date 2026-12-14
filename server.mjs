@@ -81,7 +81,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
   const auth=security(dir,keys,fail);
   const {audit}=auth;
   const workers = new Map();
-  const pool = scheduler({workers,send,dispatch,timeout,waitMs,maxBytes});
+  const pool = scheduler({workers,send,dispatch,timeout,waitMs,maxBytes,ownerOf:id=>members.openCodeRoute(id)});
   const members = accounts({dir,keys,fail});
   const download=release(dir,send,fail,releaseKey);
   const panel = dashboard({dir,keys,workers,pool,send,fail,retire,members});
@@ -109,6 +109,11 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
   // reserved until its result, cancellation or expiry. Never replay a paid turn.
   function dispatch(w) {
     if (!accepts(w) || !w.waiting || w.waiting.destroyed || w.waiting.writableEnded || !w.job || w.job.sent) return;
+    if (w.job.owner && members.openCodeRoute(w.id)!==w.job.owner) {
+      send(w.job.client,503,{error:{message:'model_offline'}});
+      w.job=null;
+      return;
+    }
     w.job.sent = true;
     const request = w.job.request;
     send(w.waiting, 200, { id: w.job.id, request: Buffer.isBuffer(request) ? JSON.parse(request) : request });
@@ -237,7 +242,14 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
         return send(res,registering ? 201 : 200,session);
       }
       const user=members.current(token);
-      if (route==='/account/overview') return send(res,200,pool.overview(members.deviceOwners()));
+      if (route==='/account/overview') {
+        const view=pool.overview(members.deviceOwners());
+        if (body.openCodeOwners===true) {
+          view.openCodeOwners=true;
+          for (const server of view.servers) server.openCodeRoute=members.openCodeRoute(server.id);
+        }
+        return send(res,200,view);
+      }
       if (route==='/account/logout') {
         members.logout(token);
         return send(res,200,{ok:true});
@@ -336,11 +348,22 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
       const body = await readJson(req);
       // A member can lose access while the request body is still arriving.
       if (!canUseModels()) fail(401,'unauthorized');
+      // "~" is outside the engine model alphabet. Strip only a valid, unscoped owner suffix.
+      // An unknown or expired route must never fall back to another participant.
+      let owner;
+      if (!scope && typeof body.model==='string' && body.model.includes('~')) {
+        if (body.model.length>210) fail(400,'invalid_model_route');
+        const parts=body.model.split('~');
+        if (parts.length!==3 || !/^[a-z0-9][a-z0-9_-]{2,31}$/.test(parts[1]) || !/^[a-f0-9]{16}$/.test(parts[2]))
+          fail(400,'invalid_model_route');
+        owner=parts[1]+'~'+parts[2];
+        body.model=parts[0];
+      }
       const error = chatError(body);
       if (error) fail(400, error);
       sweep();
       if (scope && selected !== body.model) fail(503,'model_offline');
-      return pool.admit(body,res);
+      return pool.admit(body,res,owner);
     }
     fail(404, 'not_found');
   }

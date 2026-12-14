@@ -668,6 +668,11 @@
        <TextBlock Style="{StaticResource Label}">Киберколхоз  ·  OpenCode 1.x и 2.x</TextBlock>
        <TextBlock Style="{StaticResource Hint}">Добавим провайдера и модели шлюза в настройки OpenCode на этом ПК. Текущая модель и другие провайдеры сохранятся.</TextBlock>
        <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0">Личный ключ Shoggoth будет храниться в отдельном файле вашего профиля Windows. Запросы и переданный код увидит участник, который их обработает.</TextBlock>
+       <CheckBox Name="OpenCodeOwners" Margin="0,16,0,0" FontWeight="SemiBold"
+                 ToolTip="Снимите флажок и обновите список, чтобы оставить только общий пул.">
+        Добавить модели по владельцам
+       </CheckBox>
+       <TextBlock Style="{StaticResource Hint}" Margin="20,4,0,0">Общий пул останется. У каждой доступной модели появятся варианты с никами участников. Запрос к @нику останется у него даже в очереди. Если все его серверы отключены, выберите общий пул.</TextBlock>
        <Button Name="OpenCodeConnect" Style="{StaticResource Primary}" HorizontalAlignment="Left" Margin="0,16,0,0"
                ToolTip="Получить список моделей и указать адрес шлюза и ссылку на ключ в глобальном файле настроек OpenCode. Повторное нажатие обновит список."
                Click="OpenCodeConnectClick">Подключить Киберколхоз к OpenCode</Button>

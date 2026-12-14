@@ -214,6 +214,16 @@ export function accounts({dir,keys,fail}) {
     }
     return owners;
   }
+  // A reused login must not inherit requests from an old OpenCode configuration.
+  // This is a public routing label, not a credential. Never take it from a worker.
+  function openCodeRoute(id) {
+    for (const user of profiles.values()) {
+      if (!user.suspended && user.devices.includes(id))
+        return user.name+'~'+digest('opencode:'+accountId(user)).slice(0,16);
+    }
+    return null;
+  }
+
   function list() {
     const ids=new Set(keys.list());
     return [...profiles.values()].map(user=>({
@@ -244,6 +254,6 @@ export function accounts({dir,keys,fail}) {
     profiles.delete(name);
     return {ok:true};
   }
-  return {signIn,current,pair,enroll,attach,list,suspend,remove,logout,endSession,desktopSessionsFor,
+  return {signIn,current,pair,enroll,attach,openCodeRoute,list,suspend,remove,logout,endSession,desktopSessionsFor,
     allowsHarness,harnessKey,revokeHarnessKey,deviceOwners};
 }
