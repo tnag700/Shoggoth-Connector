@@ -1,3 +1,5 @@
+import { Readable } from 'node:stream';
+import { json as readJson } from 'node:stream/consumers';
 import { gauges } from './gauges.mjs';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -126,10 +128,12 @@ async function generate(base, key, local, job, signal) {
       await response.body?.cancel();
       throw Error('Загрузка задания, HTTP '+response.status);
     }
-    const body=await response.json();
+    // Bind cancellation to the body reader as well. After fetch resolves,
+    // a stalled body can outlive the request's internal abort listener.
+    const body=await readJson(Readable.fromWeb(response.body,{signal:transfer}));
+    transfer.throwIfAborted();
     if (body.id!==job.id || body.request?.model!==job.model)
       throw Error('Задание не соответствует предложению шлюза');
-    signal.throwIfAborted();
     job=body;
   }
   let response;

@@ -469,6 +469,9 @@ test('До загрузки всего задания коннектор под�
       heartbeats.push(pending.id);
       if (heartbeats.length===1) pending.res.end(pending.text.slice(100));
       else {
+        // With node --expose-gc, exercise cancellation after the headers and
+        // a collection while the response body is still open.
+        global.gc?.();
         cancel.abort();
       }
       pending=undefined;
