@@ -21,7 +21,7 @@ async function setup(t,prepare) {
   const server=gateway({dir,hold:15});
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
-  t.after(()=>{server.closeAllConnections();server.close();rmSync(dir,{recursive:true,force:true});});
+  t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true});});
   const base='http://127.0.0.1:'+server.address().port;
   const call=async(path,key,body)=>{
     const response=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+key},

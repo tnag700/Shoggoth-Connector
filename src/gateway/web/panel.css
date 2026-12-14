@@ -129,3 +129,11 @@ summary{cursor:pointer}
 .presence[hidden]{display:none}
 #online-members{display:flex;flex-wrap:wrap;gap:8px;padding:12px 18px 16px}
 #online-members .tag{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+
+.telemetry{grid-column:1/-1;display:grid;gap:8px;font-size:13px}
+.sample{display:flex;flex-wrap:wrap;gap:5px 16px;padding:10px 12px;border-radius:9px;background:#f2f6f9}
+.sample.current{background:#e1f6ee;color:#06584e}
+@media(prefers-color-scheme:dark){
+  .sample{background:#111d27}
+  .sample.current{background:#153c38;color:#8ce5ce}
+}

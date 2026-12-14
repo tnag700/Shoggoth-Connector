@@ -88,6 +88,13 @@ var multi=new GatewayOverview([
     new("fedcba654321","user","OpenAI","",[new("a",2048)],true,0,null)
 ],[new("a",7)]);
 multi.Validate();
+Check(!new Settings().ShareHardware,"Публикация нагрузки должна быть добровольной");
+var measured=multi.Servers[0] with {
+    Performance=new(72,[new("b",2,123,1,87,1040,458,0,30,0)],new(85,800,400,4096,8192,900,60,55))
+};
+Check(measured.DisplayModels[0].History==null && measured.DisplayModels[1].History?.Requests==2,"Замеры разных моделей смешаны");
+Check(measured.Current?.Occupancy==50 && (measured with {Active=null}).Current==null,"Устаревший контекст");
+Check(ModelStats.Rate(null)=="—" && ModelStats.Percent(0)=="0%","Нет данных и ноль должны различаться");
 Check(multi.ModelCount==2 && multi.Free==1 && multi.Servers[0].Active!.Duration=="01:13" &&
     multi.Queue[0].Duration=="00:07","Неверные счётчики или время запроса");
 try

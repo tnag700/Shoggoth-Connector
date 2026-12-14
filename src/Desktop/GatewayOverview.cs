@@ -28,8 +28,49 @@ internal sealed record EfficiencyBoard(int Hours,string Me,EfficiencyRow[] Rows,
 internal sealed record ModelCapabilities(bool? Vision=null,bool? Tools=null,bool? Reasoning=null,
     int? MaxOutputTokens=null,string[]? ReasoningEfforts=null,bool? ParallelToolCalls=null,bool? StructuredOutputs=null);
 
+internal sealed record ModelStats(string Model,long Requests,long? OutputTokens=null,long CountedOutputs=0,
+    double? DecodeTps=null,double? PrefillTps=null,double? TtftMs=null,double? QueueMs=null,
+    double? CachePercent=null,double? DraftPercent=null)
+{
+    internal static string Rate(double? rate) => rate is >=0 ? rate.Value.ToString("N1")+" ток/с" : "—";
+    internal static string Delay(double? ms) => ms is >=1000 ? (ms.Value/1000).ToString("N2")+" с"
+        : ms is >=0 ? ms.Value.ToString("N0")+" мс" : "—";
+    internal static string Percent(double? value) => value is >=0 and <=100 ? value.Value.ToString("0.#")+"%" : "—";
+    public string Summary => $"72 ч   ·   {Requests:N0} отв.   ·   {Rate(DecodeTps)}   ·   первый токен {Delay(TtftMs)}";
+    public string Details => $"Ввод {Rate(PrefillTps)}   ·   очередь {Delay(QueueMs)}   ·   кэш {Percent(CachePercent)}   ·   черновик {Percent(DraftPercent)}";
+    public string Output => OutputTokens==null ? "Объём ответа неизвестен"
+        : $"{OutputTokens:N0} токенов на выходе"+(CountedOutputs<Requests ? $"  ·  учтено {CountedOutputs} из {Requests} ответов" : "");
+}
+
+internal sealed record LiveStats(double? DecodeTps,double? Generated,double? TtftMs,double? ContextUsed,
+    double? ContextLimit,double? PrefillTps,double? DraftPercent,double? CachePercent)
+{
+    public string Speed => ModelStats.Rate(DecodeTps);
+    public string First => ModelStats.Delay(TtftMs);
+    public string Tokens => Generated?.ToString("N0") ?? "—";
+    public bool HasContext => ContextUsed>=0 && ContextLimit>0;
+    public double Occupancy => HasContext ? Math.Clamp(100*ContextUsed!.Value/ContextLimit!.Value,0,100) : 0;
+    public string Context => $"Контекст   {ContextUsed:N0} из {ContextLimit:N0}   ·   {Occupancy:0.#}%";
+    public string Details => $"Ввод {ModelStats.Rate(PrefillTps)}   ·   кэш {ModelStats.Percent(CachePercent)}   ·   черновик {ModelStats.Percent(DraftPercent)}";
+}
+
+internal sealed record HardwareStats(double? GpuPercent,double? TemperatureC,double? PowerW,double? VramMiB,
+    double? VramTotalMiB,double? RamMiB,double? RamTotalMiB)
+{
+    private static string? Memory(string label,double? used,double? total) => used>=0 && total>0
+        ? $"{label} {used/1024:0.#} / {total/1024:0.#} ГиБ" : null;
+    public string Summary => string.Join("   ·   ",new[] {
+        GpuPercent==null ? null : "GPU "+ModelStats.Percent(GpuPercent),
+        TemperatureC==null ? null : $"{TemperatureC:0} °C",PowerW==null ? null : $"{PowerW:0} Вт",
+        Memory("VRAM",VramMiB,VramTotalMiB),Memory("RAM",RamMiB,RamTotalMiB)
+    }.Where(value=>value!=null));
+}
+
+internal sealed record ServerPerformance(int Hours,ModelStats[]? Models,LiveStats? Live=null,HardwareStats? Hardware=null);
+
 internal sealed record PoolModel(string Id,int Context,string? Description=null,ModelCapabilities? Capabilities=null)
 {
+    public ModelStats? History { get; init; }
     public string ContextLabel => Context.ToString("N0")+" ток."
         +(Capabilities?.Vision==true ? " · Зрение" : "")
         +(Capabilities?.Tools==true ? " · Инструменты" : "")
@@ -52,6 +93,11 @@ internal sealed record OnlineMember(string Name,string[] Versions)
 internal sealed record PoolServer(string Id,string? Owner,string Engine,string Description,
     PoolModel[] Models,bool Available,int QueueLimit,PoolRequest? Active)
 {
+    public ServerPerformance? Performance { get; init; }
+    public LiveStats? Current => Active==null ? null : Performance?.Live;
+    public PoolModel[] DisplayModels => Models.Select(model=>model with {
+        History=Performance?.Hours==72 ? Performance.Models?.FirstOrDefault(row=>row?.Model==model.Id && row.Requests>0) : null
+    }).ToArray();
     public string? OpenCodeRoute { get; init; }
     public string? ConnectorVersion { get; init; }
     public string ConnectorLabel => OnlineMember.ValidVersion(ConnectorVersion)

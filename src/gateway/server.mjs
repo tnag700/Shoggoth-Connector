@@ -1,3 +1,5 @@
+import { observeGeneration } from './generation.mjs';
+import { telemetry, updateGauges } from './telemetry.mjs';
 import { createServer } from 'node:http';
 import { scheduler, accepts, modelContext } from './pool.mjs';
 import { dashboard, staticPage } from './dashboard.mjs';
@@ -82,10 +84,11 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
   const auth=security(dir,keys,fail);
   const {audit}=auth;
   const workers = new Map();
-  const pool = scheduler({workers,send,dispatch,timeout,waitMs,maxBytes,ownerOf:id=>members.openCodeRoute(id)});
+  const stats = telemetry(dir);
+  const pool = scheduler({performance:stats.snapshot,workers,send,dispatch,timeout,waitMs,maxBytes,ownerOf:id=>members.openCodeRoute(id)});
   const members = accounts({dir,keys,fail});
   const download=release(dir,send,fail,releaseKey);
-  const panel = dashboard({dir,keys,workers,pool,send,fail,retire,members});
+  const panel = dashboard({performance:stats.snapshot,dir,keys,workers,pool,send,fail,retire,members});
   function retire(w, message) {
     if (w.waiting) send(w.waiting, 200, { retry: true });
     if (w.job) send(w.job.client, 503, { error: { message } });
@@ -94,6 +97,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
   }
   function sweep() {
     const now = Date.now();
+    stats.sweep(now);
     for (const w of workers.values()) {
       if (now - w.seen > ttl || !keys.deviceActive(w.hash)) retire(w, 'worker_offline');
       else if (w.job && now > w.job.deadline) {
@@ -116,6 +120,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
       return;
     }
     w.job.sent = true;
+    w.job.sentAt = Date.now();
     const request = w.job.request;
     send(w.waiting, 200, { id: w.job.id, request: Buffer.isBuffer(request) ? JSON.parse(request) : request });
     w.job.request = null;
@@ -157,6 +162,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     w.info = desc;
     w.seen = Date.now();
     panel.remember(w);
+    updateGauges(w,info);
     w.running = Boolean(info.running || info.busy);
     if (info.running) return send(res, 200, { cancel: info.running !== w.job?.id });
     if (w.job?.sent) {
@@ -196,12 +202,15 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
         'Content-Type': job.stream ? 'text/event-stream' : 'application/json',
         'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'
       });
+      const observer=observeGeneration(job);
       let bytes = 0;
       const limit = new Transform({ transform(chunk, enc, next) {
         bytes += chunk.length;
+        observer.push(chunk);
         next(bytes > 32 * MiB ? Error('response_too_large') : null, chunk);
       }});
       await pipeline(req, limit, job.client);
+      if (job.client.writableFinished) stats.record(w,job.model,observer.finish());
       send(res, 200, {});
     } finally {
       if (w.job === job) w.job = null;
@@ -348,7 +357,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
       if (!scope && route === '/v1/servers') {
         const servers = slots.map(slot=>{
           const worker=workers.get(slot.id);
-          return {...slot,details:worker.details ?? {},imageTransport:worker.chatParts,
+          return {...slot,performance:stats.snapshot(worker),details:worker.details ?? {},imageTransport:worker.chatParts,
             capabilitiesByModel:Object.fromEntries(worker.capabilities)};
         });
         return send(res,200,{servers});
@@ -392,6 +401,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
   const server = createServer((req,res) => handle(req,res).catch(e =>
     send(res, e.status || 500, { error: { message: e.status ? e.message : 'gateway_error', param:e.status===400 ? e.param : undefined } })));
   server.requestTimeout = timeout + 30000;
+  server.on('close', stats.close);
   server.on('close', () => clearInterval(timer));
   return server;
 }

@@ -13,7 +13,7 @@ async function fixture(t) {
   const server=gateway({dir,hold:20});
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
-  t.after(()=>{server.closeAllConnections();server.close();rmSync(dir,{recursive:true,force:true});});
+  t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true});});
   const base='http://127.0.0.1:'+server.address().port;
   const keys=credentials(dir),primary=secret();
   keys.grant('admin',primary);

@@ -86,4 +86,4 @@ try {
   assert.equal((await byDevice()).status,401);
   assert.deepEqual(errors,[]);
   console.log('Registration, invalid code, pairing, signout, login, revocation OK');
-} finally {await browser.close();server.closeAllConnections();server.close();rmSync(dir,{recursive:true,force:true});}
+} finally {await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true});}

@@ -1,0 +1,120 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {observeGeneration} from '../../src/gateway/generation.mjs';
+import {telemetry,updateGauges} from '../../src/gateway/telemetry.mjs';
+import {gauges,machineSample,slotSample} from '../../src/worker/gauges.mjs';
+
+test('SSE: границы UTF-8, роль, reasoning, timings и повторное usage',()=>{
+  let now=105;
+  const observer=observeGeneration({sentAt:100,stream:true,waitMs:24},()=>now);
+  const event=value=>{
+    const bytes=Buffer.from('data: '+JSON.stringify(value)+'\r\n\r\n');
+    for (const byte of bytes) observer.push(Buffer.from([byte]));
+  };
+  event({choices:[{delta:{role:'assistant',content:''}}]});
+  now=140;
+  event({choices:[{delta:{reasoning_content:'приватно'}}]});
+  now=300;
+  event({choices:[{finish_reason:'length'}],timings:{prompt_n:50,cache_n:50,prompt_ms:200,
+    predicted_n:20,predicted_ms:500,draft_n:10,draft_n_accepted:7}});
+  for (let i=0;i<2;i++) event({choices:[],usage:{prompt_tokens:100,completion_tokens:20}});
+  observer.push(Buffer.from('data: [DONE]'));
+  assert.deepEqual(observer.finish(),{output:20,decoded:20,decodeMs:500,processed:50,prefillMs:200,
+    draft:10,accepted:7,cached:50,cacheBase:100,firstMs:40,waitMs:24});
+});
+
+test('Ошибка, оборванный поток и слишком большой JSON не попадают в историю',()=>{
+  for (const text of ['data: {"error":{}}\ndata: [DONE]','data: {"choices":[]}', 'data: {','data: [DONE]',
+    'data: {"choices":[{"finish_reason":"error"}]}\ndata: [DONE]']) {
+    const observer=observeGeneration({stream:true});
+    observer.push(Buffer.from(text));
+    assert.equal(observer.finish(),undefined);
+  }
+  const json=observeGeneration({stream:false});
+  json.push(Buffer.alloc(1024*1024+1,32));
+  json.push(Buffer.from('{"choices":[{"message":{}}]}'));
+  assert.equal(json.finish(),undefined);
+});
+
+test('Без streaming нет времени первого токена. Ноль отличается от пропуска',()=>{
+  const observer=observeGeneration({stream:false});
+  observer.push(Buffer.from(JSON.stringify({choices:[{message:{content:'текст'}}],
+    timings:{predicted_ms:0,predicted_n:9,draft_n:2,draft_n_accepted:3},usage:{completion_tokens:0}})));
+  const sample=observer.finish();
+  assert.equal(sample.firstMs,undefined);
+  assert.equal(sample.draft,undefined);
+  assert.equal(sample.decodeMs,undefined);
+  assert.equal(sample.output,0);
+});
+
+test('Только числовые показатели, один активный слот и актуальное задание',()=>{
+  const slot={model:'q',is_processing:true,generated:12,n_ctx:9000,ctx_used:36,tok_s:65,
+    ttft_s:0.6,drafts_offered:10,drafts_accepted:0,prompt:'SECRET'};
+  assert.equal(slotSample([slot,slot],'q'),undefined);
+  assert.equal(slotSample([slot],'other'),undefined);
+  assert.equal(slotSample([{...slot,is_processing:false}],'q'),undefined);
+  const live=slotSample([slot],'q');
+  assert.equal(live.draftPercent,0);
+  assert.equal(live.ttftMs,600);
+  const hardware=machineSample({hardware:{ram_used:1024**3,gpus:[{name:'SECRET',temp:71,util:20,mem_used:1024**2}]}});
+  assert.equal(hardware.vramMiB,1);
+  assert.equal(hardware.ramMiB,1024);
+  const w={job:{sent:true,id:'new'}};
+  updateGauges(w,{running:'old',live});
+  assert.equal(w.job.live,undefined);
+  updateGauges(w,{connectorVersion:'1.14.0',running:'new',live:{...live,prompt:'SECRET',cachePercent:500},
+    hardware:{...hardware,powerW:'SECRET'}});
+  assert.equal(w.job.live.value.cachePercent,undefined);
+  assert.equal(w.job.live.value.decodeTps,65);
+  assert.equal(JSON.stringify([w,live,hardware]).includes('SECRET'),false);
+  updateGauges(w,{hardware:null});
+  assert.equal(w.hardware,undefined);
+});
+
+test('72 часа, взвешенная скорость, перезапуск, разные модели и срок жизни датчиков',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'generation-'));
+  let stats=telemetry(dir);
+  t.after(()=>{stats.close();rmSync(dir,{recursive:true,force:true});});
+  const now=Date.now()-Date.now()%60000;
+  const w={id:'123456789abc',info:{model:'q'},job:{sent:true,id:'j'}};
+  stats.record(w,'q',{output:25,decoded:25,decodeMs:500,firstMs:200,waitMs:0,private:'SECRET'},now);
+  stats.record(w,'q',{output:55,decoded:55,decodeMs:1500,waitMs:100},now);
+  stats.record(w,'other',{output:9},now);
+  stats.close();
+  stats=telemetry(dir);
+  assert.equal(readFileSync(join(dir,'generation.sqlite')).includes('SECRET'),false);
+  updateGauges(w,{running:'j',live:{generated:17},hardware:{powerW:123},connectorVersion:'1.14.0'},now);
+  assert.equal(stats.snapshot(w,now).live.generated,17);
+  assert.equal(stats.snapshot(w,now+5000).live,undefined);
+  assert.equal(stats.snapshot(w,now+30000).hardware,undefined);
+  const rows=stats.snapshot(w,now+72*3600000-1).models;
+  assert.equal(rows.length,1);
+  assert.deepEqual(JSON.parse(JSON.stringify(rows[0])),{model:'q',requests:2,outputTokens:80,
+    countedOutputs:2,decodeTps:40,ttftMs:200,queueMs:50});
+  stats.sweep(now+72*3600000);
+  assert.equal(stats.snapshot(w,now+72*3600000),undefined);
+});
+
+test('Датчики выключены по умолчанию. Отключение отменяет публикацию уже полученного ответа',async t=>{
+  const paths=[];
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    paths.push(url);
+    assert.equal(options.redirect,'error');
+    return Response.json({history:['PRIVATE'],hardware:{gpus:[{power:89}]}});
+  });
+  const samples=gauges({origin:'http://localhost:8081',engine:'Basalt'},new AbortController().signal);
+  assert.equal(samples().hardware,null);
+  assert.equal(paths.length,0);
+  samples(null,true);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(samples(null,false).hardware,null);
+  assert.equal(samples(null,true).hardware,undefined);
+  await new Promise(resolve=>setImmediate(resolve));
+  const result=samples(null,true);
+  assert.equal(result.hardware.powerW,89);
+  assert.equal(JSON.stringify(result).includes('PRIVATE'),false);
+  assert.deepEqual(paths,['http://localhost:8081/metrics','http://localhost:8081/metrics']);
+});

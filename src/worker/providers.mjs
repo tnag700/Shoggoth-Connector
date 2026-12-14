@@ -109,7 +109,7 @@ function completion(data,model,ollama) {
   if (calls.length) message.tool_calls = calls;
   const input = data.prompt_eval_count ?? data.usage?.input_tokens ?? 0;
   const output = data.eval_count ?? data.usage?.output_tokens ?? 0;
-  return {id:data.id ?? 'chatcmpl-'+randomUUID(),object:'chat.completion',model,
+  return {timings:ollamaTimings(data),id:data.id ?? 'chatcmpl-'+randomUUID(),object:'chat.completion',model,
     choices:[{index:0,message,finish_reason:reason(data.stop_reason ?? data.done_reason,calls.length)}],
     usage:{prompt_tokens:input,completion_tokens:output,total_tokens:input+output}};
 }
@@ -177,7 +177,7 @@ async function* streamChat(stream,model,ollama) {
     }
     yield frame({},reason(finish,tools));
     if (input || output) yield Buffer.from('data: '+JSON.stringify({id,model,object:'chat.completion.chunk',choices:[],
-      usage:{prompt_tokens:input,completion_tokens:output,total_tokens:input+output}})+'\n\n');
+      timings:ollamaTimings(item),usage:{prompt_tokens:input,completion_tokens:output,total_tokens:input+output}})+'\n\n');
     yield Buffer.from('data: [DONE]\n\n');
     return;
   }
@@ -194,4 +194,12 @@ export async function chatResponse(local,body,signal) {
   if (!body.stream) return Response.json(completion(await res.json(),body.model,ollama));
   const readable = Readable.from(streamChat(res.body,body.model,ollama),{objectMode:false});
   return new Response(Readable.toWeb(readable),{headers:{'Content-Type':'text/event-stream'}});
+}
+
+// Ollama reports nanoseconds. Map the two timed phases onto the llama.cpp timing fields.
+function ollamaTimings(item) {
+  if (!Number.isFinite(item.eval_duration) && !Number.isFinite(item.prompt_eval_duration)) return;
+  return {predicted_n:item.eval_count,prompt_n:item.prompt_eval_count,
+    predicted_ms:Number.isFinite(item.eval_duration) ? item.eval_duration/1e6 : undefined,
+    prompt_ms:Number.isFinite(item.prompt_eval_duration) ? item.prompt_eval_duration/1e6 : undefined};
 }

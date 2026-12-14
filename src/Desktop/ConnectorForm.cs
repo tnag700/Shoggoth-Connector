@@ -128,6 +128,9 @@ public partial class ConnectorWindow : Window
                 ShowConnection();
                 await Task.Delay(180);
                 Capture("connection");
+                PageScroll.ScrollToEnd();
+                await Task.Delay(150);
+                Capture("sharing");
                 ShowAppSettings();
                 await Task.Delay(180);
                 Capture("settings");
@@ -137,7 +140,7 @@ public partial class ConnectorWindow : Window
                 await Task.Delay(180);
                 Capture("update-progress");
                 DownloadDetails.Visibility=Visibility.Collapsed;
-                _stagedVersion="1.13.1";
+                _stagedVersion="1.14.1";
                 ShowReadyUpdate();
                 UpdatesCard.BringIntoView();
                 await Task.Delay(180);
@@ -531,6 +534,7 @@ public partial class ConnectorWindow : Window
             ?? Protocol.Items[0];
         ServerUrl.Text=_suggestion?.Address ?? settings.Server;
         Description.Text=settings.Description;
+        ShareHardware.IsChecked=ServerUrl.Text==settings.Server && settings.ShareHardware;
         ClearKey.IsChecked=false;
         ClearKey.Visibility=VisibleIf(_worker.HasEngineKey);
         ClearKey.IsEnabled=_worker.HasEngineKey;
@@ -576,7 +580,11 @@ public partial class ConnectorWindow : Window
     private void ServerChanged(object sender,RoutedEventArgs e)
     {
         if (!IsLoaded) return;
-        if (sender==ServerUrl) _modelNotes.Clear();
+        if (sender==ServerUrl)
+        {
+            _modelNotes.Clear();
+            if (ShareHardware!=null) ShareHardware.IsChecked=false;
+        }
         ShowModels([],[]);
         DiscoverButton.IsEnabled=!_executing && !string.IsNullOrWhiteSpace(ServerUrl.Text);
     }
@@ -631,6 +639,7 @@ public partial class ConnectorWindow : Window
         if(changed && _worker.IsRunning) throw new InvalidOperationException("Сначала отключитесь в разделе «Обзор».");
         var next=current with { Port=0, Model="", ConnectOnLaunch=Automatic.IsChecked==true,
             Server=address, Models=ids, Description=description, Protocol=ApiMode,
+            ShareHardware=ShareHardware.IsChecked==true,
             ModelDescriptions=notes.Count==0 ? null : notes };
         if (changed) _worker.RequireConfirmation();
         _worker.Configure(next,EngineKey.Password.Trim(),ClearKey.IsChecked==true);

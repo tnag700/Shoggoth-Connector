@@ -159,6 +159,40 @@ function edit(d) {
       button('Сохранить',null,()=>change({action:'settings',id,alias:name.value,trust:trust.value,limit:Number(limit.value)},'Настройки сохранены'),'primary')));
 }
 const trustNames={blocked:'Ожидает допуска',trusted:'Доверенный'};
+function performanceRows(stats) {
+  if (!stats || stats.hours!==72) return [];
+  const number=(n,unit)=>Number.isFinite(n) ? fmt(n)+unit : '—';
+  const timing=n=>n>=1000 ? number(Math.round(n/10)/100,' с') : number(n,' мс');
+  const speed=n=>number(n,' ток/с');
+  const rows=[];
+  const live=stats.live;
+  if (live) {
+    const context=live.contextLimit>0 && live.contextUsed>=0
+      ? fmt(live.contextUsed)+' / '+fmt(live.contextLimit) : '—';
+    rows.push(group('sample current',node('b','Сейчас  ·  '+live.model+'  ·  '+speed(live.decodeTps)),
+      node('span','Первый токен '+timing(live.ttftMs)),node('span','Выдано '+number(live.generated,' ток.')),
+      node('span','Контекст '+context),node('span','Ввод '+speed(live.prefillTps)),
+      node('span','Кэш '+number(live.cachePercent,'%')),node('span','Черновик '+number(live.draftPercent,'%'))));
+  }
+  for (const m of stats.models) {
+    const title='72 ч  ·  '+m.model;
+    const volume=number(m.outputTokens,' ток.')+(m.countedOutputs<m.requests ? ' ('+m.countedOutputs+' из '+m.requests+')' : '');
+    rows.push(group('sample',node('b',title+'  ·  '+fmt(m.requests)+' отв.'),
+      node('span','Вывод '+speed(m.decodeTps)),node('span','Первый токен '+timing(m.ttftMs)),
+      node('span','Очередь '+timing(m.queueMs)),node('span','Ввод '+speed(m.prefillTps)),
+      node('span','Кэш '+number(m.cachePercent,'%')),node('span','Черновик '+number(m.draftPercent,'%')),
+      node('span','Выдано '+volume)));
+  }
+  const h=stats.hardware;
+  if (h) {
+    const memory=(used,total)=>used>=0 && total>0 ? fmt(Math.round(used/102.4)/10)+' / '+fmt(Math.round(total/102.4)/10)+' ГиБ' : '—';
+    rows.push(group('sample',node('b','Нагрузка'),node('span','GPU '+number(h.gpuPercent,'%')),
+      node('span',number(h.temperatureC,' °C')),node('span',number(h.powerW,' Вт')),
+      node('span','VRAM '+memory(h.vramMiB,h.vramTotalMiB)),node('span','RAM '+memory(h.ramMiB,h.ramTotalMiB))));
+  }
+  return rows.length ? [group('telemetry',...rows)] : [];
+}
+
 function deviceRow(d) {
   const info=d.info;
   const name=d.alias||info?.engine||'Новый сервер';
@@ -178,7 +212,8 @@ function deviceRow(d) {
     group('actions',button(d.paused?'Снять':'Пауза',d.paused?'play':'pause',
       ()=>change({action:'settings',id:'device-'+d.id,paused:!d.paused},d.paused?'Пауза шлюза снята':'Новые задачи приостановлены'),
       '',d.paused?'Снять паузу шлюза':'Поставить на паузу'),
-      button('','edit',()=>edit(d),'icon','Настройки '+name)));
+      button('','edit',()=>edit(d),'icon','Настройки '+name)),
+    ...performanceRows(d.performance));
 }
 async function copy(value) {
   try { await navigator.clipboard.writeText(value); }

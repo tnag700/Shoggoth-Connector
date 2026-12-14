@@ -73,7 +73,7 @@ try {
   mkdirSync(join(worker,'runtime'),{recursive:true});
   mkdirSync(join(root,'shared'));
   copyFileSync(process.execPath,join(worker,'runtime','node.exe'));
-  for(const name of ['worker/profiles','worker/providers','shared/chat','shared/metadata'])
+  for(const name of ['worker/profiles','worker/providers','worker/gauges','shared/chat','shared/metadata'])
     copyFileSync('src/'+name+'.mjs',join(root,name+'.mjs'));
   const connector=readFileSync('src/worker/connector.mjs','utf8').replace(gatewayUrl,base);
   if (connector.includes(gatewayUrl)) throw Error('Не удалось изолировать тестовый коннектор');
@@ -81,6 +81,6 @@ try {
   await run([join(bin,'DesktopTests.dll'),base+'/',root,...engines,admin,...clients]);
   if (unexpectedRequests.length) throw Error('Unexpected engine requests: '+JSON.stringify(unexpectedRequests));
 } finally {
-  for(const s of servers){s.closeAllConnections();s.close();}
+  for(const s of servers){s.closeAllConnections();await new Promise(resolve=>s.close(resolve));}
   rmSync(root,{recursive:true,force:true,maxRetries:4,retryDelay:200});
 }

@@ -30,7 +30,7 @@ export function staticPage(route, res) {
   return true;
 }
 
-export function dashboard({dir,keys,workers,pool,send,fail,retire,members}) {
+export function dashboard({performance,dir,keys,workers,pool,send,fail,retire,members}) {
   const policies = new Map();
   const path = id => join(dir,'policy-'+id+'.json');
   function settings(id) {
@@ -59,7 +59,7 @@ export function dashboard({dir,keys,workers,pool,send,fail,retire,members}) {
     const w = workers.get(id);
     return { id, alias:s.alias,trust:s.trust, paused:s.paused, localPaused:s.localPaused, noQueue:s.noQueue,
       limit:s.limit, online:!!w, accepting:!!w && accepts(w), busy:!!w && !available(w),
-      connectorVersion:w?.connectorVersion, inFlight:!!w?.job, lastSeen:w?.seen || s.lastSeen || null, info:w?.info || s.lastInfo || null,
+      performance:performance?.(w),connectorVersion:w?.connectorVersion, inFlight:!!w?.job, lastSeen:w?.seen || s.lastSeen || null, info:w?.info || s.lastInfo || null,
       phantom:w ? queueLimit(w) : 0 };
   }
   function apply(id, patch) {

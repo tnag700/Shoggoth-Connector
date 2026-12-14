@@ -47,6 +47,8 @@ async function checkChat(local) {
   assert.equal(deltas.map(d=>d.content).join(''),'Привет');
   assert.equal(deltas.map(d=>d.tool_calls?.[0].function.arguments).join(''),'{"a":1}');
   assert.equal(chunks.at(-1).usage.total_tokens,12);
+  if (local.protocol==='ollama') assert.deepEqual(chunks.at(-1).timings,
+    {predicted_n:4,predicted_ms:50,prompt_n:8,prompt_ms:4});
 }
 
 test('Карточка показывает движок по метаданным и сохраняет префикс адреса',async t=>{
@@ -85,7 +87,7 @@ test('Ollama. Обнаружение, активный контекст, NDJSON 
     if(url==='/api/show') return {template:'secret',system:'secret',model_info:{'llama.context_length':65536}};
     if(url==='/api/version') return {version:'1.2.3'};
     if(url==='/api/chat') return body.stream ? JSON.stringify({message})+'\n'+JSON.stringify({
-      done:true,prompt_eval_count:8,eval_count:4}) : {message};
+      done:true,prompt_eval_count:8,eval_count:4,eval_duration:50000000,prompt_eval_duration:4000000}) : {message};
   });
   const local=await inspect(url);
   assert.equal(local.protocol,'ollama');

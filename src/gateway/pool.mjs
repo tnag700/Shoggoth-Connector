@@ -20,7 +20,7 @@ export function modelContext(info, id) {
 
 // Waiters belong to the model pool. Only the job on w.job may ever reach the GPU.
 // A slot is reserved synchronously, before replying to a pending worker poll.
-export function scheduler({ workers, send, timeout, waitMs, maxBytes, dispatch, ownerOf }) {
+export function scheduler({ performance, workers, send, timeout, waitMs, maxBytes, dispatch, ownerOf }) {
   const waiters = [];
   let queuedBytes = 0;
   const matches = (w,owner) => !owner || ownerOf(w.id)===owner;
@@ -54,6 +54,7 @@ export function scheduler({ workers, send, timeout, waitMs, maxBytes, dispatch, 
     take(job);
     w.job = job;
     w.lastUsed = Date.now();
+    job.waitMs=job.expires ? Math.max(0,w.lastUsed-(job.expires-waitMs)) : 0;
     job.deadline = w.lastUsed + timeout;
     job.client.once('close', () => {
       if (w.job !== job) return;
@@ -146,7 +147,7 @@ export function scheduler({ workers, send, timeout, waitMs, maxBytes, dispatch, 
       const {model,context,models,engine,description}=w.info;
       return {
         id:w.id,owner:owners.get(w.id) ?? null,engine,description:description ?? '',
-        connectorVersion:w.connectorVersion,
+        connectorVersion:w.connectorVersion,performance:performance?.(w,now),
         models:(models ?? [{id:model,context}]).map(m=>({...m,capabilities:w.capabilities.get(m.id)})),
         available:available(w),queueLimit:queueLimit(w),
         active:w.job ? {model:w.job.model,elapsedSeconds:elapsed(w.lastUsed)} : null

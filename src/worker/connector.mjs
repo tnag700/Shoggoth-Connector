@@ -1,3 +1,4 @@
+import { gauges } from './gauges.mjs';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -137,8 +138,9 @@ async function generate(base, key, local, job, signal) {
   if (status !== 200 || !result.ok) throw Error('Движок HTTP ' + status + ', шлюз HTTP ' + result.status);
 }
 
-export async function connect({ base, key, local, signal, log = console.log, health, draining = () => false }) {
+export async function connect({ base, key, local, signal, log = console.log, health, shareHardware = () => false, draining = () => false }) {
   let lastDetails, refreshDetailsAt = 0;
+  const samples=gauges(local,signal);
   let running, retry = 1000, online = false;
   try {
     // Finish a job even if it arrived from an outstanding long poll during restart.
@@ -159,6 +161,7 @@ export async function connect({ base, key, local, signal, log = console.log, hea
             protocol:local.protocol, connectorVersion, chatParts:1, details:publish ? local.details : undefined,
             models:local.models?.length > 1 || local.models?.[0]?.description ? local.models : undefined,
             description:local.description,
+            ...samples(current,shareHardware()),
             busy:local.busy, running:current?.id, queue:local.queue }, signal);
         if (publish) { lastDetails=details; refreshDetailsAt=Date.now()+30000; }
         retry = 1000;
@@ -173,10 +176,10 @@ export async function connect({ base, key, local, signal, log = console.log, hea
           const abort = new AbortController();
           const jobSignal = AbortSignal.any([signal, abort.signal, AbortSignal.timeout(605000)]);
           log('Слот занят.');
-          running = { id: job.id, abort };
+          running = { id: job.id, model:job.request.model, signal:jobSignal, abort };
           running.done = generate(base, key, local, job, jobSignal)
             .catch(e => { if (!jobSignal.aborted) log(e.message); })
-            .finally(() => { running = undefined; log('Слот свободен.'); });
+            .finally(() => { abort.abort(); running = undefined; log('Слот свободен.'); });
         } else if (job.retry) {
           throw Error('Это устройство уже подключено.');
         }
@@ -343,11 +346,18 @@ async function main() {
     };
     const state = await exchange(gatewayUrl,'/worker/control',key,{},stop.signal).catch(() => null);
     if (state?.localPaused || state?.paused) console.log('Сервер на паузе. Настройки — Control.cmd.');
+    function shareHardware() {
+      if (action!=='desktop') return false;
+      try {
+        const profile=JSON.parse(read('ui.json') || '{}');
+        return profile.server===address && profile.shareHardware===true;
+      } catch { return false; }
+    }
     let drain=false;
     const commands=action==='desktop' ? createInterface({input:process.stdin}) : null;
     commands?.on('line',line=>{ if (line==='drain') drain=true; });
     try {
-      await connect({ base:gatewayUrl,key,local,signal:stop.signal,health:check,draining:()=>drain });
+      await connect({ base:gatewayUrl,key,local,signal:stop.signal,health:check,shareHardware,draining:()=>drain });
     } finally { commands?.close(); }
   } finally {
     clearInterval(watch);

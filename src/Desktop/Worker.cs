@@ -19,7 +19,7 @@ internal sealed record Settings(int Port = 0, string Model = "", bool LaunchAtLo
     bool StartHidden = false, bool HideOnClose = true, bool ConnectOnLaunch = true, bool AutoUpdate = true,
     string Server = "", string[]? Models = null, string Description = "", string Theme = "system", string Protocol = "auto",
     Dictionary<string,string>? ModelDescriptions = null, bool? CheckForUpdates = null, bool OpenCodeOwners = false,
-    bool UpdateNotifications = false)
+    bool UpdateNotifications = false, bool ShareHardware = false)
 {
     // Older versions had one switch. Keep background activity off if the user disabled it.
     internal bool ChecksEnabled => CheckForUpdates ?? AutoUpdate;

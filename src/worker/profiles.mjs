@@ -166,8 +166,8 @@ export async function inspect(address, forcedModel, apiKey, mode='auto', previou
   const reported = {...server,model_count:list.length};
   // Keep the catalogue and other users' slot contents out of the selected-model report.
   delete reported.models;
-  if (Array.isArray(slots)) reported.slots = slots.filter(Boolean).map(({id,n_ctx,is_processing,state,tok_s,generated,ctx_used})=>
-    ({id,n_ctx,is_processing,state,tok_s,generated,ctx_used}));
+  if (Array.isArray(slots)) reported.slots = slots.filter(Boolean).map(({id,n_ctx,is_processing})=>
+    ({id,n_ctx,is_processing}));
   const details = publicDetails({server:reported,models:selected.map(m=>({...m,...extras.get(m.id),
     loaded:active ? running.has(m.id) : undefined, running:running.get(m.id)}))});
   const metadataUntil = cached ? previous.metadataUntil : Date.now()+60000;

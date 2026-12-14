@@ -17,13 +17,13 @@ const chat = { model: info.model, messages:[{role:'user',content:'ping'}] };
 async function listen(t, server) {
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
-  t.after(() => { server.closeAllConnections(); server.close(); });
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve=>server.close(resolve)); });
   return 'http://127.0.0.1:' + server.address().port;
 }
 async function setup(t, options = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'gpu-test-'));
-  t.after(() => rmSync(dir, { recursive:true, force:true }));
   const base = await listen(t, gateway({dir, hold:35, ...options}));
+  t.after(() => rmSync(dir, { recursive:true, force:true }));
   const keys = credentials(dir);
   const api = secret(), gpu = secret();
   keys.grant('consumer',api);
@@ -587,4 +587,30 @@ test('Шлюз и коннектор передают изображение, п
       assert.ok(!JSON.stringify(error).includes(marker));
     }
   } finally { stop.abort(); await worker; }
+});
+
+test('Поток проходит без изменений, замеры видны в обзоре, API и у администратора',async t=>{
+  const {api,gpu,admin,call}=await setup(t);
+  const poll={...info,connectorVersion:'1.14.0'};
+  await call('/worker/poll',gpu,poll);
+  const result=call('/v1/chat/completions',api,{...chat,stream:true});
+  const job=await (await call('/worker/poll',gpu,poll)).json();
+  assert.ok(job.id);
+  await call('/worker/poll',gpu,{...poll,running:job.id,live:{generated:123,prompt:'PRIVATE'}});
+  const overview=async()=> (await (await call('/worker/overview',gpu,{})).json()).servers[0].performance;
+  assert.deepEqual((await overview()).live,{model:info.model,generated:123});
+  const body=['{"choices":[{"delta":{"content":"PRIVATE"}}]}',
+    '{"timings":{"predicted_n":20,"predicted_ms":250},"choices":[{"finish_reason":"stop"}]}',
+    '{"usage":{"completion_tokens":20}}','[DONE]'].map(line=>'data: '+line+'\n\n').join('');
+  const upload=await call('/worker/result',gpu,{}, {body,headers:{
+    authorization:'Bearer '+gpu,'x-job-id':job.id,'x-engine-status':'200'}});
+  assert.equal(upload.status,200);
+  assert.equal(await (await result).text(),body);
+  const stats=await overview();
+  assert.equal(stats.live,undefined);
+  assert.equal(stats.models[0].decodeTps,80);
+  assert.equal(stats.models[0].outputTokens,20);
+  assert.equal(JSON.stringify(stats).includes('PRIVATE'),false);
+  assert.deepEqual((await (await call('/v1/servers')).json()).servers[0].performance,stats);
+  assert.deepEqual((await (await call('/admin/state',admin)).json()).devices[0].performance,stats);
 });

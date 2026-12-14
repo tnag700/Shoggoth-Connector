@@ -4,6 +4,7 @@
  FontSize="14" Foreground="{DynamicResource Ink}" TextOptions.TextFormattingMode="Display" UseLayoutRounding="True"
  AllowDrop="True" PreviewDragOver="InviteDragOver" PreviewDrop="InviteDrop" KeyDown="HelpKeyDown">
  <Window.Resources>
+  <BooleanToVisibilityConverter x:Key="BoolVisible"/>
   <SolidColorBrush x:Key="Green" Color="#087665"/>
   <SolidColorBrush x:Key="Disconnected" Color="#AC372E"/>
   <SolidColorBrush x:Key="StatusInk" Color="White"/>
@@ -434,6 +435,9 @@
                ToolTip="Общая заметка для всех выбранных моделей. Например, «По вечерам сервер занят». Текст увидят участники и директор Shoggoth."
                MaxLength="200" AutomationProperties.Name="Описание сервера"/>
        <TextBlock Style="{StaticResource Hint}">До 200 знаков в каждом поле. Описания видят участники и директор Shoggoth, включая внешние модели. Ник владельца виден в списке серверов. Не указывайте пароли и ключи. Платные API оплачивает владелец ключа.</TextBlock>
+       <CheckBox x:Name="ShareHardware" Margin="0,14,0,0"
+               ToolTip="По умолчанию выключено. Basalt передаёт только числовые показатели, пока сервер подключён. Изменение вступит в силу после сохранения.">Показывать нагрузку компьютера</CheckBox>
+       <TextBlock Style="{StaticResource Hint}">Для Basalt. Участники, администратор и клиенты с ключом увидят загрузку, температуру и мощность GPU, занятую видеопамять и RAM. Эти данные не сохраняются в истории.</TextBlock>
        <CheckBox x:Name="Automatic"
                ToolTip="При запуске коннектор попробует восстановить подтверждённое подключение. Сам движок должен быть уже запущен."
                Margin="0,12,0,0">Подключать при запуске</CheckBox>
@@ -555,6 +559,8 @@
        <Button DockPanel.Dock="Right" Name="RefreshPool"
                ToolTip="Запросить свежие данные сейчас. Пока раздел открыт, список обновляется автоматически."
                Click="RefreshPoolClick" Padding="13,7">Обновить</Button>
+       <CheckBox DockPanel.Dock="Right" x:Name="PoolDetails" VerticalAlignment="Center" Margin="0,0,18,0"
+                 ToolTip="Показать скорость обработки ввода, ожидание в очереди, кэш, принятие черновых токенов и объём ответов.">Подробнее</CheckBox>
        <TextBlock Name="PoolFreshness" Style="{StaticResource Hint}" Margin="0,0,12,0" VerticalAlignment="Center"/>
       </DockPanel>
       <Border Name="PoolMessage" Style="{StaticResource Card}" Visibility="Collapsed">
@@ -658,29 +664,77 @@
              <Style.Triggers><DataTrigger Binding="{Binding Description}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
             </Style></TextBlock.Style>
            </TextBlock>
-           <Border Height="1" Background="{DynamicResource Line}" Margin="0,12,0,3"/>
-           <ItemsControl ItemsSource="{Binding Models}">
-            <ItemsControl.ItemTemplate><DataTemplate>
-             <DockPanel Margin="0,7,0,0">
-              <TextBlock DockPanel.Dock="Right" Style="{StaticResource Hint}" Margin="14,1,0,0" Text="{Binding ContextLabel}"
-                      ToolTip="Лимит токенов этой модели на данном сервере. У другого участника та же модель может иметь другой лимит."/>
-              <StackPanel>
-               <TextBlock Text="{Binding Id}" TextWrapping="Wrap"/>
-               <TextBlock Text="{Binding Description}" Foreground="{DynamicResource Muted}" FontSize="13" TextWrapping="Wrap">
-                <TextBlock.Style><Style TargetType="TextBlock">
-                 <Style.Triggers><DataTrigger Binding="{Binding Description}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
-                </Style></TextBlock.Style>
-               </TextBlock>
-              </StackPanel>
-             </DockPanel>
-            </DataTemplate></ItemsControl.ItemTemplate>
-           </ItemsControl>
            <TextBlock Text="{Binding ActiveLabel}" TextWrapping="Wrap" Foreground="{DynamicResource WaitingInk}">
             <TextBlock.Style><Style TargetType="TextBlock">
              <Setter Property="Margin" Value="0,8,0,0"/>
              <Style.Triggers><DataTrigger Binding="{Binding Active}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
             </Style></TextBlock.Style>
            </TextBlock>
+           <Border Background="{DynamicResource Soft}" Padding="13,11" Margin="0,10,0,0" CornerRadius="9">
+            <Border.Style><Style TargetType="Border">
+             <Style.Triggers><DataTrigger Binding="{Binding Current}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+            </Style></Border.Style>
+            <StackPanel DataContext="{Binding Current}">
+             <UniformGrid Columns="3">
+              <StackPanel ToolTip="Скорость вывода, которую сейчас сообщает движок.">
+               <TextBlock Style="{StaticResource Hint}" Margin="0">Генерация</TextBlock>
+               <TextBlock Foreground="{DynamicResource Accent}" FontWeight="SemiBold" FontSize="18" Text="{Binding Speed}"/>
+              </StackPanel>
+              <StackPanel ToolTip="Время до первого токена по данным самого движка.">
+               <TextBlock Style="{StaticResource Hint}" Margin="0">Первый токен</TextBlock>
+               <TextBlock FontWeight="SemiBold" FontSize="18" Text="{Binding First}"/>
+              </StackPanel>
+              <StackPanel>
+               <TextBlock Style="{StaticResource Hint}" Margin="0">Выдано токенов</TextBlock>
+               <TextBlock FontWeight="SemiBold" FontSize="18" Text="{Binding Tokens}"/>
+              </StackPanel>
+             </UniformGrid>
+             <StackPanel Visibility="{Binding HasContext,Converter={StaticResource BoolVisible}}">
+              <TextBlock Text="{Binding Context}" Style="{StaticResource Hint}" Margin="0,9,0,5"/>
+              <ProgressBar Height="5" Maximum="100" Value="{Binding Occupancy,Mode=OneWay}" Foreground="{DynamicResource Accent}"
+                           Background="{DynamicResource Line}" BorderThickness="0" AutomationProperties.Name="Заполненность контекста"/>
+             </StackPanel>
+             <TextBlock Style="{StaticResource Hint}" Text="{Binding Details}"
+                        Visibility="{Binding IsChecked,ElementName=PoolDetails,Converter={StaticResource BoolVisible}}"/>
+            </StackPanel>
+           </Border>
+           <TextBlock Text="{Binding Performance.Hardware.Summary}" ToolTip="Владелец делится показателями компьютера. GPU и видеопамять относятся к первой карте.">
+            <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource Hint}">
+             <Style.Triggers><DataTrigger Binding="{Binding Performance.Hardware}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+            </Style></TextBlock.Style>
+           </TextBlock>
+           <Border Height="1" Background="{DynamicResource Line}" Margin="0,12,0,3"/>
+           <ItemsControl ItemsSource="{Binding DisplayModels}">
+            <ItemsControl.ItemTemplate><DataTemplate>
+             <StackPanel Margin="0,9,0,0">
+              <DockPanel>
+               <TextBlock DockPanel.Dock="Right" Style="{StaticResource Hint}" Margin="14,1,0,0" Text="{Binding ContextLabel}"
+                       ToolTip="Лимит токенов этой модели на данном сервере. У другого участника та же модель может иметь другой лимит."/>
+               <StackPanel>
+                <TextBlock Text="{Binding Id}" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding Description}" Foreground="{DynamicResource Muted}" FontSize="13" TextWrapping="Wrap">
+                 <TextBlock.Style><Style TargetType="TextBlock">
+                  <Style.Triggers><DataTrigger Binding="{Binding Description}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                 </Style></TextBlock.Style>
+                </TextBlock>
+               </StackPanel>
+              </DockPanel>
+               <TextBlock Text="{Binding History.Summary,TargetNullValue='За 72 ч пока нет замеров',FallbackValue='За 72 ч пока нет замеров'}"
+                          TextWrapping="Wrap" FontSize="13" Margin="0,4,0,0"
+                          ToolTip="Завершённые ответы за 72 часа. Скорость по времени генерации движка. Первый токен измерен шлюзом для потоковых ответов. Прочерк означает, что замера нет.">
+                <TextBlock.Style><Style TargetType="TextBlock">
+                 <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+                 <Style.Triggers><DataTrigger Binding="{Binding History}" Value="{x:Null}"><Setter Property="Foreground" Value="{DynamicResource Muted}"/></DataTrigger></Style.Triggers>
+                </Style></TextBlock.Style>
+               </TextBlock>
+               <StackPanel Visibility="{Binding IsChecked,ElementName=PoolDetails,Converter={StaticResource BoolVisible}}">
+                <TextBlock Text="{Binding History.Details}" Style="{StaticResource Hint}"
+                           ToolTip="Очередь — до назначения сервера. Кэш — доля повторно использованных токенов ввода. Черновик — доля принятых предположений при спекулятивной генерации, включая MTP."/>
+                <TextBlock Text="{Binding History.Output}" Style="{StaticResource Hint}" Margin="0,1,0,0"/>
+               </StackPanel>
+             </StackPanel>
+            </DataTemplate></ItemsControl.ItemTemplate>
+           </ItemsControl>
           </StackPanel>
          </Border>
         </DataTemplate></ItemsControl.ItemTemplate>

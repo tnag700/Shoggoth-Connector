@@ -27,6 +27,7 @@ try {
     writeFileSync(join(data,'policy-'+digest(gpu).slice(0,12)+'.json'),JSON.stringify({trust:'trusted'}));
     await fetch(base+'/worker/poll',{method:'POST',headers:{authorization:'Bearer '+gpu},body:JSON.stringify({
       model:'qwen4-35b-a3b-nvfp4',context:500000,engine:'OpenAI',description:'Сервер <AMD>',connectorVersion:'1.13.4',
+      hardware:{gpuPercent:72,temperatureC:63,vramMiB:10240,vramTotalMiB:16384},
       models:[{id:'qwen4-35b-a3b-nvfp4',context:500000},{id:'model/test',context:8192}],
       queue:{limit:2,reason:'basalt'}
     })});
@@ -58,6 +59,7 @@ try {
     assert.equal(await page.locator('#free').textContent(),'1');
     assert.equal(await page.locator('#waiting').textContent(),'Мест: 2');
     assert.match(await page.locator('#devices').textContent(),/Сервер <AMD>/);
+    assert.match(await page.locator('#devices .telemetry').textContent(),/GPU 72%.*63 °C.*VRAM 10 \/ 16/);
     assert.match(await page.locator('#devices').textContent(),/model\/test/);
     await page.click('#invite');
     await page.waitForSelector('#downloadInvite');
@@ -145,6 +147,6 @@ try {
 } finally {
   await browser.close();
   server.closeAllConnections();
-  server.close();
+  await new Promise(resolve=>server.close(resolve));
   rmSync(data,{recursive:true,force:true});
 }
