@@ -381,8 +381,10 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
         const report=leaveReport(body,fail);
         const w=workers.get(id);
         // A delayed crash report must never close the new instance's poll or generation.
-        if (w && w.instance===body.instance) retire(w,'worker_disconnected',report);
-        else if (!w && report.reason==='process_exit') history.record(id,report);
+        if (w && w.instance===body.instance) {
+          if (report.reason==='engine_unavailable') pool.waitForReconnect(w);
+          retire(w,'worker_disconnected',report);
+        } else if (!w && report.reason==='process_exit') history.record(id,report);
         pool.advance();
         return send(res, 200, {});
       }

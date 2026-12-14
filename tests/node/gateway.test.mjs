@@ -148,6 +148,29 @@ test('После потери связи невыданное задание д�
   assert.equal((await poll(gpu)).id,undefined);
 });
 
+test('До выдачи можно дождаться восстановления движка, но остановка снимает задание',async t=>{
+  const {call,api,gpu,slots}=await setup(t,{hold:15,waitMs:1500});
+  const instance='b'.repeat(32);
+  const poll=async ()=>(await call('/worker/poll',gpu,{...queuedInfo,instance})).json();
+  await poll();
+  for (const reason of ['engine_unavailable','stop']) {
+    const result=submission(call,api,37);
+    await until(async()=> (await slots())[0]?.available===false);
+    await call('/worker/leave',gpu,{instance,reason});
+    assert.deepEqual(await slots(),[]);
+    const returned=await poll();
+    if (reason==='stop') {
+      assert.equal(returned.id,undefined);
+      assert.equal((await result).status,503);
+      continue;
+    }
+    assert.equal(returned.request?.seed,37);
+    await answer(call,gpu,returned);
+    assert.equal((await result).status,200);
+    assert.equal((await poll()).id,undefined);
+  }
+});
+
 test('Шлюз не выдаёт повторно уже отправленную генерацию после потери связи',async t=>{
   const {call,api,gpu,slots}=await setup(t,{hold:10,ttl:150});
   await call('/worker/poll',gpu,queuedInfo);
