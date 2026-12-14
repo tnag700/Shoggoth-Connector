@@ -2,6 +2,7 @@ import {disconnects, leaveReport, validInstance} from './disconnects.mjs';
 import { observeGeneration, requestedFeatures } from './generation.mjs';
 import { telemetry, updateGauges } from './telemetry.mjs';
 import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { scheduler, accepts, modelContext } from './pool.mjs';
 import { dashboard, staticPage } from './dashboard.mjs';
 import { Transform } from 'node:stream';
@@ -123,14 +124,29 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
       w.job=null;
       return;
     }
+    const reply=w.waiting;
+    w.waiting=null;
+    // Keep the reservation until the worker asks for its body. A lost offer
+    // can be repeated safely because generation cannot start from an ID.
+    // Another connector process can take over an unissued offer. Its
+    // predecessor must no longer be able to claim the body with the old ID.
+    if (w.job.offer && w.job.offer.instance!==w.instance) w.job.id=randomUUID();
+    if (w.jobDownload) {
+      w.job.offer={instance:w.instance};
+      return send(reply,200,{id:w.job.id,model:w.job.model,download:true});
+    }
+    w.job.offer=undefined;
+    deliver(w,reply);
+  }
+
+  function deliver(w, reply) {
     w.job.sent = true;
     w.job.sentAt = Date.now();
     const request=Buffer.isBuffer(w.job.request) ? JSON.parse(w.job.request) : w.job.request;
     w.job.features=requestedFeatures(request);
     w.job.session=w.sessions.get(w.job.model);
-    send(w.waiting,200,{id:w.job.id,request});
+    send(reply,200,{id:w.job.id,request});
     w.job.request = null;
-    w.waiting = null;
   }
 
   function overview() {
@@ -146,6 +162,14 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
       workers.set(id, w);
       audit('device.online',id);
     }
+    const instance=validInstance(info.instance) ? info.instance : undefined;
+    const sequence=instance && Number.isSafeInteger(info.pollSequence) ? info.pollSequence : undefined;
+    // A retried idle poll can arrive after the download or its heartbeat.
+    // It must not be interpreted as the connector losing a sent job.
+    if (instance===w.instance && sequence!==undefined && sequence<=w.pollSequence)
+      return send(res,200,info.running ? {cancel:info.running!==w.job?.id} : {retry:true});
+    if (w.job?.offer && instance!==w.instance && (w.job.sent || info.running))
+      return send(res,200,info.running ? {cancel:true} : {retry:true});
     // A result can overtake a heartbeat on another connection. Discard that
     // heartbeat before it can mark the slot busy or replace a newer long poll.
     if (info.running && info.running === w.lastCompletedId && !info.busy)
@@ -153,9 +177,11 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     if (w.waiting) send(w.waiting, 200, { retry: true });
     w.waiting = null;
     // A reconnect may downgrade the connector between reservation and dispatch.
-    w.instance=validInstance(info.instance) ? info.instance : undefined;
+    w.instance=instance;
+    w.pollSequence=sequence;
     w.connectorVersion=connectorVersion(info.connectorVersion);
     w.chatParts=info.chatParts===1;
+    w.jobDownload=info.jobDownload===1;
     if (w.job && !w.job.sent && w.job.extended && !w.chatParts) {
       send(w.job.client,503,{error:{message:'connector_update_required'}});
       w.job=null;
@@ -364,6 +390,19 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
         if (!keys.allowed('device',token)) fail(401,'unauthorized');
         if (route === '/worker/control') return send(res,200,panel.control(id,info));
         return poll(digest(token),info,res);
+      }
+      if (post && route === '/worker/job') {
+        const w=workers.get(id);
+        const job=w?.job;
+        if (!job?.offer || job.sent || job.id!==req.headers['x-job-id'] ||
+            job.client.destroyed || Date.now()>job.deadline || !accepts(w))
+          fail(409,'expired_job');
+        if (job.owner && members.openCodeRoute(id)!==job.owner) {
+          send(job.client,503,{error:{message:'model_offline'}});
+          w.job=null;
+          fail(409,'expired_job');
+        }
+        return deliver(w,res);
       }
       if (post && route === '/worker/result') return result(req, res, workers.get(id));
       if (post && route === '/worker/diagnostics') {

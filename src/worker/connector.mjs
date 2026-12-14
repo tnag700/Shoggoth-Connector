@@ -1,3 +1,5 @@
+import { Readable } from 'node:stream';
+import { json as readJson } from 'node:stream/consumers';
 import { gauges } from './gauges.mjs';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -114,6 +116,33 @@ async function rejectedField(response) {
 }
 
 async function generate(base, key, local, job, signal) {
+  // The poll only carries an offer on new gateways. While downloading, the
+  // normal running loop owns the lease, including cancellation and shutdown.
+  if (job.download===true) {
+    const transfer=AbortSignal.any([signal,AbortSignal.timeout(90000)]);
+    const response=await fetch(base+'/worker/job',{
+      method:'POST',redirect:'error',signal:transfer,
+      headers:{...bearer(key),'X-Job-Id':job.id}
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw Error('Загрузка задания, HTTP '+response.status);
+    }
+    // Bind cancellation to the body reader as well. After fetch resolves,
+    // a stalled body can outlive the request's internal abort listener.
+    let body;
+    try {
+      body=await readJson(Readable.fromWeb(response.body,{signal:transfer}));
+    } catch (error) {
+      // The parser's SyntaxError can quote part of the private request.
+      if (error instanceof SyntaxError) throw Error('Шлюз вернул повреждённое задание');
+      throw error;
+    }
+    transfer.throwIfAborted();
+    if (body?.id!==job.id || body.request?.model!==job.model)
+      throw Error('Задание не соответствует предложению шлюза');
+    job=body;
+  }
   let response;
   try {
     const enabled = local.models?.some(m => m.id === job.request?.model) ?? job.request?.model === local.model;
@@ -148,7 +177,8 @@ export function watchDesktopPipe(stream,detach) {
 }
 
 export async function connect({ base, key, local, signal, log = console.log, health, shareHardware = () => false,
-    draining = () => false, reason = () => 'stop', instance, update = () => undefined }) {
+    draining = () => false, reason = () => 'stop', instance=randomBytes(16).toString('hex'), update = () => undefined }) {
+  let pollSequence=0;
   const leave=(cause,token)=>exchange(base,'/worker/leave',key,{instance,reason:cause,update:update()},token);
   let misses=0;
   let lastDetails, refreshDetailsAt = 0;
@@ -175,8 +205,8 @@ export async function connect({ base, key, local, signal, log = console.log, hea
         const details = JSON.stringify(local.details);
         const publish = !online || details!==lastDetails || Date.now() >= refreshDetailsAt;
         const job = await exchange(base, '/worker/poll', key,
-          { instance, model:local.model, context:local.context, engine:local.engine,
-            protocol:local.protocol, engineName:local.displayEngine, connectorVersion, chatParts:1, details:publish ? local.details : undefined,
+          { instance, pollSequence:++pollSequence, model:local.model, context:local.context, engine:local.engine,
+            protocol:local.protocol, engineName:local.displayEngine, connectorVersion, chatParts:1, jobDownload:1, details:publish ? local.details : undefined,
             models:local.models?.length > 1 || local.models?.[0]?.description ? local.models : undefined,
             description:local.description,
             ...samples(current,shareHardware()),
@@ -194,7 +224,7 @@ export async function connect({ base, key, local, signal, log = console.log, hea
           const abort = new AbortController();
           const jobSignal = AbortSignal.any([signal, abort.signal, AbortSignal.timeout(605000)]);
           log('Слот занят.');
-          running = { id: job.id, model:job.request.model, signal:jobSignal, abort };
+          running = { id: job.id, model:job.download ? job.model : job.request.model, signal:jobSignal, abort };
           running.done = generate(base, key, local, job, jobSignal)
             .catch(e => { if (!jobSignal.aborted) log(e.message); })
             .finally(() => { abort.abort(); running = undefined; log('Слот свободен.'); });
