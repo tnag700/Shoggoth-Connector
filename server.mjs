@@ -9,10 +9,10 @@ import { accounts } from './accounts.mjs';
 import { release } from './downloads.mjs';
 import { security } from './security.mjs';
 import { publicDetails } from './metadata.mjs';
-import { chatError, modelPattern } from './chat.mjs';
+import { chatError, engineField, modelPattern } from './chat.mjs';
 
 const MiB = 1024 * 1024;
-const fail = (status, message) => { throw Object.assign(Error(message), { status }); };
+const fail = (status, message, param) => { throw Object.assign(Error(message), { status, param }); };
 
 async function readJson(req, limit = 12 * MiB) {
   const buffers = [];
@@ -24,8 +24,8 @@ async function readJson(req, limit = 12 * MiB) {
   }
   let body;
   try { body = JSON.parse(Buffer.concat(buffers).toString()); }
-  catch { fail(400, 'invalid_json'); }
-  if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'expected_object');
+  catch { fail(400, 'invalid_json', '$'); }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'expected_object', '$');
   return body;
 }
 
@@ -132,6 +132,12 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     }
     if (w.waiting) send(w.waiting, 200, { retry: true });
     w.waiting = null;
+    // A reconnect may downgrade the connector between reservation and dispatch.
+    w.chatParts=info.chatParts===1;
+    if (w.job && !w.job.sent && w.job.extended && !w.chatParts) {
+      send(w.job.client,503,{error:{message:'connector_update_required'}});
+      w.job=null;
+    }
     if (w.job && !w.job.sent &&
         !(modelContext(desc,w.job.model) >= modelContext(w.info,w.job.model))) {
       send(w.job.client,503,{error:{message:'model_changed'}});
@@ -176,7 +182,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     try {
       if (status !== 200) {
         send(job.client, [400,413,422,429,503].includes(status) ? status : 502,
-          { error: { message: 'local_engine_failed' } });
+          { error: { message:'local_engine_failed',param:status===400 ? engineField(req.headers['x-engine-field']) : undefined } });
         return send(res, 200, {});
       }
       job.client.writeHead(200, {
@@ -352,23 +358,24 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
       // An unknown or expired route must never fall back to another participant.
       let owner;
       if (!scope && typeof body.model==='string' && body.model.includes('~')) {
-        if (body.model.length>210) fail(400,'invalid_model_route');
+        if (body.model.length>210) fail(400,'invalid_model_route','model');
         const parts=body.model.split('~');
         if (parts.length!==3 || !/^[a-z0-9][a-z0-9_-]{2,31}$/.test(parts[1]) || !/^[a-f0-9]{16}$/.test(parts[2]))
-          fail(400,'invalid_model_route');
+          fail(400,'invalid_model_route','model');
         owner=parts[1]+'~'+parts[2];
         body.model=parts[0];
       }
-      const error = chatError(body);
-      if (error) fail(400, error);
+      const diagnostics={};
+      const error=chatError(body,diagnostics);
+      if (error) fail(400,error,diagnostics.field);
       sweep();
       if (scope && selected !== body.model) fail(503,'model_offline');
-      return pool.admit(body,res,owner);
+      return pool.admit(body,res,owner,diagnostics.extended);
     }
     fail(404, 'not_found');
   }
   const server = createServer((req,res) => handle(req,res).catch(e =>
-    send(res, e.status || 500, { error: { message: e.status ? e.message : 'gateway_error' } })));
+    send(res, e.status || 500, { error: { message: e.status ? e.message : 'gateway_error', param:e.status===400 ? e.param : undefined } })));
   server.requestTimeout = timeout + 30000;
   server.on('close', () => clearInterval(timer));
   return server;

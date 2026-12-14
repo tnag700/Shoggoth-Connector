@@ -23,8 +23,8 @@ export function scheduler({ workers, send, timeout, waitMs, maxBytes, dispatch, 
   const waiters = [];
   let queuedBytes = 0;
   const matches = (w,owner) => !owner || ownerOf(w.id)===owner;
-  const active = (model,owner) => [...workers.values()].filter(w =>
-    accepts(w) && (!model || modelContext(w.info,model)) && matches(w,owner));
+  const active = (model,owner,extended) => [...workers.values()].filter(w =>
+    accepts(w) && (!model || modelContext(w.info,model)) && matches(w,owner) && (!extended || w.chatParts));
   const waiting = model => waiters.filter(job => job.model === model).length;
   const choose = pool => pool.filter(available).sort((a,b) => a.lastUsed - b.lastUsed)[0];
 
@@ -33,9 +33,10 @@ export function scheduler({ workers, send, timeout, waitMs, maxBytes, dispatch, 
   function remainingSeats() {
     const pool = active().sort((a,b) => (a.info.models?.length ?? 1) - (b.info.models?.length ?? 1));
     const remaining = new Map(pool.map(w => [w,queueLimit(w)]));
-    // Account for pinned reservations first. This does not change FIFO dispatch order.
-    for (const job of [...waiters].sort((a,b)=>Number(!!b.owner)-Number(!!a.owner))) {
-      const host = pool.find(w => remaining.get(w) > 0 && matches(w,job.owner) &&
+    // Reserve scarce seats first without changing FIFO dispatch order.
+    const constraints=job=>Number(!!job.owner)+Number(!!job.extended);
+    for (const job of [...waiters].sort((a,b)=>constraints(b)-constraints(a))) {
+      const host = pool.find(w => remaining.get(w) > 0 && matches(w,job.owner) && (!job.extended || w.chatParts) &&
         modelContext(w.info,job.model) >= job.context);
       if (host) remaining.set(host,remaining.get(host)-1);
     }
@@ -70,17 +71,19 @@ export function scheduler({ workers, send, timeout, waitMs, maxBytes, dispatch, 
     for (const job of [...waiters]) {
       if (job.client.destroyed) { take(job); continue; }
       if (now >= job.expires) { reject(job, 504, 'queue_timeout'); continue; }
-      const compatible = active(job.model,job.owner).filter(w => modelContext(w.info,job.model) >= job.context);
+      const compatible = active(job.model,job.owner,job.extended).filter(w => modelContext(w.info,job.model) >= job.context);
       if (!compatible.length) { reject(job, 503, 'model_offline'); continue; }
       const w = choose(compatible);
       if (w) assign(w, job);
     }
   }
-  function admit(body, client, owner) {
+  function admit(body, client, owner, extended=false) {
     advance();
-    const pool = active(body.model,owner);
+    const pool = active(body.model,owner,extended);
+    if (extended && !pool.length && active(body.model,owner).length)
+      return send(client,503,{error:{message:'connector_update_required'}});
     if (!pool.length) return send(client,503,{ error:{message:'model_offline'} });
-    const job = { id:randomUUID(), client, owner, model:body.model, stream:body.stream === true, request:body };
+    const job = { id:randomUUID(), client, owner, extended, model:body.model, stream:body.stream === true, request:body };
     const w = choose(pool);
     if (w) return assign(w,job);
     // Keep a serialized buffer while waiting, so the memory limit measures bytes held.

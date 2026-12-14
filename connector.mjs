@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createInterface } from 'node:readline/promises';
 import { inspect, discover, serverAddress, engineLabel } from './profiles.mjs';
 import { chatResponse } from './providers.mjs';
-import { chatError } from './chat.mjs';
+import { chatError, engineField } from './chat.mjs';
 
 export const gatewayUrl = 'https://cyberkolkhoz.2-26-19-137.sslip.io/gpu';
 export const home = join(process.env.LOCALAPPDATA || '.', 'ShoggothGateway');
@@ -74,13 +74,38 @@ async function ask(text) {
 async function pair(signal) {
   const previous=loadSecret('device');
   if (previous) return previous;
-  console.log('Сервер будет обрабатывать текст и вызовы инструментов участников шлюза. Входящие порты не нужны.');
+  console.log('Сервер будет обрабатывать текст, изображения и вызовы инструментов участников шлюза. Входящие порты не нужны.');
   const invite = await ask('Вставьте код устройства из кабинета участника и нажмите Enter: ');
   if (!/^[\w-]{43}$/.test(invite)) throw Error('Неверный формат приглашения.');
   const key = randomBytes(32).toString('base64url');
   await exchange(gatewayUrl, '/enroll', invite, { device: key }, signal);
   saveSecret('device',key);
   return key;
+}
+
+// Some APIs return the entire prompt in error.message. Keep only a structured field,
+// and bound diagnostic reads so a broken error response cannot occupy a slot indefinitely.
+async function rejectedField(response) {
+  if (!response.body) return;
+  const reader=response.body.getReader();
+  const timer=setTimeout(()=>reader.cancel().catch(()=>{}),1000);
+  try {
+    let size=0;
+    const chunks=[];
+    for (;;) {
+      const {done,value}=await reader.read();
+      if (done) break;
+      size+=value.length;
+      if (size>65536) return;
+      chunks.push(value);
+    }
+    return engineField(JSON.parse(Buffer.concat(chunks).toString()).error?.param);
+  } catch {
+    return;
+  } finally {
+    clearTimeout(timer);
+    await reader.cancel().catch(()=>{});
+  }
 }
 
 async function generate(base, key, local, job, signal) {
@@ -95,11 +120,13 @@ async function generate(base, key, local, job, signal) {
       response = null;
     }
   } catch (e) { if (signal.aborted) throw e; }
-  if (response && !response.ok) await response.body?.cancel();
+  const field=response?.status===400 ? await rejectedField(response) : undefined;
+  if (response && !response.ok && response.status!==400) await response.body?.cancel();
   const status = response?.status || 502;
   const result = await fetch(base + '/worker/result', {
     method: 'POST', redirect: 'error', signal, duplex: 'half',
-    headers: { ...bearer(key), 'X-Job-Id': job.id, 'X-Engine-Status': String(status) },
+    headers: { ...bearer(key), 'X-Job-Id': job.id, 'X-Engine-Status': String(status),
+      ...(field ? {'X-Engine-Field':field} : {}) },
     body: status === 200 ? response.body : ''
   });
   await result.body?.cancel();
@@ -122,7 +149,7 @@ export async function connect({ base, key, local, signal, log = console.log, hea
         const publish = !online || details!==lastDetails || Date.now() >= refreshDetailsAt;
         const job = await exchange(base, '/worker/poll', key,
           { model:local.model, context:local.context, engine:local.engine,
-            protocol:local.protocol, details:publish ? local.details : undefined,
+            protocol:local.protocol, chatParts:1, details:publish ? local.details : undefined,
             models:local.models?.length > 1 || local.models?.[0]?.description ? local.models : undefined,
             description:local.description,
             busy:local.busy, running:current?.id, queue:local.queue }, signal);

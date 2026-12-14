@@ -471,3 +471,65 @@ test('Диагностика готового сервера работает б
     for (const field of ['gpu','memory','free','disk','ram']) assert.ok(!(field in server));
   }
 });
+
+const pixel='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+const visionChat={...chat,messages:[{role:'user',content:[
+  {type:'text',text:'private prompt'},{type:'image_url',image_url:{url:pixel}}]}]};
+
+test('Смешанный пул сохраняет изображение при ожидании и не выдаёт его старому коннектору',async t=>{
+  const {call,api,gpu,keys,slots}=await setup(t);
+  const post=()=>call('/v1/chat/completions',api,visionChat);
+  await call('/worker/poll',gpu,queuedInfo);
+  const legacy=await post();
+  assert.equal(legacy.status,503);
+  assert.equal((await legacy.json()).error.message,'connector_update_required');
+  const second=secret();
+  keys.grant('device',second);
+  const modern={...queuedInfo,chatParts:1};
+  await call('/worker/poll',second,modern);
+  const first=post();
+  await until(async()=> (await slots()).some(s=>!s.available));
+  const pending=post();
+  await until(async()=> (await (await call('/v1/models')).json()).data[0].queued===1);
+  assert.ok(!(await (await call('/worker/poll',gpu,queuedInfo)).json()).id);
+  for (const promise of [first,pending]) {
+    const job=await (await call('/worker/poll',second,modern)).json();
+    assert.deepEqual(job.request,visionChat);
+    await answer(call,second,job);
+    assert.equal((await promise).status,200);
+  }
+  const changed=post();
+  await until(async()=> (await slots()).some(s=>!s.available));
+  assert.ok(!(await (await call('/worker/poll',second,queuedInfo)).json()).id);
+  assert.equal((await (await changed).json()).error.message,'connector_update_required');
+});
+
+test('Шлюз и коннектор передают изображение, при HTTP 400 от движка возвращают только разрешённый param',async t=>{
+  const {base,gpu,api,call,slots}=await setup(t);
+  let forwarded;
+  const marker=secret();
+  const origin=await listen(t,createServer(async(req,res)=>{
+    const chunks=[];
+    for await(const part of req) chunks.push(part);
+    forwarded=JSON.parse(Buffer.concat(chunks).toString());
+    const param=forwarded.seed===1 ? 'messages[0].content[1].image_url' : marker;
+    res.writeHead(400,{'content-type':'application/json'});
+    res.end(JSON.stringify({error:{message:marker+(forwarded.seed===3?'x'.repeat(65536):''),
+      param:forwarded.seed===3?'temperature':param}}));
+  }));
+  const stop=new AbortController();
+  const worker=connect({base,key:gpu,local:{...info,origin,headers:{}},signal:stop.signal,log:()=>{}});
+  try {
+    for (const seed of [1,2,3]) {
+      await until(async()=> (await slots())[0]?.available);
+      const body={...visionChat,seed};
+      const response=await call('/v1/chat/completions',api,body);
+      assert.equal(response.status,400);
+      assert.deepEqual(forwarded,body);
+      const error=(await response.json()).error;
+      assert.equal(error.message,'local_engine_failed');
+      assert.equal(error.param,seed===1?'messages[0].content[1].image_url':undefined);
+      assert.ok(!JSON.stringify(error).includes(marker));
+    }
+  } finally { stop.abort(); await worker; }
+});

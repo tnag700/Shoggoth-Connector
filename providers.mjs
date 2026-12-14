@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 
 function textContent(value) {
-  return Array.isArray(value) ? value.map(part=>part.text).join('') : value ?? '';
+  return Array.isArray(value) ? value.filter(part=>part.type==='text').map(part=>part.text).join('') : value ?? '';
 }
 
 function argumentsOf(call) {
@@ -14,6 +14,10 @@ function ollamaRequest(body) {
   const names = new Map();
   const messages = body.messages.map(m => {
     const message = {role:m.role === 'developer' ? 'system' : m.role, content:textContent(m.content)};
+    if (Array.isArray(m.content)) {
+      const images=m.content.filter(part=>part.type==='image_url').map(part=>part.image_url.url.split(',')[1]);
+      if (images.length) message.images=images;
+    }
     if (m.tool_calls?.length) message.tool_calls = m.tool_calls.map(call=>{
       names.set(call.id,call.function.name);
       return {function:{name:call.function.name,arguments:argumentsOf(call)}};
@@ -28,21 +32,41 @@ function ollamaRequest(body) {
   return {model:body.model,stream:!!body.stream,messages,options,tools:body.tools,format};
 }
 
+function anthropicParts(m) {
+  const parts=Array.isArray(m.content) ? m.content : [{type:'text',text:m.content}];
+  const blocks=[];
+  for (const part of parts) {
+    if (part.type==='image_url') {
+      const [prefix,data]=part.image_url.url.split(',');
+      const media_type=prefix.slice(5,-7); // data:<media_type>;base64
+      blocks.push({type:'image',source:{type:'base64',media_type,data},cache_control:part.cache_control});
+    } else if (part.text) {
+      blocks.push({type:'text',text:part.text,cache_control:part.cache_control});
+    }
+  }
+  return blocks;
+}
+
 function anthropicRequest(body) {
   const messages = [], system = [];
   for (const m of body.messages) {
-    const text = textContent(m.content);
-    if (m.role === 'system' || m.role === 'developer') { system.push(text); continue; }
+    if (m.role === 'system' || m.role === 'developer') {
+      const parts=anthropicParts(m);
+      if (m.cache_control && parts.length) parts.at(-1).cache_control=m.cache_control;
+      system.push(...parts);
+      continue;
+    }
     if (m.role === 'tool') {
-      const result = {type:'tool_result',tool_use_id:m.tool_call_id,content:text};
+      const result = {type:'tool_result',tool_use_id:m.tool_call_id,content:textContent(m.content),cache_control:m.cache_control};
       const previous = messages.at(-1);
       if (previous?.content[0]?.type === 'tool_result') previous.content.push(result);
       else messages.push({role:'user', content:[result]});
       continue;
     }
-    const content = text ? [{type:'text',text}] : [];
+    const content = anthropicParts(m);
     for (const call of m.tool_calls ?? [])
       content.push({type:'tool_use',id:call.id,name:call.function.name,input:argumentsOf(call)});
+    if (m.cache_control && content.length) content.at(-1).cache_control=m.cache_control;
     if (content.length) messages.push({role:m.role,content});
   }
   const tools = body.tools?.map(t=>({name:t.function.name,description:t.function.description,
@@ -50,7 +74,8 @@ function anthropicRequest(body) {
   const choice = body.tool_choice;
   const tool_choice = typeof choice === 'object' && choice ? {type:'tool',name:choice.function.name} :
     choice ? {type:choice === 'required' ? 'any' : choice} : undefined;
-  return {model:body.model,stream:!!body.stream,messages,system:system.join('\n\n') || undefined,
+  const instructions=system.some(part=>part.cache_control) ? system : system.map(part=>part.text).join('\n\n');
+  return {model:body.model,stream:!!body.stream,messages,system:instructions || undefined,
     tools:tools?.length ? tools : undefined,tool_choice:tools?.length ? tool_choice : undefined,
     max_tokens:body.max_completion_tokens ?? body.max_tokens ?? 4096,
     temperature:body.temperature,top_p:body.temperature == null ? body.top_p : undefined,top_k:body.top_k,

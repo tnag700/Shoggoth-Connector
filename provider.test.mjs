@@ -152,3 +152,25 @@ test('Ручной выбор не делает чужих проб, метад�
   assert.ok(calls.every(c=>!c.url.startsWith('/api/')));
   await assert.rejects(discover(url,null,'unsupported'));
 });
+
+test('Текст и несколько изображений передаются в нативном формате каждого API без потери порядка',async t=>{
+  const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const gif='R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+  const cache_control={type:'ephemeral',ttl:'1h'};
+  const content=[{type:'text',text:'A'},{type:'image_url',image_url:{url:'data:image/png;base64,'+png}},
+    {type:'text',text:'B'},{type:'image_url',image_url:{url:'data:image/gif;base64,'+gif},cache_control}];
+  const body={...request,model:'vision',messages:[{...request.messages[0],cache_control},
+    {role:'user',content},...request.messages.slice(2)]};
+  const {url,calls}=await serve(t,()=>({message:{content:'ok'},content:[{type:'text',text:'ok'}]}));
+  for (const protocol of ['openai','anthropic','ollama'])
+    await (await chatResponse({protocol,origin:url,headers:{}},body)).text();
+  assert.deepEqual(calls[0].body,body);
+  const anthropic=calls[1].body;
+  assert.deepEqual(anthropic.system,[{type:'text',text:'Respond briefly',cache_control}]);
+  assert.deepEqual(anthropic.messages[0].content,[content[0],
+    {type:'image',source:{type:'base64',media_type:'image/png',data:png}},content[2],
+    {type:'image',source:{type:'base64',media_type:'image/gif',data:gif},cache_control}]);
+  assert.equal(anthropic.messages[2].content[0].type,'tool_result');
+  assert.deepEqual(calls[2].body.messages[1],{role:'user',content:'AB',images:[png,gif]});
+  assert.equal(calls[2].body.messages[3].tool_name,'weather');
+});
