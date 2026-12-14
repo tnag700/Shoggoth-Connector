@@ -361,6 +361,15 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     const scope = /^\/p\/([a-zA-Z0-9_-]+)(\/.*)$/.exec(route);
     const selected = scope && Buffer.from(scope[1], 'base64url').toString();
     if (scope) route = scope[2];
+    // An opaque, per-attempt ID is scoped to the same API key and route. The
+    // scheduler never needs the key, request header or caller identity.
+    function queueTicket() {
+      const id=req.headers['x-shoggoth-queue-id'];
+      if (typeof id!=='string' || !/^[0-9a-f]{32}$/.test(id)) fail(400,'invalid_queue_id');
+      return digest(JSON.stringify([token,selected,id]));
+    }
+    if (req.method==='GET' && route==='/v1/queue')
+      return send(res,200,pool.queueStatus(queueTicket()));
     if (req.method === 'GET') {
       const {models,slots} = pool.snapshot(selected);
       if (route==='/v1/capacity' || route==='/v1/servers') {
@@ -410,7 +419,8 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
       if (error) fail(400,error,diagnostics.field);
       sweep();
       if (scope && selected !== body.model) fail(503,'model_offline');
-      return pool.admit(body,res,owner,diagnostics.extended);
+      const ticket=req.headers['x-shoggoth-queue-id']===undefined ? undefined : queueTicket();
+      return pool.admit(body,res,owner,diagnostics.extended,ticket);
     }
     fail(404, 'not_found');
   }

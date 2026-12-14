@@ -108,8 +108,12 @@ internal sealed record PoolModel(string Id,int Context,string? Description=null,
     }
 }
 
-internal sealed record PoolRequest(string Model,int ElapsedSeconds)
+internal sealed record PoolRequest(string Model,int ElapsedSeconds,int? Position=null,int? Ahead=null)
 {
+    // Старый шлюз возвращает только модель и время. Из порядка строк нельзя
+    // восстановить позицию, поскольку разные модели могут делить один слот.
+    public string QueueLabel => Position is >=1 and <=32 && Ahead==Position-1
+        ? $"{Model}  ·  место {Position}  ·  впереди {Ahead}" : Model;
     public string Duration => TimeSpan.FromSeconds(ElapsedSeconds).ToString(ElapsedSeconds>=3600 ? @"h\:mm\:ss" : @"mm\:ss");
 }
 

@@ -52,6 +52,10 @@ using (var signup=new Account(directory,new LocalGateway(url)))
     Check(readers.Servers.Length==0 && readers.VisibleMembers.Single().Login=="@contributor" &&
         readers.VisibleMembers.Single().VersionLabel=="v"+Updates.Current.ToString(3),"Вход без сервера не виден");
     Check(new GatewayOverview([],[]).VisibleMembers.Length==0,"Обзор старого шлюза");
+    Check(new PoolRequest("qwen",15).QueueLabel=="qwen","Старый шлюз не сообщает позицию");
+    Check(new PoolRequest("qwen",15,2,1).QueueLabel=="qwen  ·  место 2  ·  впереди 1","Позиция в очереди шлюза");
+    Check(new PoolRequest("qwen",15,2,2).QueueLabel=="qwen","Противоречивая позиция");
+    Check(new PoolRequest("qwen",15,0,-1).QueueLabel=="qwen","Недопустимый номер в очереди");
     Check((readers with {OnlineMembers=[new("bad",["<bad>"])]}).VisibleMembers.Length==0,"Некорректная версия в списке");
 }
 using (var replay=new Account(args[1],new LocalGateway(url)))

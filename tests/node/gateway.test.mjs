@@ -669,3 +669,97 @@ test('Пассивное подтверждение доходит до ката
   await call('/worker/poll',gpu,poll);
   assert.deepEqual(await caps(),{qwen4:{},other:{}});
 });
+
+function tracked(call,key,id,prefix='') {
+  const headers={authorization:'Bearer '+key,'x-shoggoth-queue-id':id};
+  return {
+    submit:(body=chat,signal)=>call(prefix+'/v1/chat/completions',key,body,{headers,signal}),
+    read:async()=> (await call(prefix+'/v1/queue',key,undefined,{headers})).json()
+  };
+}
+
+test('Персональная позиция, разделение по ключу и маршруту, выдача и очистка',async t=>{
+  const {call,api,gpu,keys}=await setup(t);
+  const other=secret();
+  keys.grant('consumer',other);
+  const prefix='/p/'+Buffer.from(chat.model).toString('base64url');
+  const id='a'.repeat(32);
+  const first=tracked(call,api,id,prefix), second=tracked(call,api,'b'.repeat(32),prefix);
+  await call('/worker/poll',gpu,{...queuedInfo,busy:true});
+  const one=first.submit({...chat,seed:1});
+  await until(async()=> (await first.read()).position===1);
+  const two=second.submit({...chat,seed:2});
+  await until(async()=> (await second.read()).position===2);
+  assert.deepEqual(await first.read(),{state:'waiting',position:1,ahead:0});
+  assert.deepEqual(await second.read(),{state:'waiting',position:2,ahead:1});
+  assert.deepEqual(await tracked(call,other,id,prefix).read(),{state:'unknown'});
+  assert.deepEqual(await tracked(call,api,id).read(),{state:'unknown'});
+  assert.equal((await first.submit()).status,409);
+  assert.equal((await call('/v1/queue',secret())).status,401);
+  assert.equal((await call('/v1/queue')).status,400);
+  assert.equal((await tracked(call,api,'invalid').submit()).status,400);
+  const job=await (await call('/worker/poll',gpu,queuedInfo)).json();
+  assert.deepEqual(job.request,{...chat,seed:1});
+  assert.deepEqual(await first.read(),{state:'assigned'});
+  assert.equal((await first.submit()).status,409);
+  assert.deepEqual(await second.read(),{state:'waiting',position:1,ahead:0});
+  await answer(call,gpu,job);
+  assert.equal((await one).status,200);
+  assert.deepEqual(await first.read(),{state:'unknown'});
+  const next=await (await call('/worker/poll',gpu,queuedInfo)).json();
+  await answer(call,gpu,next);
+  assert.equal((await two).status,200);
+  assert.deepEqual(await second.read(),{state:'unknown'});
+});
+
+test('Учитываются только общие исполнители, после отмены и тайм-аута место исчезает',async t=>{
+  const {call,api,gpu,keys}=await setup(t,{waitMs:1350});
+  const other=secret();
+  keys.grant('device',other);
+  const multi={...queuedInfo,busy:true,models:[{id:info.model,context:info.context},{id:'small',context:8192}]};
+  await call('/worker/poll',gpu,multi);
+  await call('/worker/poll',other,{...queuedInfo,model:'other',busy:true});
+  const detached=tracked(call,api,'a'.repeat(32));
+  const first=tracked(call,api,'b'.repeat(32));
+  const second=tracked(call,api,'c'.repeat(32));
+  const abort=new AbortController();
+  const a=detached.submit({...chat,model:'other'});
+  await until(async()=> (await detached.read()).position===1);
+  const b=first.submit({...chat,model:'small'},abort.signal).catch(e=>e.name);
+  await until(async()=> (await first.read()).position===1);
+  const c=second.submit();
+  await until(async()=> (await second.read()).position===2);
+  assert.equal((await second.read()).ahead,1);
+  const view=await (await call('/worker/overview',gpu,{})).json();
+  assert.deepEqual(view.queue.map(q=>[q.model,q.position,q.ahead]),
+    [['other',1,0],['small',1,0],[info.model,2,1]]);
+  assert.ok(view.queue.every(q=>!('ticket' in q)));
+  abort.abort();
+  assert.equal(await b,'AbortError');
+  await until(async()=> (await second.read()).position===1);
+  assert.deepEqual(await first.read(),{state:'unknown'});
+  assert.equal((await a).status,504);
+  assert.equal((await c).status,504);
+  assert.deepEqual(await second.read(),{state:'unknown'});
+});
+
+test('Обычный запрос занимает место, отказ 429 не создаёт билет, после отмены место пересчитывается',async t=>{
+  const {call,api,gpu}=await setup(t);
+  await call('/worker/poll',gpu,{...queuedInfo,busy:true});
+  const controller=new AbortController();
+  const legacy=submission(call,api,0,{signal:controller.signal}).catch(error=>error.name);
+  await until(async()=> (await (await call('/v1/capacity')).json()).models[0].queued===1);
+  const a=tracked(call,api,'1'.repeat(32)), b=tracked(call,api,'2'.repeat(32));
+  const pending=a.submit({...chat,seed:1});
+  await until(async()=> (await a.read()).position===2);
+  assert.equal((await b.submit()).status,429);
+  assert.deepEqual(await b.read(),{state:'unknown'});
+  controller.abort();
+  assert.equal(await legacy,'AbortError');
+  await until(async()=> (await a.read()).position===1);
+  const job=await (await call('/worker/poll',gpu,queuedInfo)).json();
+  assert.equal(job.request.seed,1);
+  await answer(call,gpu,job);
+  assert.equal((await pending).status,200);
+  assert.deepEqual(await a.read(),{state:'unknown'});
+});

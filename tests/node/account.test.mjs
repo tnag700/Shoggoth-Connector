@@ -83,10 +83,11 @@ test('Обзор доступен участнику и допущенному �
   const {id:job}=await post('/worker/poll',info,device);
   assert.ok(job);
   const queued=chat('one');
+  const alsoQueued=chat('one');
   let busy;
   for(let i=0;i<30;i++) {
     busy=await read();
-    if(busy.queue.length) break;
+    if(busy.queue.length===2) break;
     await new Promise(resolve=>setTimeout(resolve,10));
   }
   assert.equal(busy.servers.length,1);
@@ -94,13 +95,17 @@ test('Обзор доступен участнику и допущенному �
   const active=busy.servers[0].active;
   assert.ok(Number.isInteger(active.elapsedSeconds) && active.elapsedSeconds>=0);
   assert.deepEqual(active,{model:'two',elapsedSeconds:active.elapsedSeconds});
-  assert.deepEqual(busy.queue,[{model:'one',elapsedSeconds:busy.queue[0].elapsedSeconds}]);
+  assert.equal(busy.queue.length,2);
+  assert.deepEqual(busy.queue,busy.queue.map((q,i)=>({
+    model:'one',elapsedSeconds:q.elapsedSeconds,position:i+1,ahead:i
+  })));
   assert.ok(busy.queue[0].elapsedSeconds>=0);
   for (const hidden of [job,key,owner,device,viewer,'viewer','private prompt','internal-detail','internal-alias'])
     assert.ok(!JSON.stringify(busy).includes(hidden));
   await post('/worker/control',{localPaused:true},device);
   assert.deepEqual((await read()).servers,[]);
   assert.equal((await queued).status,503);
+  assert.equal((await alsoQueued).status,503);
   await post('/account/revoke',{id},owner);
   assert.equal((await work).status,503);
   assert.equal((await post('/worker/overview',{},device)).status,401);

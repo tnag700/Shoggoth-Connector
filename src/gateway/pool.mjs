@@ -68,24 +68,65 @@ export function scheduler({ performance, workers, send, timeout, waitMs, maxByte
     take(job);
     send(job.client, status, { error: { message } });
   }
+  function compatible(job) {
+    return active(job.model,job.owner,job.extended)
+      .filter(w=>modelContext(w.info,job.model)>=job.context);
+  }
+
+  // A multi-model worker can serve several queues. Count an older request once if
+  // it competes for any of the same workers. Assigned jobs are no longer waiting.
+  function waitingEntries(now) {
+    const entries=[];
+    for (const job of waiters) {
+      if (job.client.destroyed || job.expires<=now) continue;
+      const eligible=new Set(compatible(job));
+      if (eligible.size) entries.push({job,eligible});
+    }
+    return entries;
+  }
+  function positionAt(entries,index) {
+    const target=entries[index].eligible;
+    let ahead=0;
+    for (let i=0;i<index;i++) {
+      for (const worker of entries[i].eligible) {
+        if (!target.has(worker)) continue;
+        ahead++;
+        break;
+      }
+    }
+    return {position:ahead+1,ahead};
+  }
+  function queueStatus(ticket) {
+    if (!ticket) return {state:'unknown'};
+    for (const w of workers.values()) {
+      if (w.job?.ticket===ticket) return {state:'assigned'};
+    }
+    if (!waiters.some(job=>job.ticket===ticket)) return {state:'unknown'};
+    const entries=waitingEntries(Date.now());
+    const index=entries.findIndex(entry=>entry.job.ticket===ticket);
+    if (index<0) return {state:'unknown'};
+    return {state:'waiting',...positionAt(entries,index)};
+  }
   function advance() {
     const now = Date.now();
     for (const job of [...waiters]) {
       if (job.client.destroyed) { take(job); continue; }
       if (now >= job.expires) { reject(job, 504, 'queue_timeout'); continue; }
-      const compatible = active(job.model,job.owner,job.extended).filter(w => modelContext(w.info,job.model) >= job.context);
-      if (!compatible.length) { reject(job, 503, 'model_offline'); continue; }
-      const w = choose(compatible);
+      const eligible=compatible(job);
+      if (!eligible.length) { reject(job, 503, 'model_offline'); continue; }
+      const w = choose(eligible);
       if (w) assign(w, job);
     }
   }
-  function admit(body, client, owner, extended=false) {
+  function admit(body, client, owner, extended=false, ticket) {
     advance();
+    if (ticket && queueStatus(ticket).state!=='unknown')
+      return send(client,409,{error:{message:'queue_id_in_use'}});
     const pool = active(body.model,owner,extended);
     if (extended && !pool.length && active(body.model,owner).length)
       return send(client,503,{error:{message:'connector_update_required'}});
     if (!pool.length) return send(client,503,{ error:{message:'model_offline'} });
-    const job = { id:randomUUID(), client, owner, extended, model:body.model, stream:body.stream === true, request:body };
+    const job = { id:randomUUID(), client, owner, extended, ticket, model:body.model, stream:body.stream === true, request:body };
     const w = choose(pool);
     if (w) return assign(w,job);
     // Keep a serialized buffer while waiting, so the memory limit measures bytes held.
@@ -153,8 +194,11 @@ export function scheduler({ performance, workers, send, timeout, waitMs, maxByte
         active:w.job ? {model:w.job.model,elapsedSeconds:elapsed(w.lastUsed)} : null
       };
     });
-    const queue=waiters.map(job=>({model:job.model,elapsedSeconds:elapsed(job.expires-waitMs)}));
+    const entries=waitingEntries(now);
+    const queue=entries.map(({job},index)=>({
+      model:job.model,elapsedSeconds:elapsed(job.expires-waitMs),...positionAt(entries,index)
+    }));
     return {servers,queue};
   }
-  return { admit, advance, snapshot, overview };
+  return { admit, advance, snapshot, overview, queueStatus };
 }

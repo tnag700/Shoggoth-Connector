@@ -138,7 +138,7 @@ public partial class ConnectorWindow
             new("abcdef123456","river","Ollama","",
                 [new("qwen4:35b",65536,Capabilities:new(false,true,Confidence:new(Tools:"inferred"))),
                     new("inkling-2-mini",32768)],true,1,null)
-        ],[new("qwen4:35b",9)]) {
+        ],[new("qwen4-35b-a3b-nvfp4",22,1,0),new("qwen4-35b-a3b-nvfp4",9,2,1)]) {
             OnlineMembers=[new("north",[Updates.Current.ToString(3)]),new("river",[]),new("sunset",["1.13.0","1.12.0"])]
         });
         foreach (var theme in new[]{"light","dark"})
