@@ -130,9 +130,16 @@ async function generate(base, key, local, job, signal) {
     }
     // Bind cancellation to the body reader as well. After fetch resolves,
     // a stalled body can outlive the request's internal abort listener.
-    const body=await readJson(Readable.fromWeb(response.body,{signal:transfer}));
+    let body;
+    try {
+      body=await readJson(Readable.fromWeb(response.body,{signal:transfer}));
+    } catch (error) {
+      // The parser's SyntaxError can quote part of the private request.
+      if (error instanceof SyntaxError) throw Error('Шлюз вернул повреждённое задание');
+      throw error;
+    }
     transfer.throwIfAborted();
-    if (body.id!==job.id || body.request?.model!==job.model)
+    if (body?.id!==job.id || body.request?.model!==job.model)
       throw Error('Задание не соответствует предложению шлюза');
     job=body;
   }
@@ -170,7 +177,8 @@ export function watchDesktopPipe(stream,detach) {
 }
 
 export async function connect({ base, key, local, signal, log = console.log, health, shareHardware = () => false,
-    draining = () => false, reason = () => 'stop', instance, update = () => undefined }) {
+    draining = () => false, reason = () => 'stop', instance=randomBytes(16).toString('hex'), update = () => undefined }) {
+  let pollSequence=0;
   const leave=(cause,token)=>exchange(base,'/worker/leave',key,{instance,reason:cause,update:update()},token);
   let misses=0;
   let lastDetails, refreshDetailsAt = 0;
@@ -197,7 +205,7 @@ export async function connect({ base, key, local, signal, log = console.log, hea
         const details = JSON.stringify(local.details);
         const publish = !online || details!==lastDetails || Date.now() >= refreshDetailsAt;
         const job = await exchange(base, '/worker/poll', key,
-          { instance, model:local.model, context:local.context, engine:local.engine,
+          { instance, pollSequence:++pollSequence, model:local.model, context:local.context, engine:local.engine,
             protocol:local.protocol, engineName:local.displayEngine, connectorVersion, chatParts:1, jobDownload:1, details:publish ? local.details : undefined,
             models:local.models?.length > 1 || local.models?.[0]?.description ? local.models : undefined,
             description:local.description,
