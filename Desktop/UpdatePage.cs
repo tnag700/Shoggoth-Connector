@@ -39,17 +39,20 @@ public partial class ConnectorWindow
         if (_stagedVersion!=null) ShowReadyUpdate();
     }
 
-    private async void CheckClick(object sender,RoutedEventArgs e) => await CheckUpdates();
+    private async void CheckClick(object sender,RoutedEventArgs e) => await CheckUpdates(manual:true);
     private async void DownloadUpdateClick(object sender,RoutedEventArgs e) => await CheckUpdates(downloadNow:true);
 
-    private async Task CheckUpdates(bool downloadNow=false)
+    private async Task CheckUpdates(bool downloadNow=false,bool manual=false)
     {
         if (_checking!=null || _preview || _exiting) return;
         using var check=CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
         _checking=check;
+        // Count from the start of this check, including failed attempts. Never overlap transfers.
+        _nextCheck=DateTime.UtcNow+Updates.CheckInterval;
         RestartUpdate.IsEnabled=CheckUpdate.IsEnabled=DownloadUpdate.IsEnabled=false;
         UpdateStatus.Text="Проверяем обновления…";
         string? available=null;
+        bool logResult=true;
         try
         {
             string? key=_account.HasSession ? _account.UpdateKey : UpdateDevice?.DeviceKey;
@@ -61,15 +64,15 @@ public partial class ConnectorWindow
             using var http=Updates.Client(key);
             var release=await Updates.CheckAsync(http,check.Token);
             check.Token.ThrowIfCancellationRequested();
-            _nextCheck=DateTime.UtcNow.AddHours(12);
             if (release==null)
             {
+                logResult=manual || downloadNow;
                 UpdateStatus.Text=$"Установлена последняя версия {Updates.Current.ToString(3)}. Проверено в {DateTime.Now:t}.";
                 return;
             }
 
             var options=Primary.Options;
-            if (options.ChecksEnabled) NotifyUpdate(release.Version);
+            if (options.ShouldNotifyUpdates) NotifyUpdate(release.Version);
             if (_stagedVersion!=release.Version)
             {
                 available=release.Version;
@@ -82,7 +85,6 @@ public partial class ConnectorWindow
                 if (!downloadNow && _state is ({ Busy:true } or { InFlight:true }))
                 {
                     UpdateStatus.Text=$"Версия {available} доступна. Загрузим после завершения генерации.";
-                    _nextCheck=DateTime.UtcNow.AddMinutes(1);
                     return;
                 }
                 await DownloadRelease(http,release,check.Token);
@@ -100,14 +102,13 @@ public partial class ConnectorWindow
         {
             UpdateStatus.Text=available==null ? "Не удалось проверить версию. Проверьте соединение со шлюзом." :
                 $"Не удалось загрузить или проверить пакет {available}. Попробуйте ещё раз.";
-            _nextCheck=DateTime.UtcNow.AddMinutes(30);
         }
         finally
         {
             _checking=null;
             DownloadUpdate.Visibility=VisibleIf(available!=null);
             RestartUpdate.IsEnabled=CheckUpdate.IsEnabled=DownloadUpdate.IsEnabled=true;
-            if (!_exiting) Log(UpdateStatus.Text);
+            if (!_exiting && logResult) Log(UpdateStatus.Text);
         }
     }
 
@@ -128,6 +129,7 @@ public partial class ConnectorWindow
         return AppPage.Visibility==Visibility.Visible &&
             (current.Theme!=_theme || current.LaunchAtLogin!=LoginStart.IsChecked ||
              current.StartHidden!=HiddenStart.IsChecked || current.HideOnClose!=CloseToTray.IsChecked ||
+             current.UpdateNotifications!=UpdateNotifications.IsChecked ||
              current.AutoUpdate!=AutoUpdate.IsChecked || current.ChecksEnabled!=CheckForUpdates.IsChecked);
     }
 
@@ -171,7 +173,8 @@ public partial class ConnectorWindow
             _poolRequest?.Cancel();
             // The normal Quit path can kill a slow worker. An update must always wait for the full response.
             await Task.WhenAll(connected.Select(worker=>worker.DrainForUpdate()));
-            if (!IsVisible || WindowState==WindowState.Minimized) start.ArgumentList.Add("--tray");
+            if (!IsVisible || WindowState==WindowState.Minimized || (automatic && !Primary.Options.UpdateNotifications))
+                start.ArgumentList.Add("--tray");
             RestartAfterClose=start;
             _shutdown.Cancel();
             _canClose=true;
@@ -179,7 +182,7 @@ public partial class ConnectorWindow
         }
         catch (Exception)
         {
-            _restartAfter=DateTime.UtcNow.AddMinutes(30);
+            _restartAfter=DateTime.UtcNow+Updates.CheckInterval;
             _stagedVersion=null;
             RestartUpdate.Content="Перезапустить коннектор";
             UpdateStatus.Text="Не удалось подготовить перезапуск. Проверьте обновления ещё раз.";

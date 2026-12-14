@@ -57,6 +57,7 @@ internal static class Updates
     private static readonly string Folder=Path.Combine(Vault.Root,"updates");
     private static readonly string Latest=Path.Combine(Folder,"latest.json");
     private const string Endpoint="releases/windows-x64";
+    internal static readonly TimeSpan CheckInterval=TimeSpan.FromMinutes(1);
     internal static readonly Version Current=typeof(Updates).Assembly.GetName().Version!;
 
     private static Version Authenticate(Release m)

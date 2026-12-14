@@ -460,8 +460,9 @@
       <Border Style="{StaticResource Card}" Name="UpdatesCard" Padding="20,14"><StackPanel>
         <TextBlock Style="{StaticResource Label}">Обновления</TextBlock>
         <CheckBox x:Name="CheckForUpdates"
-                ToolTip="Проверять версию через шлюз после входа или запуска и затем каждые 12 часов. Проверка работает и в трее.">Проверять обновления</CheckBox>
-        <TextBlock Style="{StaticResource Hint}" Margin="20,0,0,4">Когда выйдет новая версия, Windows покажет уведомление.</TextBlock>
+                ToolTip="Проверять версию через шлюз после входа или запуска и затем раз в минуту. Проверка работает и в трее.">Проверять обновления раз в минуту</CheckBox>
+        <CheckBox x:Name="UpdateNotifications" IsEnabled="{Binding IsChecked, ElementName=CheckForUpdates}" Margin="20,4,0,0"
+                ToolTip="Показывать одно уведомление Windows на выпуск. Если снять флажок, результат останется в настройках.">Показывать уведомления Windows</CheckBox>
         <CheckBox x:Name="AutoUpdate" IsEnabled="{Binding IsChecked, ElementName=CheckForUpdates}" Margin="20,4,0,5"
                 ToolTip="После проверки подписи коннектор перезапустится в фоне. Текущие генерации завершатся. Если отключить, пакет можно скачать вручную.">Обновлять автоматически</CheckBox>
         <TextBlock Style="{StaticResource Hint}" Name="UpdateStatus" AutomationProperties.LiveSetting="Polite">Проверка ещё не выполнялась.</TextBlock>

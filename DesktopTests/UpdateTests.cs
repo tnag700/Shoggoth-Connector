@@ -13,7 +13,15 @@ internal static class UpdateTests
         var old=JsonSerializer.Deserialize<Settings>("""{"autoUpdate":false}""",JsonSerializerOptions.Web)!;
         if (old.ChecksEnabled || !new Settings().ChecksEnabled)
             throw new Exception("Изменился выбор фоновой проверки при обновлении");
-        var settings=old with { CheckForUpdates=true };
+        var defaults=new Settings();
+        var legacy=JsonSerializer.Deserialize<Settings>("""{"autoUpdate":true}""",JsonSerializerOptions.Web)!;
+        if (Updates.CheckInterval!=TimeSpan.FromMinutes(1) ||
+            defaults.UpdateNotifications || legacy.ShouldNotifyUpdates ||
+            !Updates.CanRestartAutomatically(legacy,false,false,false))
+            throw new Exception("Ожидалось тихое автообновление раз в минуту для новых и старых настроек");
+        var settings=old with { CheckForUpdates=true, UpdateNotifications=true };
+        if (!settings.ShouldNotifyUpdates || (settings with { CheckForUpdates=false }).ShouldNotifyUpdates)
+            throw new Exception("Уведомления должны учитывать оба флажка и работать без автоматической установки");
         if (!Updates.CanRestartAutomatically(new Settings(),false,false,false) ||
             Updates.CanRestartAutomatically(settings,false,false,false) ||
             Updates.CanRestartAutomatically(new Settings(CheckForUpdates:false),false,false,false) ||
@@ -23,8 +31,13 @@ internal static class UpdateTests
             throw new Exception("Автоперезапуск не учёл выбор участника, черновик, временный вход или активное окно");
         using (var worker=new Worker(storage:directory)) worker.Configure(settings,"",false);
         using (var restored=new Worker(storage:directory))
-            if (!restored.Options.ChecksEnabled || restored.Options.AutoUpdate)
+            if (!restored.Options.ShouldNotifyUpdates || restored.Options.AutoUpdate)
                 throw new Exception("Проверка без загрузки не сохранилась");
+
+        using (var worker=new Worker(storage:directory)) worker.Configure(defaults,"",false);
+        using (var restored=new Worker(storage:directory))
+            if (restored.Options.UpdateNotifications || !Updates.CanRestartAutomatically(restored.Options,false,false,false))
+                throw new Exception("Не сохранился тихий режим");
 
         var folder=Path.Combine(directory,"updates");
         var notices=new UpdateNotice(folder);

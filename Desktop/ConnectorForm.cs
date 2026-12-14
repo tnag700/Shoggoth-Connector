@@ -68,9 +68,17 @@ public partial class ConnectorWindow : Window
         bool hasDevice=_workers.Any(w=>w.Registered);
         SwitchPage(invitation!=null || (NeedsLogin && !preview) ? AccountPage :
             hasDevice || preview ? Overview : GatewayPage);
+        // A silent handover must not briefly take focus when WPF first creates the window.
+        bool startInTray=!preview && invitation==null && (resume!=null ? tray :
+            (tray || Primary.Options.StartHidden) && _workers.Any(w=>w.Registered));
+        if (startInTray)
+        {
+            ShowActivated=false;
+            ShowInTaskbar=false;
+            Opacity=0;
+        }
         Loaded+=async (_,_)=>{
-            if (!preview && invitation==null && (resume!=null ? tray :
-                (tray || Primary.Options.StartHidden) && _workers.Any(w=>w.Registered))) Hide();
+            if (startInTray) Hide();
             _=ProbeGateway();
             await Execute(async ()=>{
                 if (!preview && _account.HasSession)
@@ -181,6 +189,9 @@ public partial class ConnectorWindow : Window
 
     public void Restore()
     {
+        ShowActivated=true;
+        ShowInTaskbar=true;
+        Opacity=1;
         Show();
         WindowState=WindowState.Normal;
         Activate();
@@ -487,6 +498,7 @@ public partial class ConnectorWindow : Window
         CloseToTray.IsChecked=Primary.Options.HideOnClose;
         CheckForUpdates.IsChecked=Primary.Options.ChecksEnabled;
         AutoUpdate.IsChecked=Primary.Options.AutoUpdate;
+        UpdateNotifications.IsChecked=Primary.Options.UpdateNotifications;
         SwitchPage(AppPage);
     }
 
@@ -495,7 +507,8 @@ public partial class ConnectorWindow : Window
         Primary.Configure(previous with {
             LaunchAtLogin=LoginStart.IsChecked==true, StartHidden=HiddenStart.IsChecked==true,
             HideOnClose=CloseToTray.IsChecked==true, AutoUpdate=AutoUpdate.IsChecked==true,
-            CheckForUpdates=CheckForUpdates.IsChecked==true, Theme=_theme
+            CheckForUpdates=CheckForUpdates.IsChecked==true, Theme=_theme,
+            UpdateNotifications=UpdateNotifications.IsChecked==true
         },"",false);
         if (previous.ChecksEnabled!=Primary.Options.ChecksEnabled || previous.AutoUpdate!=Primary.Options.AutoUpdate)
             UpdateScheduleChanged();

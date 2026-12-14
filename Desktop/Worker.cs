@@ -18,10 +18,12 @@ namespace ShoggothConnector;
 internal sealed record Settings(int Port = 0, string Model = "", bool LaunchAtLogin = false,
     bool StartHidden = false, bool HideOnClose = true, bool ConnectOnLaunch = true, bool AutoUpdate = true,
     string Server = "", string[]? Models = null, string Description = "", string Theme = "system", string Protocol = "auto",
-    Dictionary<string,string>? ModelDescriptions = null, bool? CheckForUpdates = null, bool OpenCodeOwners = false)
+    Dictionary<string,string>? ModelDescriptions = null, bool? CheckForUpdates = null, bool OpenCodeOwners = false,
+    bool UpdateNotifications = false)
 {
     // Older versions had one switch. Keep background activity off if the user disabled it.
     internal bool ChecksEnabled => CheckForUpdates ?? AutoUpdate;
+    internal bool ShouldNotifyUpdates => ChecksEnabled && UpdateNotifications;
 }
 internal sealed record ModelList(string Protocol, string[] Models);
 
