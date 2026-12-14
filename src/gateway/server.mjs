@@ -123,14 +123,25 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
       w.job=null;
       return;
     }
+    const reply=w.waiting;
+    w.waiting=null;
+    // Keep the reservation until the worker asks for its body. A lost offer
+    // can be repeated safely because generation cannot start from an ID.
+    if (w.jobDownload) {
+      w.job.offered=true;
+      return send(reply,200,{id:w.job.id,model:w.job.model,download:true});
+    }
+    deliver(w,reply);
+  }
+
+  function deliver(w, reply) {
     w.job.sent = true;
     w.job.sentAt = Date.now();
     const request=Buffer.isBuffer(w.job.request) ? JSON.parse(w.job.request) : w.job.request;
     w.job.features=requestedFeatures(request);
     w.job.session=w.sessions.get(w.job.model);
-    send(w.waiting,200,{id:w.job.id,request});
+    send(reply,200,{id:w.job.id,request});
     w.job.request = null;
-    w.waiting = null;
   }
 
   function overview() {
@@ -156,6 +167,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     w.instance=validInstance(info.instance) ? info.instance : undefined;
     w.connectorVersion=connectorVersion(info.connectorVersion);
     w.chatParts=info.chatParts===1;
+    w.jobDownload=info.jobDownload===1;
     if (w.job && !w.job.sent && w.job.extended && !w.chatParts) {
       send(w.job.client,503,{error:{message:'connector_update_required'}});
       w.job=null;
@@ -364,6 +376,19 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
         if (!keys.allowed('device',token)) fail(401,'unauthorized');
         if (route === '/worker/control') return send(res,200,panel.control(id,info));
         return poll(digest(token),info,res);
+      }
+      if (post && route === '/worker/job') {
+        const w=workers.get(id);
+        const job=w?.job;
+        if (!job?.offered || job.sent || job.id!==req.headers['x-job-id'] ||
+            job.client.destroyed || Date.now()>job.deadline || !accepts(w))
+          fail(409,'expired_job');
+        if (job.owner && members.openCodeRoute(id)!==job.owner) {
+          send(job.client,503,{error:{message:'model_offline'}});
+          w.job=null;
+          fail(409,'expired_job');
+        }
+        return deliver(w,res);
       }
       if (post && route === '/worker/result') return result(req, res, workers.get(id));
       if (post && route === '/worker/diagnostics') {

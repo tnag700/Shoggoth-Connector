@@ -114,6 +114,24 @@ async function rejectedField(response) {
 }
 
 async function generate(base, key, local, job, signal) {
+  // The poll only carries an offer on new gateways. While downloading, the
+  // normal running loop owns the lease, including cancellation and shutdown.
+  if (job.download===true) {
+    const transfer=AbortSignal.any([signal,AbortSignal.timeout(90000)]);
+    const response=await fetch(base+'/worker/job',{
+      method:'POST',redirect:'error',signal:transfer,
+      headers:{...bearer(key),'X-Job-Id':job.id}
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw Error('Загрузка задания, HTTP '+response.status);
+    }
+    const body=await response.json();
+    if (body.id!==job.id || body.request?.model!==job.model)
+      throw Error('Задание не соответствует предложению шлюза');
+    signal.throwIfAborted();
+    job=body;
+  }
   let response;
   try {
     const enabled = local.models?.some(m => m.id === job.request?.model) ?? job.request?.model === local.model;
@@ -176,7 +194,7 @@ export async function connect({ base, key, local, signal, log = console.log, hea
         const publish = !online || details!==lastDetails || Date.now() >= refreshDetailsAt;
         const job = await exchange(base, '/worker/poll', key,
           { instance, model:local.model, context:local.context, engine:local.engine,
-            protocol:local.protocol, engineName:local.displayEngine, connectorVersion, chatParts:1, details:publish ? local.details : undefined,
+            protocol:local.protocol, engineName:local.displayEngine, connectorVersion, chatParts:1, jobDownload:1, details:publish ? local.details : undefined,
             models:local.models?.length > 1 || local.models?.[0]?.description ? local.models : undefined,
             description:local.description,
             ...samples(current,shareHardware()),
@@ -194,7 +212,7 @@ export async function connect({ base, key, local, signal, log = console.log, hea
           const abort = new AbortController();
           const jobSignal = AbortSignal.any([signal, abort.signal, AbortSignal.timeout(605000)]);
           log('Слот занят.');
-          running = { id: job.id, model:job.request.model, signal:jobSignal, abort };
+          running = { id: job.id, model:job.download ? job.model : job.request.model, signal:jobSignal, abort };
           running.done = generate(base, key, local, job, jobSignal)
             .catch(e => { if (!jobSignal.aborted) log(e.message); })
             .finally(() => { abort.abort(); running = undefined; log('Слот свободен.'); });

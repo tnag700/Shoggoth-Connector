@@ -409,6 +409,90 @@ test('Запрос из открытого poll при перезапуске о
   } finally { stop.abort(); await worker; }
 });
 
+test('Предложение можно получить снова до выдачи, тело получает только его устройство и только один раз', async t=>{
+  const {call,api,gpu,keys,slots}=await setup(t);
+  const poll=async()=> (await call('/worker/poll',gpu,{...info,jobDownload:1})).json();
+  await poll();
+  const response=call('/v1/chat/completions',api,chat);
+  const offer=await poll();
+  assert.ok(offer.id);
+  assert.equal(offer.download,true);
+  assert.equal(offer.request,undefined);
+  assert.deepEqual(await poll(),offer);
+  const download=key=>call('/worker/job',key,undefined,{
+    method:'POST',headers:{authorization:'Bearer '+key,'x-job-id':offer.id}});
+  const other=secret();
+  keys.grant('device',other);
+  assert.equal((await download(other)).status,409);
+  const job=await (await download(gpu)).json();
+  assert.deepEqual(job.request,chat);
+  assert.equal((await download(gpu)).status,409);
+  assert.equal((await answer(call,gpu,job)).status,200);
+  assert.equal((await response).status,200);
+  assert.equal((await slots())[0].available,true);
+});
+
+test('До загрузки всего задания коннектор подтверждает его ID и принимает отмену', async t => {
+  const {base,api,gpu,call,slots}=await setup(t);
+  const stop=new AbortController();
+  const calls=[];
+  const origin=await listen(t,createServer(async(req,res)=>{
+    let body='';
+    for await (const chunk of req) body+=chunk;
+    calls.push(JSON.parse(body).messages[0].content.length);
+    res.writeHead(200,{'Content-Type':'application/json'});
+    res.end('{"choices":[]}');
+  }));
+
+  // Задерживаем последнюю часть настоящего ответа шлюза, пока коннектор
+  // не подтвердит выдачу на другом соединении. Второй запрос отменяет клиент.
+  let pending;
+  let downloads=0;
+  const cancel=new AbortController();
+  const heartbeats=[];
+  const proxy=await listen(t,createServer(async(req,res)=>{
+    let body='';
+    for await (const chunk of req) body+=chunk;
+    const upstream=await fetch(base+req.url,{method:'POST',body,headers:{
+      authorization:req.headers.authorization,
+      'x-job-id':req.headers['x-job-id']??'', 'x-engine-status':req.headers['x-engine-status']??''
+    }});
+    const text=await upstream.text();
+    if (req.url==='/worker/job') {
+      downloads++;
+      pending={res,text,id:req.headers['x-job-id']};
+      res.writeHead(upstream.status);
+      res.write(text.slice(0,100));
+      return;
+    }
+    if (pending && req.url==='/worker/poll' && JSON.parse(body).running===pending.id) {
+      heartbeats.push(pending.id);
+      if (heartbeats.length===1) pending.res.end(pending.text.slice(100));
+      else {
+        cancel.abort();
+      }
+      pending=undefined;
+    }
+    res.writeHead(upstream.status);
+    res.end(text);
+  }));
+  const worker=connect({base:proxy,key:gpu,local:{...info,origin,headers:{}},signal:stop.signal,log:()=>{}});
+  try {
+    await until(async()=> (await slots())[0]?.available);
+    const request={...chat,messages:[{role:'user',content:'x'.repeat(1_500_000)}]};
+    const response=await call('/v1/chat/completions',api,request);
+    assert.deepEqual(await response.json(),{choices:[]});
+    assert.equal(heartbeats.length,1);
+    await until(async()=> (await slots())[0]?.available);
+    await assert.rejects(call('/v1/chat/completions',api,request,{signal:AbortSignal.any([
+      cancel.signal,AbortSignal.timeout(5000)])}),{name:'AbortError'});
+    for(let i=0;i<80 && !(await slots())[0]?.available;i++) await sleep(50);
+    assert.equal((await slots())[0].available,true);
+    assert.equal(downloads,2);
+    assert.deepEqual(calls,[1_500_000]);
+  } finally { stop.abort(); await worker; }
+});
+
 test('Коннектор передаёт поток, вызовы инструментов и завершение, ключи разделены', async t => {
   const {base,gpu,api,call,slots}=await setup(t);
   let forwarded;
