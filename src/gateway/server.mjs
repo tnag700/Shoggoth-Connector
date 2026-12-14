@@ -86,7 +86,8 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
   const {audit}=auth;
   const workers = new Map();
   const stats = telemetry(dir);
-  const pool = scheduler({performance:stats.snapshot,workers,send,dispatch,timeout,waitMs,maxBytes,ownerOf:id=>members.openCodeRoute(id)});
+  const pool = scheduler({performance:stats.snapshot,workers,send,dispatch,timeout,waitMs,maxBytes,
+    deviceActive:keys.deviceActive,ownerOf:id=>members.openCodeRoute(id)});
   const members = accounts({dir,keys,fail});
   const download=release(dir,send,fail,releaseKey);
   const history=disconnects(dir);
@@ -380,6 +381,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
         if (!keys.allowed('device',token)) fail(401,'unauthorized');
         const report=leaveReport(body,fail);
         const w=workers.get(id);
+        if (report.reason!=='engine_unavailable') pool.cancelReconnect(id,body.instance);
         // A delayed crash report must never close the new instance's poll or generation.
         if (w && w.instance===body.instance) {
           if (report.reason==='engine_unavailable') pool.waitForReconnect(w);

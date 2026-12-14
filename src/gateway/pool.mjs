@@ -20,7 +20,7 @@ export function modelContext(info, id) {
 
 // Waiters belong to the model pool. Only the job on w.job may ever reach the GPU.
 // A slot is reserved synchronously, before replying to a pending worker poll.
-export function scheduler({ performance, workers, send, timeout, waitMs, maxBytes, dispatch, ownerOf }) {
+export function scheduler({ performance, workers, send, timeout, waitMs, maxBytes, dispatch, ownerOf, deviceActive }) {
   const waiters = [];
   let queuedBytes = 0;
   const matches = (w,owner) => !owner || ownerOf(w.id)===owner;
@@ -37,7 +37,7 @@ export function scheduler({ performance, workers, send, timeout, waitMs, maxByte
     // Reserve scarce seats first without changing FIFO dispatch order.
     const constraints=job=>job.resumeOn ? 3 : Number(!!job.owner)+Number(!!job.extended);
     for (const job of [...waiters].sort((a,b)=>constraints(b)-constraints(a))) {
-      const host = pool.find(w => (!job.resumeOn || job.resumeOn===w.id) && remaining.get(w) > 0 &&
+      const host = pool.find(w => (!job.resumeOn || job.resumeOn.id===w.id) && remaining.get(w) > 0 &&
         matches(w,job.owner) && (!job.extended || w.chatParts) &&
         modelContext(w.info,job.model) >= job.context);
       if (host) remaining.set(host,remaining.get(host)-1);
@@ -56,7 +56,8 @@ export function scheduler({ performance, workers, send, timeout, waitMs, maxByte
     w.job = job;
     w.lastUsed = Date.now();
     job.waitMs=job.expires ? Math.max(0,w.lastUsed-(job.expires-waitMs)) : 0;
-    job.deadline = w.lastUsed + timeout;
+    // Reconnecting consumes part of the original job budget.
+    job.deadline ??= w.lastUsed + timeout;
     job.client.once('close', () => {
       if (w.job !== job) return;
       w.job = null;
@@ -71,7 +72,7 @@ export function scheduler({ performance, workers, send, timeout, waitMs, maxByte
   }
   function compatible(job) {
     return active(job.model,job.owner,job.extended)
-      .filter(w=>(!job.resumeOn || w.id===job.resumeOn) && modelContext(w.info,job.model)>=job.context);
+      .filter(w=>(!job.resumeOn || w.id===job.resumeOn.id) && modelContext(w.info,job.model)>=job.context);
   }
 
   // A multi-model worker can serve several queues. Count an older request once if
@@ -115,7 +116,16 @@ export function scheduler({ performance, workers, send, timeout, waitMs, maxByte
     for (const job of [...waiters]) {
       if (job.client.destroyed) { take(job); continue; }
       if (now >= job.expires) { reject(job, 504, 'queue_timeout'); continue; }
-      if (job.resumeOn && !workers.has(job.resumeOn)) continue;
+      const device=job.resumeOn;
+      if (device) {
+        // A reservation outlives the online worker, but never its access.
+        if (!deviceActive(device.hash)) { reject(job,503,'access_revoked'); continue; }
+        if (!accepts(device)) {
+          reject(job,503,device.settings.trust==='blocked' ? 'policy_changed' : 'worker_paused');
+          continue;
+        }
+        if (!workers.has(device.id)) continue;
+      }
       const eligible=compatible(job);
       if (!eligible.length) { reject(job, 503, 'model_offline'); continue; }
       const w = choose(eligible);
@@ -134,13 +144,20 @@ export function scheduler({ performance, workers, send, timeout, waitMs, maxByte
     job.expires = Math.min(job.deadline,job.expires ?? now+waitMs);
     if (job.expires<=now) return;
     job.context=modelContext(w.info,job.model);
-    job.resumeOn=w.id;
+    // Keep the live policy reference so a pause also applies while offline.
+    job.resumeOn={id:w.id,hash:w.hash,instance:w.instance,settings:w.settings};
     job.request=buffer;
     job.bytes=buffer.length;
     queuedBytes+=job.bytes;
     waiters.unshift(job);
     job.client.once('close',()=>take(job));
     w.job=null;
+  }
+  function cancelReconnect(id,instance) {
+    const job=waiters.find(job=>job.resumeOn?.id===id);
+    if (!job) return;
+    const device=workers.get(id) ?? job.resumeOn;
+    if (device.instance===instance) reject(job,503,'worker_disconnected');
   }
   function admit(body, client, owner, extended=false, ticket) {
     advance();
@@ -224,5 +241,5 @@ export function scheduler({ performance, workers, send, timeout, waitMs, maxByte
     }));
     return {servers,queue};
   }
-  return { admit, advance, snapshot, overview, queueStatus, waitForReconnect };
+  return { admit, advance, snapshot, overview, queueStatus, waitForReconnect, cancelReconnect };
 }

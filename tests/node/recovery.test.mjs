@@ -13,6 +13,27 @@ test('closed desktop pipes are handled without swallowing unrelated IO errors',(
   assert.throws(()=>stream.emit('error',Object.assign(Error(),{code:'EIO'})),{code:'EIO'});
 });
 
+test('Остановка после отказа движка сообщает шлюзу об окончании ожидания',async t=>{
+  const events=[];
+  const stop=new AbortController();
+  const server=createServer(async(req,res)=>{
+    let bytes='';
+    for await(const part of req) bytes+=part;
+    if(req.url==='/worker/leave') events.push(JSON.parse(bytes).reason);
+    res.end('{}');
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close();});
+  let checks=0;
+  await worker.connect({base:'http://127.0.0.1:'+server.address().port,key:'test',local:{model:'q'},
+    health:async()=>{
+      if (events.length) stop.abort();
+      return ++checks===1;
+    },signal:AbortSignal.any([stop.signal,AbortSignal.timeout(8000)]),log:()=>{}});
+  assert.deepEqual(events,['engine_unavailable','stop']);
+});
+
 test('one missed probe keeps the session, three withdraw the model, recovery resumes polling',async t=>{
   const events=[];
   let checks=0;

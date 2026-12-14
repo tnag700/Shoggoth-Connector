@@ -154,6 +154,7 @@ export async function connect({ base, key, local, signal, log = console.log, hea
   let lastDetails, refreshDetailsAt = 0;
   const samples=gauges(local,signal);
   let running, retry = 1000, online = false;
+  let hasPolled=false;
   try {
     // Finish a job even if it arrived from an outstanding long poll during restart.
     // Heartbeats and cancellation remain active until its result reaches the gateway.
@@ -185,6 +186,7 @@ export async function connect({ base, key, local, signal, log = console.log, hea
         retry = 1000;
         if (!online) log('Подключено. Доступность и очередь — Control.cmd. Выход — Ctrl+C или Stop.cmd.');
         online = true;
+        hasPolled=true;
         if (current) {
           if (job.cancel) current.abort.abort();
           await Promise.race([current.done, sleep(1200)]);
@@ -212,7 +214,8 @@ export async function connect({ base, key, local, signal, log = console.log, hea
     }
   } finally {
     running?.abort.abort();
-    if (online) await leave(reason(),AbortSignal.timeout(3000)).catch(()=>{});
+    // Even after engine_unavailable the gateway may be holding an unsent job.
+    if (hasPolled) await leave(reason(),AbortSignal.timeout(3000)).catch(()=>{});
   }
 }
 
