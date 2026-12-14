@@ -51,3 +51,18 @@ test('Pool reports only common capabilities and the lowest declared output ceili
   assert.deepEqual(commonCapabilities([a,{}]),{maxOutputTokens:8192});
   assert.deepEqual(commonCapabilities([]),{});
 });
+
+test('Явные признаки, отключённый проектор и шаблон с запретом вызовов',()=>{
+  assert.deepEqual(detect({has_vision:true,supported_parameters:['tools']}),{vision:true,tools:true});
+  assert.deepEqual(detect({capabilities:{vision:{enabled:true},tool_calls:{supported:true}}}),{vision:true,tools:true});
+  assert.deepEqual(detect({modalities:{input:['text','image_url']},supports_function_calling:true}),
+    {vision:true,tools:true});
+  assert.deepEqual(detect({capabilities:['vision','tools']},{has_vision:false,
+    chat_template_caps:{supports_tools:false,supports_tool_calls:true}}),
+    {vision:false,tools:false,parallelToolCalls:false});
+  assert.equal(detect({vision:{supported:true,enabled:false}}).vision,false);
+  assert.equal(detect({input_modalities:['text','image'],architecture:{input_modalities:['text']}}).vision,false);
+  assert.deepEqual(detect({has_vision:'yes',image:'PRIVATE',supported_parameters:['tool_choice'],tools:[{name:'PRIVATE'}]}),{});
+  assert.equal(JSON.stringify(publicDetails({input:'PRIVATE',tools:[{name:'PRIVATE'}],image:'PRIVATE'})).includes('PRIVATE'),false);
+  assert.equal(detect({},{model:'elsewhere',has_vision:true}).vision,undefined);
+});

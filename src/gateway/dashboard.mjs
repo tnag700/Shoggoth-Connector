@@ -59,6 +59,7 @@ export function dashboard({performance,dir,keys,workers,pool,send,fail,retire,me
     const w = workers.get(id);
     return { id, alias:s.alias,trust:s.trust, paused:s.paused, localPaused:s.localPaused, noQueue:s.noQueue,
       limit:s.limit, online:!!w, accepting:!!w && accepts(w), busy:!!w && !available(w),
+      capabilitiesByModel:w ? Object.fromEntries(w.capabilities) : undefined,
       performance:performance?.(w),connectorVersion:w?.connectorVersion, inFlight:!!w?.job, lastSeen:w?.seen || s.lastSeen || null, info:w?.info || s.lastInfo || null,
       phantom:w ? queueLimit(w) : 0 };
   }

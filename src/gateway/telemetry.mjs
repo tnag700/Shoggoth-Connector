@@ -70,7 +70,9 @@ export function telemetry(dir) {
 
   function snapshot(w,now=Date.now()) {
     if (!w) return;
-    const live=w.job?.live?.until>now ? {model:w.job.model,...w.job.live.value} : undefined;
+    const engine=w.job?.live?.until>now ? w.job.live.value : undefined;
+    const stream=w.job?.streamLive?.until>now ? w.job.streamLive.value : undefined;
+    const live=engine || stream ? {model:w.job.model,...stream,...engine} : undefined;
     const hardware=w.hardware?.until>now ? w.hardware.value : undefined;
     const bucket=now-now%minute;
     if (w.totals?.bucket!==bucket) {

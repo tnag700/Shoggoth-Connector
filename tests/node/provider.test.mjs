@@ -75,7 +75,9 @@ test('Карточка показывает движок по метаданны
     assert.equal(local.origin,url+'/llm');
     assert.ok(['OpenAI','Basalt'].includes(local.engine));
   }
-  assert.ok(calls.every(c=>['/llm/v1/models','/llm/props','/llm/slots'].includes(c.url)));
+  assert.ok(calls.every(c=>['/llm/v1/models','/llm/props','/llm/slots','/llm/v1/stats','/llm/metrics'].includes(c.url)));
+  assert.equal(calls.filter(c=>c.url==='/llm/metrics').length,2);
+  assert.equal(calls.filter(c=>c.url==='/llm/v1/stats').length,1);
 });
 
 test('Ollama. Обнаружение, активный контекст, NDJSON и функции',async t=>{
@@ -175,4 +177,34 @@ test('Текст и несколько изображений передаютс
   assert.equal(anthropic.messages[2].content[0].type,'tool_result');
   assert.deepEqual(calls[2].body.messages[1],{role:'user',content:'AB',images:[png,gif]});
   assert.equal(calls[2].body.messages[3].tool_name,'weather');
+});
+
+test('Уточняем только has_vision загруженной модели Seppia и не публикуем другие поля /v1/stats',async t=>{
+  let reported='one';
+  const {url,calls}=await serve(t,({url})=>{
+    if(url==='/v1/models') return {data:[{id:'one',owned_by:'seppia'},{id:'two',owned_by:'seppia'}]};
+    if(url==='/v1/stats') return {model:reported,has_vision:true,gpu:{name:'PRIVATE'},last_request:{generated_tokens:99}};
+  });
+  const one=await inspect(url,['one','two'],null,'openai');
+  assert.equal(one.details.models[0].has_vision,true);
+  assert.equal(one.details.models[1].has_vision,undefined);
+  assert.ok(!JSON.stringify(one.details).includes('PRIVATE'));
+  reported='two';
+  const next=await inspect(url,['one'],null,'openai',one);
+  assert.equal(next.details.models[0].has_vision,undefined);
+  assert.equal(calls.some(c=>c.url.includes('chat/completions')),false);
+});
+
+test('При замене движка и сохранении ID модели обновляем сведения о зрении сразу',async t=>{
+  let engine='seppia';
+  const {url}=await serve(t,({url})=>{
+    if (url==='/v1/models') return {data:[{id:'one',owned_by:engine}]};
+    if (url==='/v1/stats') return {model:'one',has_vision:true};
+    if (url==='/metrics') return {engine:{model:'one',images:false},requests:[{text:'PRIVATE'}]};
+  });
+  const previous=await inspect(url,['one'],null,'openai');
+  engine='strata';
+  const current=await inspect(url,['one'],null,'openai',previous);
+  assert.equal(current.details.models[0].has_vision,false);
+  assert.ok(!JSON.stringify(current.details).includes('PRIVATE'));
 });

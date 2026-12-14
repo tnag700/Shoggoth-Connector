@@ -437,7 +437,7 @@
        <TextBlock Style="{StaticResource Hint}">До 200 знаков в каждом поле. Описания видят участники и директор Shoggoth, включая внешние модели. Ник владельца виден в списке серверов. Не указывайте пароли и ключи. Платные API оплачивает владелец ключа.</TextBlock>
        <CheckBox x:Name="ShareHardware" Margin="0,14,0,0"
                ToolTip="По умолчанию выключено. Basalt передаёт только числовые показатели, пока сервер подключён. Изменение вступит в силу после сохранения.">Показывать нагрузку компьютера</CheckBox>
-       <TextBlock Style="{StaticResource Hint}">Для Basalt. Участники, администратор и клиенты с ключом увидят загрузку, температуру и мощность GPU, занятую видеопамять и RAM. Эти данные не сохраняются в истории.</TextBlock>
+       <TextBlock Style="{StaticResource Hint}">Для Basalt, Strata, PolyStrata и Seppia при наличии датчиков. Участники, администратор и клиенты с ключом увидят загрузку, температуру и мощность GPU, занятую видеопамять и RAM. Эти данные не сохраняются в истории.</TextBlock>
        <CheckBox x:Name="Automatic"
                ToolTip="При запуске коннектор попробует восстановить подтверждённое подключение. Сам движок должен быть уже запущен."
                Margin="0,12,0,0">Подключать при запуске</CheckBox>
@@ -676,11 +676,11 @@
             </Style></Border.Style>
             <StackPanel DataContext="{Binding Current}">
              <UniformGrid Columns="3">
-              <StackPanel ToolTip="Скорость вывода, которую сейчас сообщает движок.">
+              <StackPanel ToolTip="Скорость вывода по данным движка или изменению счётчика токенов в потоке.">
                <TextBlock Style="{StaticResource Hint}" Margin="0">Генерация</TextBlock>
                <TextBlock Foreground="{DynamicResource Accent}" FontWeight="SemiBold" FontSize="18" Text="{Binding Speed}"/>
               </StackPanel>
-              <StackPanel ToolTip="Время до первого токена по данным самого движка.">
+              <StackPanel ToolTip="Время до первого токена по данным движка. Если их нет, шлюз измеряет время до начала ответа в потоке.">
                <TextBlock Style="{StaticResource Hint}" Margin="0">Первый токен</TextBlock>
                <TextBlock FontWeight="SemiBold" FontSize="18" Text="{Binding First}"/>
               </StackPanel>
@@ -719,6 +719,8 @@
                 </TextBlock>
                </StackPanel>
               </DockPanel>
+               <TextBlock Text="{Binding CapabilityLabel}" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,3,0,0"
+                          ToolTip="По сведениям движка и успешным ответам. «Неизвестно» означает, что данных пока недостаточно. Проверочные запросы к модели не отправляются."/>
                <TextBlock Text="{Binding History.Summary,TargetNullValue='За 72 ч пока нет замеров',FallbackValue='За 72 ч пока нет замеров'}"
                           TextWrapping="Wrap" FontSize="13" Margin="0,4,0,0"
                           ToolTip="Завершённые ответы за 72 часа. Скорость по времени генерации движка. Первый токен измерен шлюзом для потоковых ответов. Прочерк означает, что замера нет.">

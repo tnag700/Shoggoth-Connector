@@ -1,4 +1,6 @@
-import { publicDetails } from '../shared/metadata.mjs';
+import { engineLabel, publicDetails } from '../shared/metadata.mjs';
+import { probe } from './gauges.mjs';
+export { engineLabel };
 import { modelPattern } from '../shared/chat.mjs';
 
 // A waiting place is useful only when the connector can distinguish a busy
@@ -104,27 +106,6 @@ export async function catalog(address,apiKey,mode) {
 }
 
 // Display names can be more specific than the gateway's engine enum.
-export function engineLabel(protocol,model,props) {
-  if (protocol==='ollama') return 'Ollama';
-  if (props?.basalt) return 'Basalt';
-  for (const value of [props?.build_info,props?.engine,props?.server_name,model?.owned_by]) {
-    if (typeof value!=='string') continue;
-    const name=value.trim().split(/\s+/,1)[0].toLowerCase();
-    switch (name) {
-      case 'basalt': return 'Basalt';
-      case 'polystrata': return 'PolyStrata';
-      case 'strata': return 'Strata';
-      case 'seppia': return 'Seppia';
-      case 'llamacpp': case 'llama.cpp': case 'llama-server': return 'llama.cpp';
-      case 'ollama': return 'Ollama';
-      case 'vllm': return 'vLLM';
-      case 'sglang': return 'SGLang';
-      case 'lmstudio': case 'lm-studio': return 'LM Studio';
-    }
-  }
-  return protocol==='anthropic' ? 'Anthropic Messages' : 'OpenAI-совместимый сервер';
-}
-
 export async function inspect(address, forcedModel, apiKey, mode='auto', previous) {
   const origin = serverAddress(address);
   const {headers,request,list,protocol} = await discover(address,apiKey,mode,false);
@@ -150,7 +131,10 @@ export async function inspect(address, forcedModel, apiKey, mode='auto', previou
   const busy = Array.isArray(slots) && slots.length > 0 && slots.every(s => s?.is_processing === true);
   const active = ollama ? await request('/api/ps').catch(()=>null) : null;
   const running = new Map(Array.isArray(active?.models) ? active.models.map(m=>[m.model || m.name,m]) : []);
-  const cached = previous?.metadataUntil > Date.now() && previous.models.map(m=>m.id).join()===selected.map(m=>m.id).join();
+  const displayEngine=engineLabel(protocol,selected[0],props);
+  const cached = previous?.metadataUntil > Date.now() && previous.origin===origin &&
+    previous.protocol===protocol && previous.displayEngine===displayEngine && previous.models.length===selected.length &&
+    selected.every((m,i)=>previous.models[i].id===m.id && previous.details?.models?.[i]?.digest===m.digest);
   // /api/show may include a large template. Only keep public settings and refresh at most once per minute.
   const extras = cached ? previous.extras : new Map();
   if (ollama && !cached) {
@@ -163,6 +147,17 @@ export async function inspect(address, forcedModel, apiKey, mode='auto', previou
   if (!selected.length) return null;
   const model = selected[0];
   const server = ollama ? (cached ? previous.details.server : await request('/api/version').catch(()=>null)) : props;
+  // Some servers advertise the loaded projector only in the native statistics endpoint.
+  if (!cached && (displayEngine==='Seppia' || displayEngine==='Strata' || displayEngine==='PolyStrata')) {
+    const seppia=displayEngine==='Seppia';
+    if (seppia || typeof props?.modalities?.vision!=='boolean') {
+      const stats=await probe({origin,headers},seppia ? '/v1/stats' : '/metrics',AbortSignal.timeout(1200));
+      const id=seppia ? stats?.model : stats?.engine?.model;
+      const vision=seppia ? stats?.has_vision : stats?.engine?.images;
+      const row=selected.find(m=>m.id===id);
+      if (row && typeof vision==='boolean') extras.set(id,{has_vision:row.has_vision===false ? false : vision});
+    }
+  }
   const reported = {...server,model_count:list.length};
   // Keep the catalogue and other users' slot contents out of the selected-model report.
   delete reported.models;
@@ -181,7 +176,7 @@ export async function inspect(address, forcedModel, apiKey, mode='auto', previou
     return { id:m.id, context };
   });
   return { origin, headers, protocol, details, extras, metadataUntil, model:model.id, context:models[0].context, models, busy, queue,
-    displayEngine:engineLabel(protocol,model,props),
+    displayEngine,
     engine: ollama ? 'Ollama' : protocol==='anthropic' ? 'Anthropic' :
       model.owned_by === 'basalt' || props?.basalt ? 'Basalt' : 'OpenAI' };
 }

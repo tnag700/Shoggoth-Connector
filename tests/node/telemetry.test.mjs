@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {observeGeneration} from '../../src/gateway/generation.mjs';
+import {observeGeneration,requestedFeatures} from '../../src/gateway/generation.mjs';
 import {telemetry,updateGauges} from '../../src/gateway/telemetry.mjs';
 import {gauges,machineSample,slotSample} from '../../src/worker/gauges.mjs';
 
@@ -117,4 +117,69 @@ test('Датчики выключены по умолчанию. Отключе�
   assert.equal(result.hardware.powerW,89);
   assert.equal(JSON.stringify(result).includes('PRIVATE'),false);
   assert.deepEqual(paths,['http://localhost:8081/metrics','http://localhost:8081/metrics']);
+});
+
+test('Учитываем только запрошенную функцию с полными аргументами и завершённым ответом',()=>{
+  const features=requestedFeatures({tools:[null,{}, {type:'function',function:{name:'example'}}]});
+  assert.equal(requestedFeatures({tools:{}}).names.size,0);
+  function sample(name,args,end='tool_calls',tail='') {
+    const job={stream:true,features,sentAt:0};
+    const observer=observeGeneration(job,()=>50);
+    const frame=choice=>observer.push(Buffer.from('data: '+JSON.stringify({choices:[choice]})+'\n'));
+    const chunk=fn=>frame({delta:{tool_calls:[{index:0,function:fn}]}});
+    chunk({name:name.slice(0,3),arguments:''});
+    chunk({name:name.slice(3),arguments:args});
+    if (end) frame({finish_reason:end,delta:{}});
+    if (tail) observer.push(Buffer.from(tail));
+    return observer.finish();
+  }
+  const ok=sample('example','{"a":"PRIVATE"}');
+  assert.equal(ok.tools,true);
+  assert.ok(!JSON.stringify(ok).includes('PRIVATE'));
+  for (const bad of ['{','[]','null','"text"',' '.repeat(65536)+'{}'])
+    assert.equal(sample('example',bad).tools,undefined);
+  assert.equal(sample('other','{}').tools,undefined);
+  assert.equal(sample('example','{}','length').tools,undefined);
+  assert.equal(sample('example','{}',null),undefined);
+  assert.equal(sample('example','{}','tool_calls','data: {"error":{}}\n'),undefined);
+  assert.equal(sample('example','{}','tool_calls','data: {"choices":'),undefined);
+});
+
+test('Одного HTTP 200 и картинки мало. Требуются токены входного изображения',()=>{
+  function sample(image_tokens,requested=true,end='stop') {
+    const job={features:{image:requested,names:new Set()}};
+    const observer=observeGeneration(job);
+    observer.push(Buffer.from(JSON.stringify({choices:[{message:{content:'ok'},finish_reason:end}],
+      usage:{prompt_tokens_details:{image_tokens}}})));
+    return observer.finish()?.vision;
+  }
+  assert.equal(sample(128),true);
+  assert.equal(sample(128,false),undefined);
+  assert.equal(sample(128,true,'length'),undefined);
+  for (const invalid of [-1,0,1.2,'123',null,undefined,999999999]) assert.equal(sample(invalid),undefined);
+});
+
+test('Точный счётчик потока, сброс, приоритет датчика движка и срок действия',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'live-'));
+  const stats=telemetry(dir);
+  t.after(()=>{stats.close();rmSync(dir,{recursive:true,force:true});});
+  let now=1000;
+  const job={sent:true,id:'job',model:'q',stream:true,sentAt:900};
+  const w={id:'worker',info:{model:'q'},job};
+  const observer=observeGeneration(job,()=>now);
+  const event=n=>observer.push(Buffer.from('data: '+JSON.stringify({x_completion_tokens:n,
+    choices:[{delta:{content:'PRIVATE'}}]})+'\n'));
+  event(undefined);
+  assert.equal(stats.snapshot(w,now)?.live,undefined);
+  event(5);
+  now+=500;
+  event(20);
+  assert.deepEqual(stats.snapshot(w,now).live,{generated:20,decodeTps:30,model:'q',ttftMs:100});
+  event(2);
+  assert.equal(stats.snapshot(w,now).live.decodeTps,undefined);
+  updateGauges(w,{running:'job',live:{generated:3,contextUsed:70}},now);
+  assert.deepEqual(stats.snapshot(w,now).live,{generated:3,model:'q',contextUsed:70,ttftMs:100});
+  assert.equal(stats.snapshot(w,now+5000)?.live,undefined);
+  w.job=null;
+  assert.equal(stats.snapshot(w,now)?.live,undefined);
 });

@@ -1,4 +1,4 @@
-import { observeGeneration } from './generation.mjs';
+import { observeGeneration, requestedFeatures } from './generation.mjs';
 import { telemetry, updateGauges } from './telemetry.mjs';
 import { createServer } from 'node:http';
 import { scheduler, accepts, modelContext } from './pool.mjs';
@@ -10,8 +10,8 @@ import { credentials, digest, retireScopedKeys } from './access.mjs';
 import { accounts,connectorVersion } from './accounts.mjs';
 import { release } from './downloads.mjs';
 import { security } from './security.mjs';
-import { detectCapabilities } from './capabilities.mjs';
-import { publicDetails } from '../shared/metadata.mjs';
+import { refreshCapabilities, rememberCapabilities } from './capabilities.mjs';
+import { engineLabel, publicDetails } from '../shared/metadata.mjs';
 import { chatError, engineField, modelPattern } from '../shared/chat.mjs';
 
 const MiB = 1024 * 1024;
@@ -121,8 +121,10 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     }
     w.job.sent = true;
     w.job.sentAt = Date.now();
-    const request = w.job.request;
-    send(w.waiting, 200, { id: w.job.id, request: Buffer.isBuffer(request) ? JSON.parse(request) : request });
+    const request=Buffer.isBuffer(w.job.request) ? JSON.parse(w.job.request) : w.job.request;
+    w.job.features=requestedFeatures(request);
+    w.job.session=w.sessions.get(w.job.model);
+    send(w.waiting,200,{id:w.job.id,request});
     w.job.request = null;
     w.waiting = null;
   }
@@ -158,7 +160,15 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     if (info.details!==undefined) w.details = publicDetails(info.details);
     else if (w.info?.model !== desc.model || w.info?.protocol !== desc.protocol ||
       JSON.stringify(w.info?.models)!==JSON.stringify(desc.models)) w.details = undefined;
-    w.capabilities = detectCapabilities(desc,w.details,w.chatParts);
+    if (desc.engine==='OpenAI') {
+      const models=w.details?.models;
+      const model=Array.isArray(models) ? models.find(m=>m?.id===desc.model) : undefined;
+      const engine=engineLabel(desc.protocol,model,w.details?.server);
+      const known=['Basalt','Seppia','Strata','PolyStrata','llama.cpp','vLLM','SGLang','LM Studio'];
+      if (known.includes(info.engineName)) desc.engine=info.engineName;
+      else if (known.includes(engine)) desc.engine=engine;
+    }
+    refreshCapabilities(w,desc);
     w.info = desc;
     w.seen = Date.now();
     panel.remember(w);
@@ -210,7 +220,11 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
         next(bytes > 32 * MiB ? Error('response_too_large') : null, chunk);
       }});
       await pipeline(req, limit, job.client);
-      if (job.client.writableFinished) stats.record(w,job.model,observer.finish());
+      if (job.client.writableFinished) {
+        const sample=observer.finish();
+        rememberCapabilities(w,job,sample);
+        stats.record(w,job.model,sample);
+      }
       send(res, 200, {});
     } finally {
       if (w.job === job) w.job = null;
@@ -370,6 +384,8 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
         const m = models[0];
         // Shoggoth uses total_slots as an admission limit, including requests it can wait on.
         return send(res,200,{model_alias:m.id, capabilities:m.capabilities, total_slots:m.admission_slots, n_ctx:m.n_ctx,
+          ...(m.capabilities.vision!==undefined ? {modalities:{vision:m.capabilities.vision}} : {}),
+          ...(m.capabilities.tools!==undefined ? {chat_template_caps:{supports_tool_calls:m.capabilities.tools}} : {}),
           physical_slots:m.total_slots, free_slots:m.free_slots, phantom_slots:m.phantom_slots,
           free_phantom_slots:m.free_phantom_slots, queued:m.queued});
       }

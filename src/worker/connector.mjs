@@ -158,7 +158,7 @@ export async function connect({ base, key, local, signal, log = console.log, hea
         const publish = !online || details!==lastDetails || Date.now() >= refreshDetailsAt;
         const job = await exchange(base, '/worker/poll', key,
           { model:local.model, context:local.context, engine:local.engine,
-            protocol:local.protocol, connectorVersion, chatParts:1, details:publish ? local.details : undefined,
+            protocol:local.protocol, engineName:local.displayEngine, connectorVersion, chatParts:1, details:publish ? local.details : undefined,
             models:local.models?.length > 1 || local.models?.[0]?.description ? local.models : undefined,
             description:local.description,
             ...samples(current,shareHardware()),

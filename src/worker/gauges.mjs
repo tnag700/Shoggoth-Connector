@@ -1,7 +1,15 @@
 import {setTimeout as delay} from 'node:timers/promises';
 
 // Engine probes run outside the job and heartbeat paths, with no redirects or response logging.
-async function probe(local,path,signal) {
+import {machineSample,seppiaSample,slotSample,strataSample} from './engine-stats.mjs';
+export {machineSample,slotSample};
+
+export async function probe(local,path,signal) {
+  try { return await readProbe(local,path,signal); }
+  catch { return undefined; } // Optional diagnostics must never cancel the generation.
+}
+
+async function readProbe(local,path,signal) {
   const requestSignal=AbortSignal.any([signal,AbortSignal.timeout(1200)]);
   const response=await fetch(local.origin+path,{headers:local.headers,redirect:'error',signal:requestSignal});
   if (!response.ok) return response.body?.cancel();
@@ -15,55 +23,67 @@ async function probe(local,path,signal) {
   return JSON.parse(Buffer.concat(parts).toString('utf8'));
 }
 
-const numeric=n=>Number.isFinite(n) && n>=0 ? n : undefined;
-const rate=(n,d,factor)=>numeric(n)!==undefined && numeric(d)>0 ? Math.round(n*factor*10/d)/10 : undefined;
-const mib=n=>numeric(n)!==undefined ? Math.round(n/1048576) : undefined;
-
-export function machineSample(metrics) {
-  const h=metrics?.hardware;
-  if (!h) return;
-  const gpu=h.gpus?.[0];
-  return {gpuPercent:numeric(gpu?.util),temperatureC:numeric(gpu?.temp),powerW:numeric(gpu?.power),
-    vramMiB:mib(gpu?.mem_used),vramTotalMiB:mib(gpu?.mem_total),ramMiB:mib(h.ram_used),ramTotalMiB:mib(h.ram_total)};
-}
-
-export function slotSample(slots,model) {
-  // A slot number is not a request ID. Don't report a parallel generation or a different model.
-  if (!Array.isArray(slots) || slots.length!==1) return;
-  const s=slots[0];
-  if (s?.is_processing!==true || s.model!==model) return;
-  return {decodeTps:s.tok_s>0 ? numeric(s.tok_s) : undefined,generated:numeric(s.generated),
-    contextUsed:numeric(s.ctx_used),contextLimit:numeric(s.n_ctx),
-    ttftMs:numeric(s.ttft_s)>0 ? Math.round(s.ttft_s*1000) : undefined,
-    prefillTps:rate(s.prefill_done,s.prompt_ms,1000),cachePercent:rate(s.reused,s.prompt_tokens,100),
-    draftPercent:rate(s.drafts_accepted,s.drafts_offered,100)};
+async function engineSample(local,job,signal) {
+  const engine=local.displayEngine ?? local.engine;
+  const model=job?.model;
+  if (engine==='Seppia') {
+    const stats=await probe(local,'/v1/stats',signal);
+    return {metrics:stats,live:job && seppiaSample(stats,model)};
+  }
+  if (engine==='Strata' || engine==='PolyStrata') {
+    let stats=await probe(local,'/v1/telemetry',signal);
+    if (!stats?.work) stats=await probe(local,'/metrics',signal);
+    if (stats?.work || stats?.live) return {metrics:stats,live:job && strataSample(stats,model)};
+  }
+  if (!job) return {metrics:await probe(local,'/metrics',signal)};
+  const slots=await probe(local,'/slots',signal);
+  const single=local.details?.server?.model_count===1 && local.model===model;
+  const live=slotSample(slots,model,single);
+  // llama.cpp reports cumulative tokens. Never compute a rate across jobs or slot reuse.
+  if (live && live.generated!==undefined && !live.decodeTps) {
+    const current=slots.find(s=>s?.is_processing===true);
+    const previous=job.counter, now=performance.now();
+    if (previous && current.id_task!=null && previous.task===current.id_task && previous.slot===current.id &&
+        live.generated>previous.tokens && now-previous.at>=250) {
+      live.decodeTps=Math.round(10000*(live.generated-previous.tokens)/(now-previous.at))/10;
+    }
+    job.counter={tokens:live.generated,at:now,task:current.id_task,slot:current.id};
+  } else job.counter=undefined;
+  return {live};
 }
 
 export function gauges(local,signal) {
   let slotAt=0,hardwareAt=0,slot,machine;
   return function poll(job,shareHardware) {
     const now=Date.now();
-    const enabled=shareHardware && local.engine==='Basalt';
+    const engine=local.displayEngine ?? local.engine;
+    const enabled=shareHardware && ['Basalt','Seppia','Strata','PolyStrata'].includes(engine);
     if (!enabled) { machine=undefined; hardwareAt=0; }
     const hardware=enabled ? machine?.value : null;
     if (machine) machine.value=undefined;
-    if (enabled && now>=hardwareAt) {
+    const live=job && slot?.id===job.id ? slot.value : undefined;
+    if (slot) slot.value=undefined;
+    const readSlot=job && local.protocol==='openai' && (slot?.id!==job.id || (!slot.pending && now>=slotAt));
+    const readMachine=enabled && now>=hardwareAt;
+    if (readMachine) {
       hardwareAt=now+15_000;
       const sample={};
       machine=sample;
-      probe(local,'/metrics',signal).then(metrics=>{ sample.value=machineSample(metrics); }).catch(()=>{});
+      if (!readSlot || engine==='Basalt') {
+        engineSample(local,null,signal).then(({metrics})=>{sample.value=machineSample(metrics);}).catch(()=>{});
+      }
     }
-    const live=job && slot?.id===job.id ? slot.value : undefined;
-    if (slot) slot.value=undefined;
-    if (job && local.protocol==='openai' && (slot?.id!==job.id || now>=slotAt)) {
+    if (readSlot) {
       slotAt=now+2000;
-      const sample={id:job.id};
+      const sample={id:job.id,pending:true}, sensors=readMachine && engine!=='Basalt' ? machine : null;
       slot=sample;
-      // A new heartbeat races the engine's POST. Let the server open its slot first.
+      // The first heartbeat can arrive before the engine has opened its slot.
       delay(250,undefined,{signal:job.signal})
-        .then(()=>probe(local,'/slots',job.signal))
-        .then(slots=>{ sample.value=slotSample(slots,job.model); })
-        .catch(()=>{});
+        .then(()=>engineSample(local,job,job.signal))
+        .then(result=>{
+          sample.value=result.live;
+          if (sensors) sensors.value=machineSample(result.metrics);
+        }).catch(()=>{}).finally(()=>{sample.pending=false;});
     }
     return {live,hardware};
   };

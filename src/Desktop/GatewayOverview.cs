@@ -71,10 +71,10 @@ internal sealed record ServerPerformance(int Hours,ModelStats[]? Models,LiveStat
 internal sealed record PoolModel(string Id,int Context,string? Description=null,ModelCapabilities? Capabilities=null)
 {
     public ModelStats? History { get; init; }
-    public string ContextLabel => Context.ToString("N0")+" ток."
-        +(Capabilities?.Vision==true ? " · Зрение" : "")
-        +(Capabilities?.Tools==true ? " · Инструменты" : "")
-        +(Capabilities?.Reasoning==true ? " · Рассуждение" : "");
+    public string ContextLabel => Context.ToString("N0")+" ток.";
+    private static string Support(bool? value) => value switch { true=>"да",false=>"нет",null=>"неизвестно" };
+    public string CapabilityLabel => $"Зрение · {Support(Capabilities?.Vision)}     Инструменты · {Support(Capabilities?.Tools)}"
+        +(Capabilities?.Reasoning==true ? "     Рассуждение · да" : "");
 }
 
 internal sealed record PoolRequest(string Model,int ElapsedSeconds)

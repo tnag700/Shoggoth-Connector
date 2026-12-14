@@ -148,6 +148,11 @@ try
         Check(server.Origin==address,"Неверный адрес для копирования и открытия");
         w.Start(server);
     }
+    var example=new PoolModel("test",8192);
+    Check(example.CapabilityLabel.Contains("неизвестно"),"Отсутствие наблюдений не означает запрет");
+    var declared=example with {Capabilities=new ModelCapabilities(Vision:false,Tools:true)};
+    Check(declared.CapabilityLabel.Contains("Зрение · нет") && declared.CapabilityLabel.Contains("Инструменты · да"),
+        "Различаем доступные и отключённые функции");
     var devices=(await account.Refresh()).Devices;
     Check(devices.Length==2 && first.DeviceId!=second.DeviceId,"Ключи серверов совпали");
     await WaitFor(async ()=> (await account.Refresh()).Devices.All(d=>d.Online));

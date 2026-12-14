@@ -13,7 +13,8 @@ const allowed = new Set((
   'frequency_penalty dry_multiplier dry_base dry_allowed_length dry_penalty_last_n mirostat mirostat_tau '+
   'mirostat_eta dynatemp_range dynatemp_exponent samplers reasoning_budget reasoning_format reasoning_effort '+
   'stream model_count supports_reasoning supports_structured_outputs supports_tools supports_thinking supports_vision supports_embeddings supports_completion '+
-  'tools tool_use tool_choice parallel_tool_calls thinking vision completion chat supported enabled '+
+  'has_vision supports_image_input supports_images supports_function_calling has_tools tool_calls tool_call function_calling '+
+  'supported_parameters input image supports_tool_use tools tool_use tool_choice parallel_tool_calls thinking vision completion chat supported enabled '+
   'citations code_execution structured_outputs image_input pdf_input adaptive effort low medium high '+
   'model_info details meta default_generation_settings generation_settings basalt server models running '+
   'active loaded available processing queued truncated owned_by status asleep video reasoning supported_efforts '+
@@ -35,6 +36,19 @@ function pick(value,depth) {
   const result = {};
   for (const [k,v] of Object.entries(value)) {
     if (!allowed.has(k) && !(numericModelProperty.test(k) && Number.isFinite(v))) continue;
+    // Capability declarations are flags or small lists, never tool definitions or arbitrary input.
+    if (['tools','tool_calls','input','supported_parameters'].includes(k) && Array.isArray(v)) {
+      result[k]=v.filter(item=>['text','image','image_url','audio','video','pdf','tools','tool_calls','function_calling'].includes(item)).slice(0,16);
+      continue;
+    }
+    if (['input','supported_parameters'].includes(k)) continue;
+    if (['has_vision','supports_image_input','supports_images','supports_function_calling','has_tools','supports_tool_use',
+        'image','tool_call','tool_calls','function_calling','tools'].includes(k) && typeof v!=='boolean') {
+      const flags={};
+      for (const field of ['supported','enabled']) if (typeof v?.[field]==='boolean') flags[field]=v[field];
+      if (Object.keys(flags).length) result[k]=flags;
+      continue;
+    }
     if (k==='digest' && typeof v==='string' && /^(sha256:)?[a-f0-9]{64}$/.test(v)) { result[k]=v; continue; }
     const field = pick(v,depth+1);
     if (field!==undefined) result[k]=field;
@@ -47,4 +61,25 @@ export function publicDetails(value) {
   if (!clean || Array.isArray(clean) || typeof clean!=='object') return {};
   if (Buffer.byteLength(JSON.stringify(clean)) > 65536) return {truncated:true};
   return clean;
+}
+
+export function engineLabel(protocol,model,props) {
+  if (protocol==='ollama') return 'Ollama';
+  if (props?.basalt) return 'Basalt';
+  for (const value of [props?.build_info,props?.engine,props?.server_name,model?.owned_by]) {
+    if (typeof value!=='string') continue;
+    const name=value.trim().split(/\s+/,1)[0].toLowerCase();
+    switch (name) {
+      case 'basalt': return 'Basalt';
+      case 'polystrata': return 'PolyStrata';
+      case 'strata': return 'Strata';
+      case 'seppia': return 'Seppia';
+      case 'llamacpp': case 'llama.cpp': case 'llama-server': return 'llama.cpp';
+      case 'ollama': return 'Ollama';
+      case 'vllm': return 'vLLM';
+      case 'sglang': return 'SGLang';
+      case 'lmstudio': case 'lm-studio': return 'LM Studio';
+    }
+  }
+  return protocol==='anthropic' ? 'Anthropic Messages' : 'OpenAI-совместимый сервер';
 }

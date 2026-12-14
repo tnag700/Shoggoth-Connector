@@ -80,7 +80,7 @@ Copy-Item -LiteralPath 'packaging/windows/Start.cmd' -Destination (Join-Path $ro
 foreach ($name in 'Stop.cmd','Plan.cmd','Control.cmd','Toggle.cmd') {
     Copy-Item -LiteralPath "packaging/windows/$name" -Destination $worker
 }
-foreach ($name in 'connector.mjs','profiles.mjs','providers.mjs','gauges.mjs') {
+foreach ($name in 'connector.mjs','profiles.mjs','providers.mjs','gauges.mjs','engine-stats.mjs') {
     Copy-Item -LiteralPath "src/worker/$name" -Destination $worker
 }
 Set-Content -LiteralPath (Join-Path $worker 'version.txt') -Value $version -Encoding ascii -NoNewline

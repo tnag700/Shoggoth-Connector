@@ -193,6 +193,11 @@ function performanceRows(stats) {
   return rows.length ? [group('telemetry',...rows)] : [];
 }
 
+function capabilityLabel(caps) {
+  const support=value=>value===true ? 'да' : value===false ? 'нет' : 'неизвестно';
+  return caps ? 'Зрение · '+support(caps.vision)+' / Инструменты · '+support(caps.tools) : '';
+}
+
 function deviceRow(d) {
   const info=d.info;
   const name=d.alias||info?.engine||'Новый сервер';
@@ -205,7 +210,8 @@ function deviceRow(d) {
   const sub=!d.online && d.lastSeen?date(d.lastSeen):d.inFlight?'Генерация':d.paused&&d.localPaused?'И пауза шлюза':'';
   return group('grid',
     group('',node('b',name),node('small',caption),node('small',trustNames[d.trust]),node('small',info?.description||'')),
-    group('',...models.map(m=>group('',node('b',m.id),node('small',fmt(m.context)+' ток.'))),
+    group('',...models.map(m=>group('',node('b',m.id),node('small',fmt(m.context)+' ток.'),
+      node('small',capabilityLabel(d.capabilitiesByModel?.[m.id])))),
       node('small',d.alias?info?.engine||'':'')),
     group('',node('span',status,'badge '+(!d.online?'':!d.accepting?'paused':d.busy?'busy':'on')),node('small',sub)),
     group('',node('b',String(d.phantom)),node('small',d.noQueue?'Выкл. участником':d.limit?'Авто · до '+d.limit:'Отключена')),

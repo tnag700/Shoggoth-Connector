@@ -614,3 +614,58 @@ test('Поток проходит без изменений, замеры вид
   assert.deepEqual((await (await call('/v1/servers')).json()).servers[0].performance,stats);
   assert.deepEqual((await (await call('/admin/state',admin)).json()).devices[0].performance,stats);
 });
+
+test('Пассивное подтверждение доходит до каталога и обзора только для текущей модели',async t=>{
+  const {api,gpu,call,admin}=await setup(t);
+  const poll={...info,engine:'OpenAI',protocol:'openai',chatParts:1,connectorVersion:'1.14.1',
+    models:[{id:info.model,context:info.context},{id:'other',context:8192}],
+    details:{models:[{id:info.model,owned_by:'strata'}]}};
+  const get=async path=>(await call(path)).json();
+  const caps=async()=> (await get('/v1/servers')).servers[0].capabilitiesByModel;
+  await call('/worker/poll',gpu,poll);
+  assert.deepEqual(await caps(),{qwen4:{},other:{}});
+  assert.equal((await get('/v1/servers')).servers[0].engine,'Strata');
+  const body={...visionChat,tools:[{type:'function',function:{name:'example',parameters:{type:'object'}}}]};
+  const answer=JSON.stringify({choices:[{message:{tool_calls:[{type:'function',
+    function:{name:'example',arguments:'{}'}}]},finish_reason:'tool_calls'}],
+    usage:{prompt_tokens_details:{image_tokens:123}}});
+  async function complete(nextPoll,status='200') {
+    const result=call('/v1/chat/completions',api,body);
+    const job=await (await call('/worker/poll',gpu,poll)).json();
+    assert.ok(job.id);
+    if (nextPoll) await call('/worker/poll',gpu,{...nextPoll,running:job.id});
+    const upload=await call('/worker/result',gpu,{}, {body:answer,headers:{
+      authorization:'Bearer '+gpu,'x-job-id':job.id,'x-engine-status':status}});
+    assert.equal(upload.status,200);
+    const text=await (await result).text();
+    if (status==='200') assert.equal(text,answer);
+  }
+  await complete(null,'400');
+  assert.deepEqual(await caps(),{qwen4:{},other:{}});
+  await complete(null);
+  await call('/worker/poll',gpu,{...poll,details:undefined});
+  const rich={vision:true,tools:true};
+  const expected={qwen4:rich,other:{}};
+  assert.deepEqual(await caps(),expected);
+  assert.deepEqual((await (await call('/admin/state',admin)).json()).devices[0].capabilitiesByModel,expected);
+  const overview=await (await call('/worker/overview',gpu,{})).json();
+  assert.deepEqual(overview.servers[0].models[0].capabilities,rich);
+  assert.deepEqual((await get('/v1/models')).data.find(m=>m.id===info.model).capabilities,rich);
+  assert.deepEqual((await get('/v1/capacity')).models.find(m=>m.id===info.model).capabilities,rich);
+  await call('/worker/poll',gpu,{...poll,models:undefined});
+  const props=await get('/v1/props');
+  assert.deepEqual(props.modalities,{vision:true});
+  assert.deepEqual(props.chat_template_caps,{supports_tool_calls:true});
+  const disabled={...poll,details:{models:[{id:info.model,owned_by:'strata',has_vision:false,has_tools:false}]}};
+  await call('/worker/poll',gpu,disabled);
+  assert.deepEqual((await caps()).qwen4,{vision:false,tools:false,parallelToolCalls:false});
+  await complete({...poll,engineName:'PolyStrata'});
+  assert.deepEqual(await caps(),{qwen4:{},other:{}});
+  assert.equal((await get('/v1/servers')).servers[0].engine,'PolyStrata');
+  await call('/worker/poll',gpu,{...poll,engineName:'PRIVATE'});
+  assert.equal((await get('/v1/servers')).servers[0].engine,'Strata');
+  await complete(null);
+  await call('/worker/leave',gpu,{});
+  await call('/worker/poll',gpu,poll);
+  assert.deepEqual(await caps(),{qwen4:{},other:{}});
+});
