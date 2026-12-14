@@ -137,6 +137,7 @@ test('Отмена генерации до ответа освобождает �
   await sleep(30);
   const control=await (await call('/worker/poll',gpu,{...info,running:job.id})).json();
   assert.equal(control.cancel,true);
+  assert.equal((await slots())[0].available,false);
   assert.equal((await call('/worker/result',gpu,{}, {headers:{authorization:'Bearer '+gpu,'x-job-id':job.id}})).status,409);
   await call('/worker/poll',gpu,info);
   assert.equal((await slots())[0].available,true);
@@ -155,6 +156,38 @@ async function until(check) {
 const submission = (call,api,n,extra) => call('/v1/chat/completions',api,{...chat,seed:n},extra);
 const answer = (call,gpu,job) => call('/worker/result',gpu,{seed:job.request.seed},{
   headers:{authorization:'Bearer '+gpu,'x-job-id':job.id,'x-engine-status':'200'}
+});
+
+test('Поздний running завершённой генерации не занимает свободный слот без очереди',async t=>{
+  const {call,api,gpu,slots}=await setup(t);
+  const server={model:info.model,context:info.context,engine:'Seppia',queue:{limit:0,reason:'no_slots'}};
+  const poll=async extra=>(await call('/worker/poll',gpu,{...server,...extra})).json();
+  await poll();
+  const first=submission(call,api,1);
+  const done=await poll();
+  assert.ok(done.id);
+  assert.equal((await answer(call,gpu,done)).status,200);
+  assert.equal((await first).status,200);
+
+  // The result overtook a heartbeat on another HTTP connection.
+  assert.deepEqual(await poll({running:done.id}),{cancel:true});
+  assert.equal((await slots())[0].available,true);
+  const second=submission(call,api,2);
+  const next=await poll();
+  assert.equal(next.request.seed,2);
+  assert.deepEqual(await poll({running:done.id}),{cancel:true});
+  assert.deepEqual(await poll({running:next.id}),{cancel:false});
+  assert.equal((await submission(call,api,3)).status,429);
+  assert.equal((await answer(call,gpu,next)).status,200);
+  assert.equal((await second).status,200);
+
+  // A real busy signal still wins, even with a late ID in the same poll.
+  await poll({running:next.id,busy:true});
+  await poll({running:next.id});
+  assert.equal((await slots())[0].available,false);
+  assert.equal((await submission(call,api,4)).status,429);
+  await poll();
+  assert.equal((await slots())[0].available,true);
 });
 
 test('Участник без своей карты получает генерацию по личному ключу только на допущенном сервере',async t=>{

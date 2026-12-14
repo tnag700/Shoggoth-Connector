@@ -142,6 +142,10 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
       workers.set(id, w);
       audit('device.online',id);
     }
+    // A result can overtake a heartbeat on another connection. Discard that
+    // heartbeat before it can mark the slot busy or replace a newer long poll.
+    if (info.running && info.running === w.lastCompletedId && !info.busy)
+      return send(res, 200, { cancel: true });
     if (w.waiting) send(w.waiting, 200, { retry: true });
     w.waiting = null;
     // A reconnect may downgrade the connector between reservation and dispatch.
@@ -221,6 +225,8 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
       }});
       await pipeline(req, limit, job.client);
       if (job.client.writableFinished) {
+        // A cancelled or timed-out job may still be running on the engine.
+        w.lastCompletedId = job.id;
         const sample=observer.finish();
         rememberCapabilities(w,job,sample);
         stats.record(w,job.model,sample);
