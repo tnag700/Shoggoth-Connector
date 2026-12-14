@@ -202,16 +202,22 @@ public partial class ConnectorWindow
 
     private async Task DownloadRelease(System.Net.Http.HttpClient http,Updates.Release release,CancellationToken ct)
     {
-        var transfer=new UpdateDownload(release.Size);
+        UpdateDownload? transfer=null;
         var clock=Stopwatch.StartNew();
         var timer=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(500)};
-        timer.Tick+=(_,_)=>ShowDownload(transfer.Measure(clock.Elapsed));
-        UpdateStatus.Text=$"Скачиваем версию {release.Version}…";
-        ShowDownload(transfer.Measure(TimeSpan.Zero));
-        timer.Start();
+        timer.Tick+=(_,_)=>{ if (transfer!=null) ShowDownload(transfer.Measure(clock.Elapsed)); };
+        UpdateStatus.Text=$"Сравниваем файлы с версией {release.Version}…";
+        void BeginTransfer(UpdateDownload current,bool partial)
+        {
+            transfer=current;
+            clock.Restart();
+            UpdateStatus.Text=partial ? $"Загружаем изменения {release.Version}…" : $"Загружаем полный архив {release.Version}…";
+            ShowDownload(current.Measure(TimeSpan.Zero));
+            timer.Start();
+        }
         try
         {
-            await Updates.StageAsync(http,release,transfer,()=>
+            await Updates.StageAsync(http,release,BeginTransfer,()=>
             {
                 timer.Stop();
                 DownloadDetails.Visibility=Visibility.Collapsed;

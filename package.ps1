@@ -1,5 +1,5 @@
 param([string]$Thumbprint)
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference='Stop'
 Set-Location $PSScriptRoot
 $certificate=$null
 if ($Thumbprint) {
@@ -9,60 +9,105 @@ if ($Thumbprint) {
         throw 'Certificate does not match pinned update key'
     }
 }
-$stage = Join-Path $env:TEMP ('Shoggoth-Connector-' + [guid]::NewGuid().ToString('N'))
-$runtime = Join-Path $stage 'runtime'
+
+# Hash each complete ZIP entry, including its local header, after compression.
+# A fixed timestamp keeps identical files reusable across machines and builds.
+function Write-ReleaseZip($folder,$destination) {
+    $stream=[IO.File]::Open($destination,'Create','ReadWrite','None')
+    try {
+        $archive=[IO.Compression.ZipArchive]::new($stream,'Create',$true)
+        try {
+            $buffer=[byte[]]::new(1MB)
+            $parts=foreach ($file in (Get-ChildItem -LiteralPath $folder -Recurse -File | Sort-Object FullName)) {
+                $name=[IO.Path]::GetRelativePath($folder,$file.FullName).Replace('\','/')
+                $start=$stream.Position
+                $entry=$archive.CreateEntry($name,'Optimal')
+                $entry.LastWriteTime=[DateTimeOffset]::new(2000,1,1,0,0,0,[TimeSpan]::Zero)
+                $output=$entry.Open()
+                try {
+                    $input=$file.OpenRead()
+                    try { $input.CopyTo($output) } finally { $input.Dispose() }
+                } finally { $output.Dispose() }
+                $end=$stream.Position
+                $stream.Position=$start
+                $hash=[Security.Cryptography.IncrementalHash]::CreateHash('SHA256')
+                try {
+                    while ($stream.Position -lt $end) {
+                        $n=$stream.Read($buffer,0,[int][Math]::Min([long]$buffer.Length,$end-$stream.Position))
+                        if (!$n) { throw 'Unexpected end of ZIP entry' }
+                        $hash.AppendData($buffer,0,$n)
+                    }
+                    [ordered]@{size=$end-$start;hash=[Convert]::ToBase64String($hash.GetHashAndReset())}
+                } finally { $hash.Dispose() }
+            }
+            $index='SG1'+(ConvertTo-Json -InputObject @($parts) -Compress)
+            if ($index.Length -gt 65535) {throw 'Update map too large for ZIP comment'}
+            $archive.Comment=$index
+        } finally { $archive.Dispose() }
+    } finally { $stream.Dispose() }
+}
+
+$stage=Join-Path $env:TEMP ('Shoggoth-Connector-'+[guid]::NewGuid().ToString('N'))
+$root=Join-Path $stage 'distribution'
+$desktop=Join-Path $root 'app'
+$worker=Join-Path $root 'worker'
+$runtime=Join-Path $worker 'runtime'
 New-Item -ItemType Directory -Path $runtime | Out-Null
-$publish = Join-Path $PSScriptRoot 'Desktop/bin/publish'
-dotnet publish Desktop/Connector.csproj -c Release -r win-x64 --self-contained true -o $publish --nologo
+dotnet publish Desktop/Connector.csproj -c Release -r win-x64 --self-contained true -o $desktop --nologo -p:DebugType=None -p:DebugSymbols=false
 if ($LASTEXITCODE) {throw 'Desktop publish failed'}
-$exe=Join-Path $stage 'ShoggothConnector.exe'
-Copy-Item -LiteralPath (Join-Path $publish 'ShoggothConnector.exe') -Destination $exe
 $version=([xml](Get-Content Desktop/Connector.csproj -Raw)).Project.PropertyGroup.Version
-$info=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
-if ($info.FileVersion -ne "$version.0" -or $info.FileDescription -ne "Shoggoth Connector v$version") {
-    throw "Launcher version mismatch: project $version, binary $($info.FileVersion), title $($info.FileDescription)"
+$info=[Diagnostics.FileVersionInfo]::GetVersionInfo("$desktop\ShoggothConnector.exe")
+if ($info.FileVersion -ne "$version.0" -or $info.FileDescription -ne "Shoggoth Connector v$version") {throw 'Wrong desktop version'}
+
+# Older updaters require this exact filename at the archive root.
+$launcher=Join-Path $root 'ShoggothConnector.exe'
+$attributes=Join-Path $stage 'Version.cs'
+@"
+[assembly:System.Reflection.AssemblyFileVersion("$version.0")]
+[assembly:System.Reflection.AssemblyVersion("$version.0")]
+[assembly:System.Reflection.AssemblyTitle("Shoggoth Connector v$version")]
+"@ | Set-Content -LiteralPath $attributes -Encoding utf8BOM
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ "/out:$launcher" packaging\Launcher.cs $attributes
+if ($LASTEXITCODE) {throw 'Launcher build failed'}
+if ($certificate) {
+    foreach ($exe in @($launcher,"$desktop\ShoggothConnector.exe")) {
+        $signed=Set-AuthenticodeSignature -FilePath $exe -Certificate $certificate -HashAlgorithm SHA256
+        if ((Get-AuthenticodeSignature -FilePath $exe).SignerCertificate.Thumbprint -ne $Thumbprint) {throw 'Executable signing failed'}
+    }
 }
-if($certificate) {
-    $signed=Set-AuthenticodeSignature -FilePath $exe -Certificate $certificate -HashAlgorithm SHA256
-    if ((Get-AuthenticodeSignature -FilePath $exe).SignerCertificate.Thumbprint -ne $Thumbprint) {throw 'Executable signing failed'}
+foreach ($name in 'Start.cmd','QUICKSTART.txt') {Copy-Item -LiteralPath $name -Destination $root}
+Copy-Item -LiteralPath 'Start.cmd' -Destination (Join-Path $root ($info.FileDescription+'.cmd'))
+foreach ($name in 'Stop.cmd','Plan.cmd','Control.cmd','Toggle.cmd','connector.mjs','profiles.mjs','providers.mjs','metadata.mjs','chat.mjs') {
+    Copy-Item -LiteralPath $name -Destination $worker
 }
-$node = (Get-Command node.exe).Source
-$files = @('Start.cmd','Stop.cmd','Plan.cmd','Control.cmd','Toggle.cmd','QUICKSTART.txt','connector.mjs','profiles.mjs','providers.mjs','metadata.mjs','chat.mjs')
-foreach ($file in $files) {
-    Copy-Item -LiteralPath $file -Destination $stage
-}
+$node=(Get-Command node.exe).Source
 Copy-Item -LiteralPath $node -Destination $runtime
 Copy-Item -LiteralPath (Join-Path (Split-Path $node) 'LICENSE') -Destination $runtime
-# Old updaters open ShoggothConnector.exe by name. Keep both stable entry points.
-$launcher=$info.FileDescription+'.cmd'
-Copy-Item -LiteralPath (Join-Path $stage 'Start.cmd') -Destination (Join-Path $stage $launcher)
-$files += @('ShoggothConnector.exe',$launcher)
-$zip = Join-Path (Split-Path $PSScriptRoot) 'Shoggoth-Connector-Windows-x64.zip'
-Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
-Get-FileHash $zip | Format-List
+$zip=Join-Path (Split-Path $PSScriptRoot) 'Shoggoth-Connector-Windows-x64.zip'
+Write-ReleaseZip $root $zip
+$hash=(Get-FileHash $zip).Hash.ToLowerInvariant()
+$size=(Get-Item $zip).Length
+Write-Output "ZIP $size bytes $hash"
 if ($certificate) {
-    $size=(Get-Item $zip).Length
-    $hash=(Get-FileHash $zip).Hash.ToLowerInvariant()
     $bytes=[Text.Encoding]::UTF8.GetBytes("Shoggoth-Connector-Windows-x64`n$version`n$size`n$hash")
     $sig=$rsa.SignData($bytes,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
     $rsa.Dispose()
     $manifest=@{version=$version;size=$size;sha256=$hash;signature=[Convert]::ToBase64String($sig)}
     $manifest | ConvertTo-Json -Compress | Set-Content -Encoding utf8NoBOM -LiteralPath "$zip.json"
 }
-$check = Join-Path $stage 'check'
-Expand-Archive -LiteralPath $zip -DestinationPath $check
-$actual = Get-ChildItem -LiteralPath $check -File -Recurse
-if ($actual.Count -ne ($files.Count + 2)) { throw 'Unexpected ZIP contents' }
-foreach ($path in ($files + @('runtime\node.exe','runtime\LICENSE'))) {
-    if ((Get-FileHash (Join-Path $stage $path)).Hash -ne (Get-FileHash (Join-Path $check $path)).Hash) {
-        throw 'Corrupt ZIP'
-    }
+$check=Join-Path $stage 'check'
+[IO.Compression.ZipFile]::ExtractToDirectory($zip,$check)
+$files=@(Get-ChildItem $root -File -Recurse)
+if (@(Get-ChildItem $check -File -Recurse).Count -ne $files.Count) {throw 'Unexpected ZIP contents'}
+foreach ($file in $files) {
+    $target=Join-Path $check ([IO.Path]::GetRelativePath($root,$file.FullName))
+    if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash $target).Hash) {throw "Corrupt file $target"}
 }
-Push-Location $check
+Push-Location "$check\worker"
 try {
     & .\runtime\node.exe connector.mjs plan
-    if ($LASTEXITCODE) { throw 'Plan failed' }
-} finally { Pop-Location }
+    if ($LASTEXITCODE) {throw 'Plan failed'}
+} finally {Pop-Location}
 if ((Split-Path (Resolve-Path $stage).Path) -eq (Resolve-Path $env:TEMP).Path -and (Split-Path $stage -Leaf) -match '^Shoggoth-Connector-[0-9a-f]{32}$') {
     Remove-Item -LiteralPath $stage -Force -Recurse
 }

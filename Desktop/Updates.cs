@@ -34,20 +34,22 @@ internal sealed class UpdateDownload(long size)
         return new(count,size,speed);
     }
 
-    internal async Task CopyAsync(Stream source,Stream target,CancellationToken ct)
+    internal void AddReceived(int count) => Interlocked.Add(ref _received,count);
+
+    internal async Task CopyAsync(Stream source,Stream target,CancellationToken ct,long? rangeSize=null)
     {
         var buffer=new byte[64*1024];
-        long written=0;
+        long written=0,expected=rangeSize ?? size;
         while (true)
         {
             int count=await source.ReadAsync(buffer,ct).ConfigureAwait(false);
             if (count==0) break;
-            if (written+count>size) throw new InvalidDataException("Пакет больше подписанного размера.");
+            if (written+count>expected) throw new InvalidDataException("Пакет больше подписанного размера.");
             await target.WriteAsync(buffer.AsMemory(0,count),ct).ConfigureAwait(false);
             written+=count;
-            Interlocked.Exchange(ref _received,written);
+            AddReceived(count);
         }
-        if (written!=size) throw new InvalidDataException("Загрузка прервалась до конца архива.");
+        if (written!=expected) throw new InvalidDataException("Загрузка прервалась до конца архива.");
     }
 }
 
@@ -57,6 +59,7 @@ internal static class Updates
     private static readonly string Folder=Path.Combine(Vault.Root,"updates");
     private static readonly string Latest=Path.Combine(Folder,"latest.json");
     private const string Endpoint="releases/windows-x64";
+    internal const string ArchiveEndpoint=Endpoint+"/zip";
     internal static readonly TimeSpan CheckInterval=TimeSpan.FromMinutes(1);
     internal static readonly Version Current=typeof(Updates).Assembly.GetName().Version!;
 
@@ -113,38 +116,85 @@ internal static class Updates
         return Authenticate(m)>Current ? m : null;
     }
 
-    // Only the signed manifest selects a file, never a URL from the server.
-    internal static async Task StageAsync(HttpClient http,Release m,UpdateDownload download,Action verifying,CancellationToken ct)
+    private static string? CachedArchive()
+    {
+        if (!File.Exists(Latest)) return null;
+        var cached=JsonSerializer.Deserialize<Release>(File.ReadAllText(Latest),JsonSerializerOptions.Web);
+        if (cached?.Sha256 is not {Length:64} hash || !System.Text.RegularExpressions.Regex.IsMatch(hash,"^[0-9a-f]{64}$"))
+            return null;
+        return Path.Combine(Folder,hash+".zip");
+    }
+
+    private static async Task FetchAsync(HttpClient http,Release release,string temp,string? previous,
+        Action<UpdateDownload,bool> progress,CancellationToken ct)
+    {
+        await using var output=File.Create(temp,65536,FileOptions.Asynchronous);
+        if (previous!=null)
+        {
+            await using var source=File.OpenRead(previous);
+            await UpdateDelta.AssembleAsync(http,source,output,release.Size,d=>progress(d,true),ct);
+            return;
+        }
+
+        using var response=await http.GetAsync(ArchiveEndpoint,HttpCompletionOption.ResponseHeadersRead,ct);
+        response.EnsureSuccessStatusCode();
+        if(response.Content.Headers.ContentLength!=release.Size) throw new InvalidDataException("Размер обновления изменился.");
+        var download=new UpdateDownload(release.Size);
+        progress(download,false);
+        await using var input=await response.Content.ReadAsStreamAsync(ct);
+        await download.CopyAsync(input,output,ct);
+    }
+
+    // Only use a local ZIP as a source of bytes. A corrupt cache, unsupported
+    // ranges or a changed release must fall back to the original full download.
+    internal static async Task DownloadVerifiedAsync(HttpClient http,Release release,string temp,
+        Func<string?> previous,Action<UpdateDownload,bool> progress,CancellationToken ct)
+    {
+        try
+        {
+            var source=previous();
+            if (source!=null && File.Exists(source))
+            {
+                using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                limit.CancelAfter(TimeSpan.FromMinutes(2));
+                await FetchAsync(http,release,temp,source,progress,limit.Token);
+                await Task.Run(()=>{using var valid=OpenVerified(temp,release);},ct);
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException or
+            JsonException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            ct.ThrowIfCancellationRequested();
+        }
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromMinutes(10));
+        await FetchAsync(http,release,temp,null,progress,deadline.Token);
+        await Task.Run(()=>{using var valid=OpenVerified(temp,release);},ct);
+    }
+
+    internal static async Task StageAsync(HttpClient http,Release m,Action<UpdateDownload,bool> progress,
+        Action verifying,CancellationToken ct)
     {
         if (Authenticate(m)<=Current) throw new InvalidDataException("Версия уже установлена.");
         Directory.CreateDirectory(Folder);
         var path=Path.Combine(Folder,m.Sha256+".zip");
         if (File.Exists(path))
         {
-            // Recover from a damaged cache rather than retrying the same corrupt file forever.
             try { await Task.Run(()=>{using var valid=OpenVerified(path,m);},ct); }
             catch (InvalidDataException) { File.Delete(path); }
         }
         if(!File.Exists(path))
         {
-            using var response=await http.GetAsync(Endpoint+"/zip",HttpCompletionOption.ResponseHeadersRead,ct);
-            response.EnsureSuccessStatusCode();
-            if(response.Content.Headers.ContentLength!=m.Size) throw new InvalidDataException("Размер обновления изменился.");
-            using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(TimeSpan.FromMinutes(10));
             try
             {
-                await using (var input=await response.Content.ReadAsStreamAsync(deadline.Token))
-                await using (var temp=File.Create(path+".partial",65536,FileOptions.Asynchronous))
-                    await download.CopyAsync(input,temp,deadline.Token);
-                verifying();
-                await Task.Run(()=>{using var valid=OpenVerified(path+".partial",m);},ct);
+                await DownloadVerifiedAsync(http,m,path+".partial",CachedArchive,progress,ct);
                 ct.ThrowIfCancellationRequested();
                 File.Move(path+".partial",path);
             }
             finally { File.Delete(path+".partial"); }
         }
-        else verifying();
+        verifying();
         await Task.Run(()=>{using var valid=OpenVerified(path,m);},ct);
         ct.ThrowIfCancellationRequested();
         File.WriteAllText(Latest+".new",JsonSerializer.Serialize(m,JsonSerializerOptions.Web));

@@ -37,7 +37,9 @@ internal sealed class Worker : IDisposable
 {
     internal const string Gateway = "https://cyberkolkhoz.2-26-19-137.sslip.io/gpu/";
     internal const string HarnessUrl = Gateway+"v1";
-    private readonly string _root = AppContext.BaseDirectory;
+    // Packaged workers live next to app/. Keep the original layout for development and tests.
+    private readonly string _root = File.Exists(Path.Combine(AppContext.BaseDirectory,"connector.mjs"))
+        ? AppContext.BaseDirectory : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","worker"));
     private readonly HttpClient _http = new(new HttpClientHandler {AllowAutoRedirect=false, UseCookies=false})
     {
         BaseAddress = new Uri(Gateway), Timeout = TimeSpan.FromSeconds(8), MaxResponseContentBufferSize=1024*1024
@@ -72,7 +74,7 @@ internal sealed class Worker : IDisposable
         string folder=storage ?? Vault.Root;
         _directory=profile.Length==0 ? folder : Path.Combine(folder,"servers",profile);
         if (!File.Exists(Path.Combine(_root,"connector.mjs")))
-            throw new FileNotFoundException("Распакуйте архив целиком. Рядом с приложением нужен connector.mjs.");
+            throw new FileNotFoundException("Распакуйте архив целиком. В папке worker нужен connector.mjs.");
         Directory.CreateDirectory(_directory);
         if (profile.Length==0 && storage==null)
         {

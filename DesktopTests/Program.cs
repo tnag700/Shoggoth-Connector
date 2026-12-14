@@ -4,12 +4,19 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using ShoggothConnector;
 
+if (args is ["--compare-updates",var previousZip,var targetZip])
+{
+    await UpdateDeltaTests.Compare(previousZip,targetZip);
+    return;
+}
+
 // This runner only talks to the loopback fixture created by desktop.integration.mjs.
 var url=new Uri(args[0]);
 if (!url.IsLoopback) throw new InvalidOperationException();
 var directory=Path.Combine(args[1],"ShoggothGateway","private");
 Directory.CreateDirectory(directory);
 await UpdateTests.Run(directory);
+await UpdateDeltaTests.Run(directory);
 EfficiencyTests.Run();
 var invite=Invitation.Read(Path.Combine(args[1],"invite.shoggoth"));
 var legacy=Invitation.Read(Path.Combine(args[1],"legacy.shoggoth"));

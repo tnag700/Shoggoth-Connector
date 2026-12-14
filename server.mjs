@@ -215,7 +215,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     if (req.method === 'GET' && staticPage(route,res)) return;
     if (req.method==='GET' && ['/releases/windows-x64','/releases/windows-x64/zip'].includes(route)) {
       if (!keys.allowed('device',token)) members.current(token);
-      return download(res,route.endsWith('/zip'));
+      return download(res,route.endsWith('/zip'),req.headers.range);
     }
     if (route.startsWith('/admin/')) {
       if(post && route==='/admin/login') {

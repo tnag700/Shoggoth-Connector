@@ -8,7 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Desktop/Account.cs;../Desktop/Vault.cs;../Desktop/Invitation.cs;../Desktop/Worker.cs;../Desktop/GatewayOverview.cs" />
-    <Compile Include="../Desktop/Updates.cs" />
+    <Compile Include="../Desktop/Updates.cs;../Desktop/UpdateDelta.cs" />
     <Compile Include="../Desktop/OpenCodeConfig.cs" />
     <EmbeddedResource Include="../signer.pem" LogicalName="release-key" />
   </ItemGroup>
