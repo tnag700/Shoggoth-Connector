@@ -40,7 +40,7 @@ public partial class ConnectorWindow
         // A response from a previous visit must not repopulate the view after logout or a profile change.
         _poolRequest?.Cancel();
         _poolRequest=null;
-        PoolServers.ItemsSource=PoolQueue.ItemsSource=null;
+        OnlineList.ItemsSource=PoolServers.ItemsSource=PoolQueue.ItemsSource=null;
         PoolContent.Visibility=PoolMessage.Visibility=Visibility.Collapsed;
     }
 
@@ -48,7 +48,7 @@ public partial class ConnectorWindow
     {
         PoolFreshness.Text=signIn ? "Доступ к шлюзу" : "Нет актуальных данных · повторяем каждые 4 с";
         PoolContent.Visibility=Visibility.Collapsed;
-        PoolServers.ItemsSource=PoolQueue.ItemsSource=null;
+        OnlineList.ItemsSource=PoolServers.ItemsSource=PoolQueue.ItemsSource=null;
         PoolReason.Text=text;
         PoolLogin.Visibility=VisibleIf(signIn);
         PoolMessage.Visibility=Visibility.Visible;
@@ -109,6 +109,11 @@ public partial class ConnectorWindow
         PoolFreshness.Text="Обновлено в "+DateTime.Now.ToString("HH:mm:ss")+"  ·  каждые 4 с";
         PoolMessage.Visibility=Visibility.Collapsed;
         PoolContent.Visibility=Visibility.Visible;
+        var online=snapshot.VisibleMembers;
+        OnlineCard.Visibility=VisibleIf(snapshot.OnlineMembers!=null);
+        OnlineTitle.Text="Сейчас онлайн · "+online.Length;
+        OnlineList.ItemsSource=online;
+        OnlineEmpty.Visibility=VisibleIf(online.Length==0);
         PoolFree.Text=$"{snapshot.Free} из {snapshot.Servers.Length}";
         PoolModels.Text=snapshot.ModelCount.ToString();
         PoolWaiting.Text=snapshot.Queue.Length.ToString();
@@ -124,10 +129,12 @@ public partial class ConnectorWindow
         SwitchPage(GatewayPage);
         ShowPool(new GatewayOverview([
             new("0123456789ab","north","Basalt","Для задач с длинным контекстом.",
-                [new("qwen4-35b-a3b-nvfp4",500000)],true,2,null),
+                [new("qwen4-35b-a3b-nvfp4",500000)],true,2,null) { ConnectorVersion=Updates.Current.ToString(3) },
             new("abcdef123456","river","Ollama","",
                 [new("qwen4:35b",65536),new("inkling-2-mini",32768)],false,1,new("inkling-2-mini",72))
-        ],[new("qwen4:35b",9)]));
+        ],[new("qwen4:35b",9)]) {
+            OnlineMembers=[new("north",[Updates.Current.ToString(3)]),new("river",[]),new("sunset",["1.13.0","1.12.0"])]
+        });
         foreach (var theme in new[]{"light","dark"})
         {
             ApplyTheme(theme);

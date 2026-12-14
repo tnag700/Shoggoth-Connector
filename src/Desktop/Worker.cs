@@ -136,6 +136,7 @@ internal sealed class Worker : IDisposable
             StandardErrorEncoding=Encoding.UTF8
         };
         start.Environment["SHOGGOTH_PROFILE"]=Profile;
+        start.Environment["SHOGGOTH_CONNECTOR_VERSION"]=Updates.Current.ToString(3);
         start.Environment.Remove("GPU_PORT");
         start.Environment.Remove("GPU_MODEL");
         start.Environment["GPU_SERVER"]=Options.Server;

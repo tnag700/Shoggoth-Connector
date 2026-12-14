@@ -40,6 +40,10 @@
     <article><div><span>Свободные слоты</span><strong id="free"></strong><small id="physical"></small></div><i class="tile blue"><svg><use href="#gpu"/></svg></i></article>
     <article><div><span>В очереди</span><strong id="queued"></strong><small id="waiting"></small></div><i class="tile violet"><svg><use href="#layers"/></svg></i></article>
   </div>
+  <section class="presence" hidden id="presence">
+    <div class="section-head"><h2 id="presence-title">Сейчас онлайн</h2><small>Версии коннектора</small></div>
+    <div id="online-members"></div>
+  </section>
   <section><div class="section-head"><h2>Серверы</h2><div class="filters" id="filters">
     <button data-filter="all" aria-pressed="true">Все</button><button data-filter="active">В работе</button>
     <button data-filter="paused">Пауза</button><button data-filter="offline">Офлайн</button>

@@ -582,6 +582,26 @@
          </StackPanel>
         </UniformGrid>
        </Border>
+       <Border Name="OnlineCard" Style="{StaticResource Card}" Padding="18,13" Visibility="Collapsed"
+               ToolTip="Участники с открытым коннектором, в том числе без своего сервера. Несколько версий у ника означают разные подключения. После потери связи ник может оставаться здесь до 75 секунд.">
+        <StackPanel>
+         <DockPanel>
+          <TextBlock DockPanel.Dock="Right" Style="{StaticResource Hint}" Margin="12,0,0,0">Версии коннектора</TextBlock>
+          <TextBlock Name="OnlineTitle" Style="{StaticResource Label}"/>
+         </DockPanel>
+         <TextBlock Name="OnlineEmpty" Style="{StaticResource Hint}" Visibility="Collapsed" Margin="0,6,0,0">Нет активных подключений.</TextBlock>
+         <ItemsControl Name="OnlineList">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate><DataTemplate>
+           <Border Padding="10,6" Margin="0,8,8,0" CornerRadius="8" Background="{DynamicResource Soft}">
+            <TextBlock TextWrapping="Wrap" FontSize="13">
+             <Run Text="{Binding Login, Mode=OneWay}" FontWeight="SemiBold"/><Run Text="  "/><Run Text="{Binding VersionLabel, Mode=OneWay}" Foreground="{DynamicResource Accent}"/>
+            </TextBlock>
+           </Border>
+          </DataTemplate></ItemsControl.ItemTemplate>
+         </ItemsControl>
+        </StackPanel>
+       </Border>
        <Border Name="QueueCard"
                ToolTip="Показано время с момента поступления запроса. Шлюз назначит его подходящему серверу, когда тот освободится."
                Style="{StaticResource Card}" Padding="18,14" Visibility="Collapsed">
@@ -625,6 +645,8 @@
                      TextWrapping="Wrap"/>
              <WrapPanel Margin="0,3,0,0">
               <TextBlock Style="{StaticResource Hint}" Margin="0,0,16,0" Text="{Binding ServerLabel}"/>
+              <TextBlock Style="{StaticResource Hint}" Margin="0,0,16,0" Text="{Binding ConnectorLabel}"
+                      ToolTip="Версия коннектора, который обслуживает именно этот сервер."/>
               <TextBlock Style="{StaticResource Hint}" Margin="0" Text="{Binding QueueLabel}"
                       ToolTip="Сколько дополнительных запросов может ждать на шлюзе для этого сервера. Место ожидания не запускает параллельную генерацию."/>
              </WrapPanel>

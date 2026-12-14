@@ -11,6 +11,10 @@ import { chatError, engineField } from '../shared/chat.mjs';
 
 export const gatewayUrl = 'https://cyberkolkhoz.2-26-19-137.sslip.io/gpu';
 export const home = join(process.env.LOCALAPPDATA || '.', 'ShoggothGateway');
+// Desktop passes its running assembly version. Standalone packaged workers use the build stamp.
+const stamp=new URL('./version.txt',import.meta.url);
+const connectorVersion=process.env.SHOGGOTH_CONNECTOR_VERSION ||
+  (existsSync(stamp) ? readFileSync(stamp,'utf8').trim() : undefined);
 const profileId=process.env.SHOGGOTH_PROFILE || '';
 if (profileId && !/^[0-9a-f]{32}$/.test(profileId)) throw Error('Неверный профиль сервера.');
 const storage=profileId ? join(home,'private','servers',profileId) : join(home,'private');
@@ -152,7 +156,7 @@ export async function connect({ base, key, local, signal, log = console.log, hea
         const publish = !online || details!==lastDetails || Date.now() >= refreshDetailsAt;
         const job = await exchange(base, '/worker/poll', key,
           { model:local.model, context:local.context, engine:local.engine,
-            protocol:local.protocol, chatParts:1, details:publish ? local.details : undefined,
+            protocol:local.protocol, connectorVersion, chatParts:1, details:publish ? local.details : undefined,
             models:local.models?.length > 1 || local.models?.[0]?.description ? local.models : undefined,
             description:local.description,
             busy:local.busy, running:current?.id, queue:local.queue }, signal);

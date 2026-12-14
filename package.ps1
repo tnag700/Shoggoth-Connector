@@ -83,6 +83,7 @@ foreach ($name in 'Stop.cmd','Plan.cmd','Control.cmd','Toggle.cmd') {
 foreach ($name in 'connector.mjs','profiles.mjs','providers.mjs') {
     Copy-Item -LiteralPath "src/worker/$name" -Destination $worker
 }
+Set-Content -LiteralPath (Join-Path $worker 'version.txt') -Value $version -Encoding ascii -NoNewline
 $shared=New-Item -ItemType Directory -Path (Join-Path $root 'shared')
 Copy-Item -LiteralPath 'src/shared/chat.mjs','src/shared/metadata.mjs' -Destination $shared.FullName
 $node=(Get-Command node.exe).Source

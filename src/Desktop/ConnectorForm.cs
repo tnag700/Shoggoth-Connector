@@ -31,6 +31,8 @@ public partial class ConnectorWindow : Window
     private Task _refresh = Task.CompletedTask;
     private readonly System.Threading.CancellationTokenSource _shutdown=new();
     private readonly bool _preview;
+    private DateTime _nextPresence;
+    private Task _presence=Task.CompletedTask;
     private readonly Drawing.Icon _icon;
 
     internal ProcessStartInfo? RestartAfterClose { get; private set; }
@@ -135,7 +137,7 @@ public partial class ConnectorWindow : Window
                 await Task.Delay(180);
                 Capture("update-progress");
                 DownloadDetails.Visibility=Visibility.Collapsed;
-                _stagedVersion="1.11.1";
+                _stagedVersion="1.13.1";
                 ShowReadyUpdate();
                 UpdatesCard.BringIntoView();
                 await Task.Delay(180);
@@ -163,6 +165,12 @@ public partial class ConnectorWindow : Window
             if (EfficiencyPage.IsVisible && !_executing && DateTime.UtcNow>=_nextRating) RefreshRating();
             if(!_executing && !_exiting && _refresh.IsCompleted) _refresh=RefreshState();
             if (!_executing && !_exiting) CheckForUpdatesIfDue();
+            // Report desktop presence even with no worker or when update checks are off.
+            if (!_preview && !_exiting && _presence.IsCompleted && _account.SignedIn && DateTime.UtcNow>=_nextPresence)
+            {
+                _nextPresence=DateTime.UtcNow.AddSeconds(24);
+                _presence=_account.SendPresence(_shutdown.Token);
+            }
             if (!_executing && !_exiting && !_preview && _account.SignedIn &&
                 _openCodeRefresh.IsCompleted && DateTime.UtcNow>=_nextOpenCodeRefresh)
                 _openCodeRefresh=RefreshOpenCodeCapabilities();

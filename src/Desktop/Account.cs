@@ -125,6 +125,22 @@ internal sealed class Account : IDisposable
         HasHarnessKey=false;
     }
 
+    // A best-effort pulse must not clear a newer login or affect work on an older gateway.
+    public async Task<bool> SendPresence(CancellationToken ct)
+    {
+        if (!SignedIn || !HasSession) return false;
+        using var request=new HttpRequestMessage(HttpMethod.Post,"presence") {
+            Content=JsonContent.Create(new {connectorVersion=Updates.Current.ToString(3)})
+        };
+        request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",_token);
+        try
+        {
+            using var response=await _http.SendAsync(request,ct);
+            return response.IsSuccessStatusCode;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException) { return false; }
+    }
+
     public Task<EfficiencyBoard> Efficiency(CancellationToken ct) => Post<EfficiencyBoard>("efficiency",new {},ct:ct);
     public Task<GatewayOverview> Overview(CancellationToken ct,bool openCodeOwners=false) =>
         Post<GatewayOverview>("overview",openCodeOwners ? new { openCodeOwners=true } : new {},ct:ct);

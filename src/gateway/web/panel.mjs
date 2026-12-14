@@ -164,7 +164,8 @@ function deviceRow(d) {
   const name=d.alias||info?.engine||'Новый сервер';
   const member=state.accounts.find(a=>a.devices.includes(d.id));
   const hardware=info?.gpu ? info.gpu+' · '+Math.round(info.vramMiB/1024)+' ГБ' : '';
-  const caption=[member?.name,hardware,d.id].filter(Boolean).join(' · ');
+  const version=d.online && (d.connectorVersion ? 'Коннектор v'+d.connectorVersion : 'Версия неизвестна');
+  const caption=[member?.name,hardware,d.id,version].filter(Boolean).join(' · ');
   const status=!d.online?'Офлайн':d.localPaused?'Пауза участника':d.paused?'На паузе':d.busy?'Занят':'Свободен';
   const models=info?.models ?? (info ? [{id:info.model,context:info.context}] : []);
   const sub=!d.online && d.lastSeen?date(d.lastSeen):d.inFlight?'Генерация':d.paused&&d.localPaused?'И пауза шлюза':'';
@@ -232,6 +233,13 @@ function draw() {
   const {devices,models,invites}=state;
   const pool=devices.filter(d=>d.accepting);
   el('online').textContent=devices.filter(d=>d.online).length;
+  const online=state.onlineMembers ?? [];
+  el('presence').hidden=!online.length;
+  el('presence-title').textContent='Сейчас онлайн · '+online.length;
+  el('online-members').replaceChildren(...online.map(({name,versions})=>{
+    const text=versions.length ? 'v'+versions.join(' · v') : 'версия неизвестна';
+    return node('span','@'+name+'  ·  '+text,'tag');
+  }));
   el('total').textContent='Всего: '+devices.length;
   el('free').textContent=pool.filter(d=>!d.busy).length;
   el('physical').textContent='В пуле: '+pool.length;

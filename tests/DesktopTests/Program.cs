@@ -47,6 +47,12 @@ using (var signup=new Account(directory,new LocalGateway(url)))
     catch (ArgumentException) { }
     await signup.SignIn("contributor",password,true,forwarded.Link,forwarded.Code);
     Check((await signup.Refresh()).Devices.Length==0,"Неверный список устройств");
+    Check(await signup.SendPresence(CancellationToken.None),"Версия приложения не отправлена");
+    var readers=await signup.Overview(CancellationToken.None);
+    Check(readers.Servers.Length==0 && readers.VisibleMembers.Single().Login=="@contributor" &&
+        readers.VisibleMembers.Single().VersionLabel=="v"+Updates.Current.ToString(3),"Вход без сервера не виден");
+    Check(new GatewayOverview([],[]).VisibleMembers.Length==0,"Обзор старого шлюза");
+    Check((readers with {OnlineMembers=[new("bad",["<bad>"])]}).VisibleMembers.Length==0,"Некорректная версия в списке");
 }
 using (var replay=new Account(args[1],new LocalGateway(url)))
 {
@@ -155,6 +161,8 @@ try
     overview.Validate();
     Check(overview.Servers.Length==2 && overview.Servers.All(s=>s.Owner=="contributor") &&
         overview.ModelCount==2 && overview.Free==2,"Обзор двух серверов");
+    Check(overview.Servers.All(s=>s.ConnectorVersion==Updates.Current.ToString(3)) &&
+        overview.VisibleMembers.Count(m=>m.Name=="contributor")==1,"Версия двух подключений одного участника");
     var listed=overview.Servers.Single(s=>s.Id==first.DeviceId);
     Check(listed.Description=="Сервер 0" && listed.Models.Single().Description=="Ревью 0","Описание потеряно");
     await OpenCodeTests.Run(args[1],url,account,args[5..]);

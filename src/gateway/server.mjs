@@ -5,7 +5,7 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 import { credentials, digest, retireScopedKeys } from './access.mjs';
-import { accounts } from './accounts.mjs';
+import { accounts,connectorVersion } from './accounts.mjs';
 import { release } from './downloads.mjs';
 import { security } from './security.mjs';
 import { detectCapabilities } from './capabilities.mjs';
@@ -122,6 +122,10 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     w.waiting = null;
   }
 
+  function overview() {
+    return {...pool.overview(members.deviceOwners()),onlineMembers:members.onlineMembers(workers)};
+  }
+
   function poll(hash, info, res) {
     const id = hash.slice(0,12);
     const desc = validateInfo(info);
@@ -134,6 +138,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     if (w.waiting) send(w.waiting, 200, { retry: true });
     w.waiting = null;
     // A reconnect may downgrade the connector between reservation and dispatch.
+    w.connectorVersion=connectorVersion(info.connectorVersion);
     w.chatParts=info.chatParts===1;
     if (w.job && !w.job.sent && w.job.extended && !w.chatParts) {
       send(w.job.client,503,{error:{message:'connector_update_required'}});
@@ -250,8 +255,12 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
         return send(res,registering ? 201 : 200,session);
       }
       const user=members.current(token);
+      if (route==='/account/presence') {
+        members.presence(token,body.connectorVersion);
+        return send(res,200,{ok:true});
+      }
       if (route==='/account/overview') {
-        const view=pool.overview(members.deviceOwners());
+        const view=overview();
         if (body.openCodeOwners===true) {
           view.openCodeOwners=true;
           for (const server of view.servers) server.openCodeRoute=members.openCodeRoute(server.id);
@@ -308,7 +317,7 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
         await readJson(req,2048);
         if (!keys.allowed('device',token)) fail(401,'unauthorized');
         if (panel.settings(id).trust!=='trusted') fail(403,'not_trusted');
-        return send(res,200,pool.overview(members.deviceOwners()));
+        return send(res,200,overview());
       }
       if (post && (route === '/worker/control' || route === '/worker/poll')) {
         const info = await readJson(req,route === '/worker/poll' ? 80 * 1024 : 2048);

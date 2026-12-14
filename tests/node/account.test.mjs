@@ -339,3 +339,69 @@ test('Блокировка, удаление и повторная регист�
   assert.equal(await capacity(second),401);
   assert.equal(await capacity(next),200);
 });
+
+test('Онлайн без сервера, несколько версий, выход и защита данных сеанса',async t=>{
+  const {post,invite,admin,get}=await fixture(t);
+  const credentials={name:'reader',password:secret()};
+  const first=(await post('/account/register',{...await invite(),...credentials})).token;
+  const second=(await post('/account/login',credentials)).token;
+  const third=(await post('/account/login',credentials)).token;
+  const viewer=(await post('/account/register',{...await invite(),name:'viewer',password:secret()})).token;
+  const read=async()=> (await post('/account/overview',{},viewer)).onlineMembers;
+  const pulse=(token,connectorVersion)=>post('/account/presence',{connectorVersion,name:'fake',ip:'ignored'},token);
+  assert.deepEqual(await read(),[]);
+  assert.equal((await pulse('','1.13.0')).status,401);
+  for (const bad of [null,12,{},['1.0.0'],'v1.13.0','1.2','1.2.3\n','1.2.3.4','<a>','123456.1.2'])
+    assert.equal((await pulse(first,bad)).status,400);
+  assert.equal((await pulse(first,'1.9.0')).status,200);
+  assert.equal((await pulse(second,'1.13.0')).status,200);
+  assert.equal((await pulse(third,'1.13.0')).status,200);
+  const expected=[{name:'reader',versions:['1.13.0','1.9.0']}];
+  assert.deepEqual(await read(),expected);
+  assert.deepEqual((await (await get('/admin/state',admin)).json()).onlineMembers,expected);
+  await post('/account/logout',{},third);
+  assert.deepEqual(await read(),expected);
+  await pulse(first,'1.13.0');
+  assert.deepEqual(await read(),[{name:'reader',versions:['1.13.0']}]);
+  await post('/account/logout',{},second);
+  await post('/account/logout',{},first);
+  assert.deepEqual(await read(),[]);
+  assert.equal((await pulse(first,'1.13.0')).status,401);
+});
+
+test('Присутствие истекает без сигнала и не восстанавливается из сохранённого входа',async t=>{
+  const {post,invite,dir,keys}=await fixture(t);
+  const {token}=await post('/account/register',{...await invite(),name:'reader',password:secret(),remember:true});
+  const reopen=()=>accounts({dir,keys,fail:(_,code)=>{throw Error(code)}});
+  const members=reopen(), now=Date.now();
+  members.presence(token,'1.13.1',now);
+  assert.deepEqual(members.onlineMembers(new Map(),now+74999),[{name:'reader',versions:['1.13.1']}]);
+  assert.deepEqual(members.onlineMembers(new Map(),now+75000),[]);
+  assert.deepEqual(reopen().onlineMembers(new Map()),[]);
+});
+
+test('Версия рабочего процесса меняется при откате и не попадает в API генерации',async t=>{
+  const {post,invite,admin,get}=await fixture(t);
+  const {token}=await post('/account/register',{...await invite(),name:'source',password:secret()});
+  const device=secret(),{id}=await post('/account/connect',{device},token);
+  const poll=connectorVersion=>post('/worker/poll',{model:'test',engine:'Basalt',context:8192,connectorVersion},device);
+  const read=()=>post('/worker/overview',{},device);
+  await poll('1.13.0');
+  await post('/admin/change',{action:'settings',id:'device-'+id,trust:'trusted'},admin);
+  const snapshot=await read();
+  assert.equal(snapshot.servers[0].connectorVersion,'1.13.0');
+  assert.deepEqual(snapshot.onlineMembers,[{name:'source',versions:['1.13.0']}]);
+  const {key}=await post('/account/harness-key',{},token);
+  const response=await get('/v1/capacity',key);
+  assert.equal(response.status,200);
+  assert.doesNotMatch(await response.text(),/connectorVersion|onlineMembers|1\.13\.0/);
+  await poll('1.12.1');
+  assert.equal((await read()).servers[0].connectorVersion,'1.12.1');
+  await poll(undefined);
+  assert.equal((await read()).servers[0].connectorVersion,undefined);
+  assert.deepEqual((await read()).onlineMembers,[{name:'source',versions:[]}]);
+  await poll({version:'1.2.0'});
+  assert.equal((await read()).servers[0].connectorVersion,undefined);
+  await post('/worker/leave',{},device);
+  assert.deepEqual((await read()).onlineMembers,[]);
+});

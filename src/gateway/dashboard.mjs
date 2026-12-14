@@ -59,7 +59,7 @@ export function dashboard({dir,keys,workers,pool,send,fail,retire,members}) {
     const w = workers.get(id);
     return { id, alias:s.alias,trust:s.trust, paused:s.paused, localPaused:s.localPaused, noQueue:s.noQueue,
       limit:s.limit, online:!!w, accepting:!!w && accepts(w), busy:!!w && !available(w),
-      inFlight:!!w?.job, lastSeen:w?.seen || s.lastSeen || null, info:w?.info || s.lastInfo || null,
+      connectorVersion:w?.connectorVersion, inFlight:!!w?.job, lastSeen:w?.seen || s.lastSeen || null, info:w?.info || s.lastInfo || null,
       phantom:w ? queueLimit(w) : 0 };
   }
   function apply(id, patch) {
@@ -95,7 +95,8 @@ export function dashboard({dir,keys,workers,pool,send,fail,retire,members}) {
     const rows = keys.records();
     const devices = rows.filter(r=>r.id.startsWith('device-')).map(r=>describe(r.id.slice(7)));
     const invites = rows.filter(r=>r.id.startsWith('invite-') && r.until>Date.now());
-    return {devices, invites, accounts:members.list(),models:pool.snapshot().models, time:Date.now()};
+    return {devices, invites, accounts:members.list(),models:pool.snapshot().models,
+      onlineMembers:members.onlineMembers(workers),time:Date.now()};
   }
   function revokeDevice(id) {
     update({action:'revoke',id:'device-'+id});

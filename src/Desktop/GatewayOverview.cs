@@ -41,10 +41,21 @@ internal sealed record PoolRequest(string Model,int ElapsedSeconds)
     public string Duration => TimeSpan.FromSeconds(ElapsedSeconds).ToString(ElapsedSeconds>=3600 ? @"h\:mm\:ss" : @"mm\:ss");
 }
 
+internal sealed record OnlineMember(string Name,string[] Versions)
+{
+    internal static bool ValidVersion(string? value) => value is {Length:>=5 and <=17} &&
+        System.Text.RegularExpressions.Regex.IsMatch(value,@"\A[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}\z");
+    public string Login => "@"+Name;
+    public string VersionLabel => Versions.Length==0 ? "версия неизвестна" : "v"+string.Join(" · v",Versions);
+}
+
 internal sealed record PoolServer(string Id,string? Owner,string Engine,string Description,
     PoolModel[] Models,bool Available,int QueueLimit,PoolRequest? Active)
 {
     public string? OpenCodeRoute { get; init; }
+    public string? ConnectorVersion { get; init; }
+    public string ConnectorLabel => OnlineMember.ValidVersion(ConnectorVersion)
+        ? "Коннектор v"+ConnectorVersion : "Версия неизвестна";
     internal bool IsLocal { get; init; }
     public string OwnerLabel => (Owner==null ? "Без аккаунта" : "@"+Owner)+(IsLocal ? "  ·  этот ПК" : "");
     public string ServerLabel => (Engine=="OpenAI" ? "OpenAI API" : Engine)+"  ·  "+Id[..6];
@@ -56,6 +67,13 @@ internal sealed record PoolServer(string Id,string? Owner,string Engine,string D
 internal sealed record GatewayOverview(PoolServer[] Servers,PoolRequest[] Queue)
 {
     public bool OpenCodeOwners { get; init; }
+    public OnlineMember[]? OnlineMembers { get; init; }
+
+    // Legacy gateways cannot see clients without a server. Keep their cards usable.
+    public OnlineMember[] VisibleMembers => OnlineMembers?.Where(m=>
+        m is {Name.Length:>=3 and <=32, Versions:not null} &&
+        System.Text.RegularExpressions.Regex.IsMatch(m.Name,@"\A[a-z0-9][a-z0-9_-]+\z") &&
+        m.Versions.All(OnlineMember.ValidVersion)).ToArray() ?? [];
     // One slot per server, even if it offers several models. Queue entries have no server yet.
     public int Free => Servers.Count(s=>s.Available);
     public int ModelCount => Servers.SelectMany(s=>s.Models).Select(m=>m.Id).Distinct().Count();

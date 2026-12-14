@@ -5,6 +5,11 @@ import { join } from 'node:path';
 import { digest, isToken, secret } from './access.mjs';
 
 const derive = promisify(scrypt);
+// Version comes from the client. Never use it to authenticate or permit a feature.
+export function connectorVersion(value) {
+  return typeof value==='string' && /^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(value) ? value : undefined;
+}
+
 const username = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
 const validName = name => /^[a-z0-9][a-z0-9_-]{2,31}$/.test(name) && !['admin','administrator','system','con','aux','nul'].includes(name);
 // Each registration gets a fresh salt, including a reused login. Expose only a
@@ -155,6 +160,36 @@ export function accounts({dir,keys,fail}) {
     }
     return user;
   }
+  // Only authenticated desktop heartbeats count. Browser sessions and a saved
+  // login alone do not imply presence. Session revocation also removes the pulse.
+  function presence(token,value,now=Date.now()) {
+    const version=connectorVersion(value);
+    if (!version) fail(400,'invalid_connector_version');
+    const session=sessions.get(digest(token));
+    if (!session || session.until<=now) fail(401,'login_required');
+    session.presence={version,until:now+75000};
+  }
+  function onlineMembers(workers,now=Date.now()) {
+    const versions=new Map();
+    function add(name,version) {
+      if (!name) return;
+      if (!versions.has(name)) versions.set(name,new Set());
+      if (version) versions.get(name).add(version);
+    }
+    for (const session of sessions.values()) {
+      if (session.until>now && session.presence?.until>now)
+        add(session.name,session.presence.version);
+    }
+    // A linked worker may run without an open desktop session. Old workers
+    // still identify their owner but cannot tell us their connector version.
+    const owners=deviceOwners();
+    for (const w of workers.values()) {
+      if (w.settings.trust==='trusted' && keys.deviceActive(w.hash)) add(owners.get(w.id),w.connectorVersion);
+    }
+    return [...versions].sort(([a],[b])=>a.localeCompare(b,'en')).map(([name,items])=>({
+      name,versions:[...items].sort((a,b)=>b.localeCompare(a,'en',{numeric:true}))
+    }));
+  }
   function desktopSessionsFor(user,token) {
     const currentHash=digest(token);
     return (user.desktopSessions ?? []).filter(s=>s.until>Date.now()).map(({hash,created,until})=>
@@ -254,6 +289,6 @@ export function accounts({dir,keys,fail}) {
     profiles.delete(name);
     return {ok:true};
   }
-  return {signIn,current,pair,enroll,attach,openCodeRoute,list,suspend,remove,logout,endSession,desktopSessionsFor,
+  return {signIn,current,presence,onlineMembers,pair,enroll,attach,openCodeRoute,list,suspend,remove,logout,endSession,desktopSessionsFor,
     allowsHarness,harnessKey,revokeHarnessKey,deviceOwners};
 }

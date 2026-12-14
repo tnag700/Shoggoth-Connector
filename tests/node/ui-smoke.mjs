@@ -26,7 +26,7 @@ try {
     keys.grant('device',gpu);
     writeFileSync(join(data,'policy-'+digest(gpu).slice(0,12)+'.json'),JSON.stringify({trust:'trusted'}));
     await fetch(base+'/worker/poll',{method:'POST',headers:{authorization:'Bearer '+gpu},body:JSON.stringify({
-      model:'qwen4-35b-a3b-nvfp4',context:500000,engine:'OpenAI',description:'Сервер <AMD>',
+      model:'qwen4-35b-a3b-nvfp4',context:500000,engine:'OpenAI',description:'Сервер <AMD>',connectorVersion:'1.13.4',
       models:[{id:'qwen4-35b-a3b-nvfp4',context:500000},{id:'model/test',context:8192}],
       queue:{limit:2,reason:'basalt'}
     })});
@@ -75,7 +75,13 @@ try {
     await page.getByText('Закрыть',{exact:true}).click();
     const registration={link:file.url.split('#join=')[1],code:file.code,name:loginName,password:secret()};
     const register=()=>fetch(base+'/account/register',{method:'POST',body:JSON.stringify(registration)});
-    assert.equal((await register()).status,201);
+    assert.match(await page.locator('#devices').textContent(),/Коннектор v1.13.4/);
+    const signup=await register();
+    assert.equal(signup.status,201);
+    const session=await signup.json();
+    const seen=await fetch(base+'/account/presence',{method:'POST',
+      headers:{authorization:'Bearer '+session.token},body:JSON.stringify({connectorVersion:'1.13.2'})});
+    assert.equal(seen.status,200);
     assert.equal((await register()).status,403);
     await page.click('#invite');
     await page.waitForSelector('#downloadInvite');
@@ -83,6 +89,8 @@ try {
     await page.locator('#invites button').click();
     await page.locator('dialog .danger').click();
     await page.waitForSelector('#invites .empty');
+    await page.locator('#online-members .tag').filter({hasText:'@'+loginName}).waitFor();
+    assert.match(await page.locator('#online-members').textContent(),/v1.13.2/);
     await page.locator('#devices .icon').click();
     assert.deepEqual(await page.locator('#trust option').evaluateAll(options=>options.map(o=>o.value)),['blocked','trusted']);
     await page.fill('#alias','Рендер <GPU>');

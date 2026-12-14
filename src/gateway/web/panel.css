@@ -126,3 +126,6 @@ summary{cursor:pointer}
   .stats{gap:5px}.stats article{padding:11px 8px;min-width:0}.stats article>div{min-width:0}
   .filters button{padding-inline:7px}.item .icon{font-size:0;gap:0}
 }
+.presence[hidden]{display:none}
+#online-members{display:flex;flex-wrap:wrap;gap:8px;padding:12px 18px 16px}
+#online-members .tag{white-space:normal;overflow-wrap:anywhere;max-width:100%}
