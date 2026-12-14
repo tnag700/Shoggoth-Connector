@@ -183,3 +183,34 @@ test('Точный счётчик потока, сброс, приоритет �
   w.job=null;
   assert.equal(stats.snapshot(w,now)?.live,undefined);
 });
+
+test('Параллельные вызовы требуют двух полных функций с разными ID в одном ответе',()=>{
+  const features=requestedFeatures({tools:[{type:'function',function:{name:'hello'}}]});
+  const call=(id,args='{}')=>({id,type:'function',function:{name:'hello',arguments:args}});
+  for (const [other,parallel] of [[call('b'),true],[call('a'),undefined],[call('b','{'),undefined]]) {
+    const observer=observeGeneration({features});
+    observer.push(Buffer.from(JSON.stringify({choices:[{message:{tool_calls:[call('a'),other]},finish_reason:'tool_calls'}]})));
+    const sample=observer.finish();
+    assert.equal(sample.tools,true);
+    assert.equal(sample.parallelToolCalls,parallel);
+  }
+  const observer=observeGeneration({features,stream:true,sentAt:0},()=>5);
+  for (const choice of [
+    {delta:{tool_calls:[{index:1,...call('b','{')},{index:0,...call('a','{')}]}},
+    {delta:{tool_calls:[0,1].map(index=>({index,function:{arguments:'}'}}))}},
+    {finish_reason:'tool_calls'}
+  ]) observer.push(Buffer.from('data: '+JSON.stringify({choices:[choice]})+'\n'));
+  assert.equal(observer.finish().parallelToolCalls,true);
+});
+
+test('Отдельное поле рассуждения учитывается только в успешном ответе, сам текст не сохраняется',()=>{
+  for (const [reasoning_content,finish_reason,expected] of [
+    ['PRIVATE','stop',true],['  ','stop',undefined],[123,'stop',undefined],['PRIVATE','length',undefined]
+  ]) {
+    const observer=observeGeneration({});
+    observer.push(Buffer.from(JSON.stringify({choices:[{message:{reasoning_content,content:'PRIVATE'},finish_reason}]})));
+    const sample=observer.finish();
+    assert.equal(sample.reasoning,expected);
+    assert.ok(!JSON.stringify(sample).includes('PRIVATE'));
+  }
+});

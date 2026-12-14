@@ -447,11 +447,11 @@ test('Готовый сервер без NVIDIA. Выбор нескольких
     const {servers}=await (await call('/v1/servers')).json();
     assert.equal(servers[0].protocol,'openai');
     assert.equal(servers[0].details.models[1].max_model_len,16384);
-    assert.deepEqual(capacity.models.map(m=>m.capabilities),[{vision:false},{vision:true,tools:true}]);
+    assert.deepEqual(capacity.models.map(m=>m.capabilities),[{vision:false},{vision:true,tools:true,confidence:{vision:'declared',tools:'declared'}}]);
     assert.deepEqual(servers[0].capabilitiesByModel['org/b'],capacity.models[1].capabilities);
     assert.equal(servers[0].imageTransport,true);
     const scopedModels=await (await call('/'+capacity.models[1].path+'/models')).json();
-    assert.deepEqual(scopedModels.data.map(m=>m.capabilities),[{vision:true,tools:true}]);
+    assert.deepEqual(scopedModels.data.map(m=>m.capabilities),[{vision:true,tools:true,confidence:{vision:'declared',tools:'declared'}}]);
     assert.equal((await call('/v1/servers',gpu)).status,401);
     assert.ok(!JSON.stringify(servers).includes('private'));
     assert.equal((await (await call('/admin/state',admin)).json()).devices[0].info.description,local.description);
@@ -644,7 +644,7 @@ test('Пассивное подтверждение доходит до ката
   assert.deepEqual(await caps(),{qwen4:{},other:{}});
   await complete(null);
   await call('/worker/poll',gpu,{...poll,details:undefined});
-  const rich={vision:true,tools:true};
+  const rich={vision:true,tools:true,confidence:{vision:'confirmed',tools:'confirmed'}};
   const expected={qwen4:rich,other:{}};
   assert.deepEqual(await caps(),expected);
   assert.deepEqual((await (await call('/admin/state',admin)).json()).devices[0].capabilitiesByModel,expected);

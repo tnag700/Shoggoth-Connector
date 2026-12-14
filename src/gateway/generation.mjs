@@ -17,40 +17,52 @@ export function requestedFeatures(request) {
   return {image,names};
 }
 
-// Track only the first call, including fragmented SSE arguments. A rejected or truncated
-// call is not a successful example. The buffer belongs to this response only.
+// Two complete calls in one assistant turn can confirm parallel calls. Keep bounded
+// fragments for just the first two indices and discard them with this response.
 function toolEvidence(names) {
-  let name='', args='', invalid=false, finished=false;
+  const calls=[];
+  let invalid=false,finished=false;
   function read(choice) {
     if (!names?.size || invalid || !choice) return;
-    const calls=(choice.delta ?? choice.message)?.tool_calls;
-    if (calls!==undefined && calls!==null && !Array.isArray(calls)) { invalid=true; return; }
-    for (const call of calls ?? []) {
-      if (call?.index!=null && call.index!==0) {
-        if (Number.isSafeInteger(call.index) && call.index>0) continue;
-        invalid=true;
-        return;
-      }
-      const fn=call?.function;
-      if (finished || (call?.type!=null && call.type!=='function') || !fn ||
+    const items=(choice.delta ?? choice.message)?.tool_calls ?? [];
+    if (!Array.isArray(items)) { invalid=true; return; }
+    for (const [position,item] of items.entries()) {
+      const index=item?.index ?? position;
+      if (!Number.isSafeInteger(index) || index<0) { invalid=true; return; }
+      if (index>1) continue;
+      const fn=item?.function;
+      if (finished || (item?.type!=null && item.type!=='function') || !fn ||
           (fn.name!=null && typeof fn.name!=='string') ||
           (fn.arguments!=null && typeof fn.arguments!=='string')) { invalid=true; return; }
-      name+=fn.name ?? '';
-      args+=fn.arguments ?? '';
-      if (name.length>128 || args.length>65536) { invalid=true; args=''; return; }
-      if (call.index==null) break;
+      const call=calls[index] ??= {name:'',args:''};
+      if (item.id!=null) {
+        if (typeof item.id!=='string' || item.id.length>256 || (call.id && call.id!==item.id)) {
+          invalid=true;
+          return;
+        }
+        call.id=item.id;
+      }
+      call.name+=fn.name ?? '';
+      call.args+=fn.arguments ?? '';
+      if (call.name.length>128 || call.args.length>65536) { invalid=true; calls.length=0; return; }
     }
     if (choice.finish_reason==='tool_calls') finished=true;
     else if (choice.finish_reason) invalid=true;
   }
-  function valid() {
-    if (!finished || invalid || !names.has(name)) return false;
+  function valid(call) {
+    if (!call || !names.has(call.name)) return false;
     try {
-      const value=JSON.parse(args);
+      const value=JSON.parse(call.args);
       return value!==null && typeof value==='object' && !Array.isArray(value);
     } catch { return false; }
   }
-  return {read,valid};
+  function evidence() {
+    if (!finished || invalid || !valid(calls[0])) return {};
+    if (valid(calls[1]) && calls[0].id && calls[1].id && calls[0].id!==calls[1].id)
+      return {tools:true,parallelToolCalls:true};
+    return {tools:true};
+  }
+  return {read,evidence};
 }
 
 export function observeGeneration(job, clock=Date.now) {
@@ -59,7 +71,7 @@ export function observeGeneration(job, clock=Date.now) {
   let output, prompt, cached, draft, accepted, decoded, decodeMs, processed, prefillMs;
 
   const calls=toolEvidence(job.features?.names);
-  let imageTokens=false, successfulEnd=false, baseline, speed;
+  let imageTokens=false, reasoning=false, successfulEnd=false, baseline, speed;
 
   // A token counter is cumulative. SSE frames can contain partial or multiple tokens.
   function progress(tokens) {
@@ -95,6 +107,9 @@ export function observeGeneration(job, clock=Date.now) {
     calls.read(choice);
     if (['stop','tool_calls'].includes(choice?.finish_reason)) successfulEnd=true;
     const delta=choice?.delta;
+    const message=delta ?? choice?.message;
+    const thought=message?.reasoning_content ?? message?.reasoning;
+    if (typeof thought==='string' && thought.trim()) reasoning=true;
     if (job.stream && firstMs===undefined &&
         (delta?.content || delta?.reasoning_content || delta?.reasoning || delta?.tool_calls?.length)) {
       firstMs=Math.max(0,clock()-job.sentAt);
@@ -157,7 +172,8 @@ export function observeGeneration(job, clock=Date.now) {
       cached, cacheBase:cached===undefined ? undefined : prompt,
       firstMs, waitMs:job.waitMs,
       ...(imageTokens && successfulEnd ? {vision:true} : {}),
-      ...(calls.valid() ? {tools:true} : {})
+      ...(reasoning && successfulEnd ? {reasoning:true} : {}),
+      ...calls.evidence()
     };
   }
   return {push,finish};

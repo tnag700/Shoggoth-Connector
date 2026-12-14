@@ -140,7 +140,7 @@ public partial class ConnectorWindow : Window
                 await Task.Delay(180);
                 Capture("update-progress");
                 DownloadDetails.Visibility=Visibility.Collapsed;
-                _stagedVersion="1.14.2";
+                _stagedVersion="1.14.3";
                 ShowReadyUpdate();
                 UpdatesCard.BringIntoView();
                 await Task.Delay(180);

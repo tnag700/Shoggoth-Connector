@@ -1,4 +1,3 @@
-// Only explicit declarations or successful responses. Absence means unknown, even for a familiar model name.
 const flags = ['vision','tools','parallelToolCalls','reasoning','structuredOutputs'];
 const efforts = ['none','minimal','low','medium','high','xhigh','max'];
 const inputs = ['text','image','audio','video','pdf'];
@@ -76,13 +75,44 @@ export function detectCapabilities(info,details,chatParts) {
   }));
 }
 
+// An API dialect or an owner's description alone says nothing about a particular model.
+// Match complete chat model IDs and common quantization suffixes only. Qwen4 can run
+// without the projector, so never infer vision just from its name.
+const chatEngines=new Set(['OpenAI','Anthropic','Ollama','Basalt','Seppia','Strata','PolyStrata',
+  'llama.cpp','vLLM','SGLang','LM Studio']);
+function infer(engine,id) {
+  if (!chatEngines.has(engine)) return {};
+  const name=id.toLowerCase().split('/').at(-1).replace(/\.gguf$/,'')
+    .replace(/[-:](?:nvfp4|fp[48]|bf16|f16|(?:gsq-rco-)?i?q[2-8](?:_[a-z0-9]+)*)$/,'');
+  if (engine==='OpenAI' && /^gpt-4o(?:-mini)?(?:-\d{4}-\d{2}-\d{2})?$/.test(name))
+    return {vision:true,tools:true};
+  if (['Anthropic','OpenAI'].includes(engine) && /^claude-(?:sonnet|haiku|opus)-4(?:-[0-9])?(?:-\d{8})?$/.test(name))
+    return {vision:true,tools:true};
+  if (/^qwen4(?:-35b-a3b|:35b)$/.test(name)) return {tools:true};
+  if (/^qwen(?:2\.5|3)-vl-\d+(?:\.\d+)?b(?:-a\d+b)?-instruct$/.test(name)) return {vision:true,tools:true};
+  if (/^qwen(?:2\.5|3)(?:-coder)?-\d+(?:\.\d+)?b(?:-a\d+b)?-instruct$/.test(name)) return {tools:true};
+  if (/^qwen3:\d+(?:\.\d+)?b$/.test(name)) return {tools:true};
+  return {};
+}
+
+const confidenceOrder=['inferred','declared','confirmed'];
+function mark(report,name,level) {
+  report[name]=true;
+  report.confidence ??= {};
+  report.confidence[name]=level;
+}
+
 // A pool route may move between workers. A single positive report is not a pool guarantee.
 export function commonCapabilities(rows) {
   const result={};
   if (!rows.length) return result;
   for (const key of flags) {
     if (rows.some(row=>row[key]===false)) result[key]=false;
-    else if (rows.every(row=>row[key]===true)) result[key]=true;
+    else if (rows.every(row=>row[key]===true)) {
+      result[key]=true;
+      const weakest=Math.min(...rows.map(row=>confidenceOrder.indexOf(row.confidence?.[key])));
+      if (weakest>=0) mark(result,key,confidenceOrder[weakest]);
+    }
   }
   const levels=efforts.filter(level=>rows.every(row=>row.reasoningEfforts?.includes(level)));
   if (levels.length) result.reasoningEfforts=levels;
@@ -91,21 +121,34 @@ export function commonCapabilities(rows) {
   return result;
 }
 
-// Inferences live only for this connection and model revision. Keep object identity across
-// heartbeats so an in-flight reply cannot teach a newly loaded model after a swap.
+// Bind observations to one published model and its current engine revision. Keep object
+// identity across heartbeats so a delayed result cannot validate a replacement model.
 export function refreshCapabilities(worker,info) {
   const entries=Array.isArray(worker.details?.models) ? worker.details.models : [];
   const reports=detectCapabilities(info,worker.details,worker.chatParts);
   const sessions=new Map();
-  for (const [id,flags] of reports) {
+  for (const [id,report] of reports) {
     const row=entries.find(m=>m?.id===id);
     const context=info.models?.find(m=>m.id===id)?.context ?? info.context;
+    const server=worker.details?.server;
     const key=JSON.stringify([info.protocol,info.engine,context,worker.chatParts,row?.digest,row?.revision,
-      worker.details?.server?.model_alias,flags.vision,flags.tools]);
+      server?.model_alias,server?.version,server?.build_info]);
     const old=worker.sessions?.get(id);
-    const session=old?.key===key ? old : {key,observed:{}};
+    const blocked=flags.filter(name=>report[name]===false).join(',');
+    let session=old?.key===key ? old : {key,blocked,confirmed:new Set()};
+    if (session.blocked!==blocked) {
+      // Reject in-flight evidence from before the restriction, but keep unrelated observations.
+      const confirmed=new Set([...session.confirmed].filter(name=>report[name]!==false));
+      session={key,blocked,confirmed};
+    }
     sessions.set(id,session);
-    Object.assign(flags,session.observed);
+    const guesses=infer(info.engine,id);
+    for (const name of flags) {
+      if (report[name]===false) continue;
+      if (session.confirmed.has(name)) mark(report,name,'confirmed');
+      else if (report[name]===true) mark(report,name,'declared');
+      else if (guesses[name]) mark(report,name,'inferred');
+    }
   }
   worker.sessions=sessions;
   worker.capabilities=reports;
@@ -114,11 +157,10 @@ export function refreshCapabilities(worker,info) {
 export function rememberCapabilities(worker,job,sample) {
   const session=worker.sessions.get(job.model);
   if (!session || session!==job.session || !sample) return;
-  const flags=worker.capabilities.get(job.model);
-  for (const name of ['vision','tools']) {
-    if (sample[name]===true && flags[name]===undefined) {
-      session.observed[name]=true;
-      flags[name]=true;
-    }
+  const report=worker.capabilities.get(job.model);
+  for (const name of ['vision','tools','parallelToolCalls','reasoning']) {
+    if (sample[name]!==true || report[name]===false) continue;
+    session.confirmed.add(name);
+    mark(report,name,'confirmed');
   }
 }

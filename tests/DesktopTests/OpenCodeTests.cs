@@ -91,7 +91,7 @@ internal static class OpenCodeTests
             Check(entries.GetProperty(expanded[0].Id).GetProperty("modalities").GetProperty("input")[1].GetString()=="image" &&
                 !entries.GetProperty(expanded[1].Id).TryGetProperty("modalities",out _),"зрение относится только к своему маршруту");
             Check(target.Configure(refreshed,expanded,keyPath).SequenceEqual(refreshed),"повторное обновление списка владельцев");
-            var visionModel=expanded[0] with {Capabilities=rich};
+            var visionModel=expanded[0] with {Capabilities=rich with {Confidence=new(Vision:"declared",Tools:"inferred")}};
             var active=target.Configure(refreshed,[visionModel],keyPath,refreshOnly:true);
             Check(active.SequenceEqual(target.Configure(active,[visionModel],keyPath,refreshOnly:true)),"повторная синхронизация");
             Check(target.Configure(original,[visionModel],keyPath,refreshOnly:true).SequenceEqual(original),"создан чужой провайдер");
@@ -100,6 +100,12 @@ internal static class OpenCodeTests
             var after=auto.RootElement.GetProperty(section).GetProperty("cyberkolkhoz").GetProperty("models");
             var entry=after.GetProperty(visionModel.Id);
             var features=entry.GetProperty(modern ? "capabilities" : "modalities");
+            Check((modern ? features.GetProperty("tools") : entry.GetProperty("tool_call")).GetBoolean() &&
+                !features.TryGetProperty("confidence",out _) && !entry.TryGetProperty("confidence",out _),
+                "OpenCode получает флаг инструментов без неизвестных полей");
+            var verified=visionModel with {Capabilities=rich with {Confidence=new(Vision:"declared",Tools:"confirmed")}};
+            Check(active.SequenceEqual(target.Configure(active,[verified],keyPath,refreshOnly:true)),
+                "Смена уровня не должна перезаписывать конфигурацию OpenCode");
             Check(features.GetProperty("input")[1].GetString()=="image" &&
                 entry.GetProperty("limit").GetProperty("output").GetInt32()==1024,"автоматическое зрение и лимит");
             Check(after.EnumerateObject().Count()==2 && after.TryGetProperty(expanded[1].Id,out _),"потерян офлайн-маршрут");

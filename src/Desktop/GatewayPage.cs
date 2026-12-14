@@ -129,13 +129,15 @@ public partial class ConnectorWindow
         SwitchPage(GatewayPage);
         ShowPool(new GatewayOverview([
             new("0123456789ab","north","Basalt","Для задач с длинным контекстом.",
-                [new("qwen4-35b-a3b-nvfp4",450000)],false,2,new("qwen4-35b-a3b-nvfp4",18)) {
+                [new("qwen4-35b-a3b-nvfp4",450000,Capabilities:new(true,true,true,
+                    Confidence:new("declared","confirmed","declared")))],false,2,new("qwen4-35b-a3b-nvfp4",18)) {
                     ConnectorVersion=Updates.Current.ToString(3),
                     Performance=new(72,[new("qwen4-35b-a3b-nvfp4",56,117800,55,94.2,1650,1520,312,71,68)],
                         new(105.4,1842,940,116384,450000,1560,64,78),new(86,64,225,14000,16384,31920,65536))
                 },
             new("abcdef123456","river","Ollama","",
-                [new("qwen4:35b",65536),new("inkling-2-mini",32768)],true,1,null)
+                [new("qwen4:35b",65536,Capabilities:new(false,true,Confidence:new(Tools:"inferred"))),
+                    new("inkling-2-mini",32768)],true,1,null)
         ],[new("qwen4:35b",9)]) {
             OnlineMembers=[new("north",[Updates.Current.ToString(3)]),new("river",[]),new("sunset",["1.13.0","1.12.0"])]
         });

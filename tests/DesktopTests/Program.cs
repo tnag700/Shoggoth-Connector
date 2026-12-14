@@ -149,10 +149,15 @@ try
         w.Start(server);
     }
     var example=new PoolModel("test",8192);
-    Check(example.CapabilityLabel.Contains("неизвестно"),"Отсутствие наблюдений не означает запрет");
+    Check(example.Features.All(f=>f.Label.Contains("неизвестно")),"Отсутствие наблюдений не означает запрет");
     var declared=example with {Capabilities=new ModelCapabilities(Vision:false,Tools:true)};
-    Check(declared.CapabilityLabel.Contains("Зрение · нет") && declared.CapabilityLabel.Contains("Инструменты · да"),
+    Check(declared.Features[0].Label=="Зрение · нет" && declared.Features[1].Label=="Инструменты · да",
         "Различаем доступные и отключённые функции");
+    var annotated=example with {Capabilities=new(true,true,true,Confidence:new("declared","confirmed","inferred"))};
+    Check(annotated.Features.Select(f=>f.Label).SequenceEqual(["Зрение · заявлено","Инструменты · подтверждено",
+        "Рассуждение · предполагается"]),"Источники по отдельным возможностям");
+    Check(new ModelFeature("Зрение",false,"confirmed").Level==null &&
+        new ModelFeature("Зрение",true,"unexpected").Label=="Зрение · да","Запрет и незнакомый формат");
     var devices=(await account.Refresh()).Devices;
     Check(devices.Length==2 && first.DeviceId!=second.DeviceId,"Ключи серверов совпали");
     await WaitFor(async ()=> (await account.Refresh()).Devices.All(d=>d.Online));

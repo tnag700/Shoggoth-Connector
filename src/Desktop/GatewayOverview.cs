@@ -25,8 +25,28 @@ internal sealed record EfficiencyBoard(int Hours,string Me,EfficiencyRow[] Rows,
     }
 }
 
+internal sealed record CapabilityConfidence(string? Vision=null,string? Tools=null,string? Reasoning=null,
+    string? ParallelToolCalls=null,string? StructuredOutputs=null);
+
+internal sealed record ModelFeature(string Name,bool? Enabled,string? Source)
+{
+    public string? Level => Enabled==true ? Source : null;
+    public string Label => Name+" · "+(Enabled switch {
+        false=>"нет", null=>"неизвестно",
+        true=>Level switch { "confirmed"=>"подтверждено", "declared"=>"заявлено", "inferred"=>"предполагается", _=>"да" }
+    });
+    public string Hint => Level switch {
+        "confirmed"=>"Шлюз подтвердил поддержку по успешному ответу этой модели на этом сервере.",
+        "declared"=>"Движок сообщил о поддержке. Шлюз пока не получил подтверждающий ответ.",
+        "inferred"=>"Предположение по движку и семейству модели. Реальная поддержка зависит от настроек сервера.",
+        _=>Enabled switch { false=>"Движок или способ подключения исключает эту возможность.",
+            true=>"Шлюз сообщил о поддержке без указания источника.", null=>"Данных пока недостаточно. Проверочные генерации не запускаются." }
+    };
+}
+
 internal sealed record ModelCapabilities(bool? Vision=null,bool? Tools=null,bool? Reasoning=null,
-    int? MaxOutputTokens=null,string[]? ReasoningEfforts=null,bool? ParallelToolCalls=null,bool? StructuredOutputs=null);
+    int? MaxOutputTokens=null,string[]? ReasoningEfforts=null,bool? ParallelToolCalls=null,bool? StructuredOutputs=null,
+    CapabilityConfidence? Confidence=null);
 
 internal sealed record ModelStats(string Model,long Requests,long? OutputTokens=null,long CountedOutputs=0,
     double? DecodeTps=null,double? PrefillTps=null,double? TtftMs=null,double? QueueMs=null,
@@ -72,9 +92,20 @@ internal sealed record PoolModel(string Id,int Context,string? Description=null,
 {
     public ModelStats? History { get; init; }
     public string ContextLabel => Context.ToString("N0")+" ток.";
-    private static string Support(bool? value) => value switch { true=>"да",false=>"нет",null=>"неизвестно" };
-    public string CapabilityLabel => $"Зрение · {Support(Capabilities?.Vision)}     Инструменты · {Support(Capabilities?.Tools)}"
-        +(Capabilities?.Reasoning==true ? "     Рассуждение · да" : "");
+    public ModelFeature[] Features
+    {
+        get
+        {
+            var c=Capabilities;
+            var confidence=c?.Confidence;
+            var features=new System.Collections.Generic.List<ModelFeature> {
+                new("Зрение",c?.Vision,confidence?.Vision),
+                new("Инструменты",c?.Tools,confidence?.Tools)
+            };
+            if (c?.Reasoning==true) features.Add(new("Рассуждение",true,confidence?.Reasoning));
+            return features.ToArray();
+        }
+    }
 }
 
 internal sealed record PoolRequest(string Model,int ElapsedSeconds)

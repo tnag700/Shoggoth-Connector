@@ -53,6 +53,7 @@ public partial class ConnectorWindow
         Set("Muted","#536C79","#A9BDCA");
         Set("Line","#D6E0E5","#354958");
         Set("Soft","#E0F5EE","#153D38");
+        Set("DeclaredInk","#245D9A","#97C6FF");
         Set("Accent","#076958","#72DEBF");
         Set("Warn","#FFF0E0","#432E22");
         Set("WarnInk","#84451E","#FFCE9E");

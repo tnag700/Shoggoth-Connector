@@ -194,8 +194,17 @@ function performanceRows(stats) {
 }
 
 function capabilityLabel(caps) {
-  const support=value=>value===true ? 'да' : value===false ? 'нет' : 'неизвестно';
-  return caps ? 'Зрение · '+support(caps.vision)+' / Инструменты · '+support(caps.tools) : '';
+  if (!caps) return '';
+  function support(name) {
+    if (caps[name]!==true) return caps[name]===false ? 'нет' : 'неизвестно';
+    switch (caps.confidence?.[name]) {
+      case 'confirmed': return 'подтверждено';
+      case 'declared': return 'заявлено';
+      case 'inferred': return 'предполагается';
+      default: return 'да';
+    }
+  }
+  return 'Зрение · '+support('vision')+' / Инструменты · '+support('tools');
 }
 
 function deviceRow(d) {

@@ -719,8 +719,20 @@
                 </TextBlock>
                </StackPanel>
               </DockPanel>
-               <TextBlock Text="{Binding CapabilityLabel}" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,3,0,0"
-                          ToolTip="По сведениям движка и успешным ответам. «Неизвестно» означает, что данных пока недостаточно. Проверочные запросы к модели не отправляются."/>
+               <ItemsControl ItemsSource="{Binding Features}" Margin="0,3,0,0">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate><DataTemplate>
+                 <TextBlock Text="{Binding Label}" ToolTip="{Binding Hint}" Margin="0,0,16,2">
+                  <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource Hint}">
+                   <Style.Triggers>
+                    <DataTrigger Binding="{Binding Level}" Value="confirmed"><Setter Property="Foreground" Value="{DynamicResource Accent}"/></DataTrigger>
+                    <DataTrigger Binding="{Binding Level}" Value="declared"><Setter Property="Foreground" Value="{DynamicResource DeclaredInk}"/></DataTrigger>
+                    <DataTrigger Binding="{Binding Level}" Value="inferred"><Setter Property="Foreground" Value="{DynamicResource WaitingInk}"/></DataTrigger>
+                   </Style.Triggers>
+                  </Style></TextBlock.Style>
+                 </TextBlock>
+                </DataTemplate></ItemsControl.ItemTemplate>
+               </ItemsControl>
                <TextBlock Text="{Binding History.Summary,TargetNullValue='За 72 ч пока нет замеров',FallbackValue='За 72 ч пока нет замеров'}"
                           TextWrapping="Wrap" FontSize="13" Margin="0,4,0,0"
                           ToolTip="Завершённые ответы за 72 часа. Скорость по времени генерации движка. Первый токен измерен шлюзом для потоковых ответов. Прочерк означает, что замера нет.">
