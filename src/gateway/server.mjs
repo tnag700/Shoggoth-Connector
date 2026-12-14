@@ -103,7 +103,11 @@ export function gateway({ dir, ttl = 25000, hold = 6000, timeout = 600000,
     stats.sweep(now);
     history.sweep(now);
     for (const w of workers.values()) {
-      if (now - w.seen > ttl || !keys.deviceActive(w.hash)) retire(w, 'worker_offline');
+      if (!keys.deviceActive(w.hash)) retire(w, 'worker_offline');
+      else if (now - w.seen > ttl) {
+        pool.waitForReconnect(w);
+        retire(w, 'worker_offline');
+      }
       else if (w.job && now > w.job.deadline) {
         send(w.job.client, 504, { error: { message: 'generation_timeout' } });
         if (w.job.sent) w.running = true;

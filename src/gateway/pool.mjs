@@ -26,7 +26,7 @@ export function scheduler({ performance, workers, send, timeout, waitMs, maxByte
   const matches = (w,owner) => !owner || ownerOf(w.id)===owner;
   const active = (model,owner,extended) => [...workers.values()].filter(w =>
     accepts(w) && (!model || modelContext(w.info,model)) && matches(w,owner) && (!extended || w.chatParts));
-  const waiting = model => waiters.filter(job => job.model === model).length;
+  const waiting = model => waiters.filter(job => !job.resumeOn && job.model === model).length;
   const choose = pool => pool.filter(available).sort((a,b) => a.lastUsed - b.lastUsed)[0];
 
   // Reserve each waiting place once, even when one server advertises several models.
@@ -35,9 +35,10 @@ export function scheduler({ performance, workers, send, timeout, waitMs, maxByte
     const pool = active().sort((a,b) => (a.info.models?.length ?? 1) - (b.info.models?.length ?? 1));
     const remaining = new Map(pool.map(w => [w,queueLimit(w)]));
     // Reserve scarce seats first without changing FIFO dispatch order.
-    const constraints=job=>Number(!!job.owner)+Number(!!job.extended);
+    const constraints=job=>job.resumeOn ? 3 : Number(!!job.owner)+Number(!!job.extended);
     for (const job of [...waiters].sort((a,b)=>constraints(b)-constraints(a))) {
-      const host = pool.find(w => remaining.get(w) > 0 && matches(w,job.owner) && (!job.extended || w.chatParts) &&
+      const host = pool.find(w => (!job.resumeOn || job.resumeOn===w.id) && remaining.get(w) > 0 &&
+        matches(w,job.owner) && (!job.extended || w.chatParts) &&
         modelContext(w.info,job.model) >= job.context);
       if (host) remaining.set(host,remaining.get(host)-1);
     }
@@ -70,7 +71,7 @@ export function scheduler({ performance, workers, send, timeout, waitMs, maxByte
   }
   function compatible(job) {
     return active(job.model,job.owner,job.extended)
-      .filter(w=>modelContext(w.info,job.model)>=job.context);
+      .filter(w=>(!job.resumeOn || w.id===job.resumeOn) && modelContext(w.info,job.model)>=job.context);
   }
 
   // A multi-model worker can serve several queues. Count an older request once if
@@ -78,7 +79,7 @@ export function scheduler({ performance, workers, send, timeout, waitMs, maxByte
   function waitingEntries(now) {
     const entries=[];
     for (const job of waiters) {
-      if (job.client.destroyed || job.expires<=now) continue;
+      if (job.resumeOn || job.client.destroyed || job.expires<=now) continue;
       const eligible=new Set(compatible(job));
       if (eligible.size) entries.push({job,eligible});
     }
@@ -101,7 +102,9 @@ export function scheduler({ performance, workers, send, timeout, waitMs, maxByte
     for (const w of workers.values()) {
       if (w.job?.ticket===ticket) return {state:'assigned'};
     }
-    if (!waiters.some(job=>job.ticket===ticket)) return {state:'unknown'};
+    const queued=waiters.find(job=>job.ticket===ticket);
+    if (!queued) return {state:'unknown'};
+    if (queued.resumeOn) return {state:'assigned'};
     const entries=waitingEntries(Date.now());
     const index=entries.findIndex(entry=>entry.job.ticket===ticket);
     if (index<0) return {state:'unknown'};
@@ -112,11 +115,32 @@ export function scheduler({ performance, workers, send, timeout, waitMs, maxByte
     for (const job of [...waiters]) {
       if (job.client.destroyed) { take(job); continue; }
       if (now >= job.expires) { reject(job, 504, 'queue_timeout'); continue; }
+      if (job.resumeOn && !workers.has(job.resumeOn)) continue;
       const eligible=compatible(job);
       if (!eligible.length) { reject(job, 503, 'model_offline'); continue; }
       const w = choose(eligible);
       if (w) assign(w, job);
     }
+  }
+  // A reserved slot may lose its poll before dispatch. Only an unissued job
+  // can wait for that exact device. Do not extend an existing queue deadline.
+  function waitForReconnect(w) {
+    const job=w.job;
+    if (!job || job.sent || job.resumeOn || job.client.destroyed || !queueLimit(w)) return;
+    if (waiters.length>=32 || (remainingSeats().get(w)??0)<1) return;
+    const buffer=Buffer.isBuffer(job.request) ? job.request : Buffer.from(JSON.stringify(job.request));
+    if (queuedBytes+buffer.length>maxBytes) return;
+    const now=Date.now();
+    job.expires = Math.min(job.deadline,job.expires ?? now+waitMs);
+    if (job.expires<=now) return;
+    job.context=modelContext(w.info,job.model);
+    job.resumeOn=w.id;
+    job.request=buffer;
+    job.bytes=buffer.length;
+    queuedBytes+=job.bytes;
+    waiters.unshift(job);
+    job.client.once('close',()=>take(job));
+    w.job=null;
   }
   function admit(body, client, owner, extended=false, ticket) {
     advance();
@@ -200,5 +224,5 @@ export function scheduler({ performance, workers, send, timeout, waitMs, maxByte
     }));
     return {servers,queue};
   }
-  return { admit, advance, snapshot, overview, queueStatus };
+  return { admit, advance, snapshot, overview, queueStatus, waitForReconnect };
 }
