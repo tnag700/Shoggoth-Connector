@@ -12,6 +12,7 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (DesktopWatch.RunIfWatcher(args,Vault.Root)) return;
         if(args is ["--verify-release", var manifest, var zip])
         {
             try { Updates.VerifyFile(manifest,zip); }
@@ -19,6 +20,10 @@ internal static class Program
             return;
         }
         bool preview = Array.Exists(args, a => a == "--preview");
+        var recovered=args.FirstOrDefault(a=>a.StartsWith("--recovered=",StringComparison.Ordinal));
+        int attempts=0;
+        if (recovered!=null && (!int.TryParse(recovered["--recovered=".Length..],out attempts)
+            || attempts is <1 or >3 || !args.Contains("--restart"))) return;
         string? inviteFile=Array.Find(args,a=>a.EndsWith(".shoggoth",StringComparison.OrdinalIgnoreCase));
         Invitation? invitation=null;
         if (inviteFile!=null)
@@ -35,6 +40,8 @@ internal static class Program
         using var activate = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ShoggothConnectorShow" + (preview ? "Preview" : ""));
         if (!primary)
         {
+            // A manual launch during the drain owns the new session.
+            if (recovered!=null) return;
             if (invitation!=null)
             {
                 try
@@ -61,6 +68,14 @@ internal static class Program
                 single.Dispose();
                 var start=new ProcessStartInfo(next){WorkingDirectory=Path.GetDirectoryName(next)!,UseShellExecute=false};
                 if (inviteFile!=null) start.ArgumentList.Add(Path.GetFullPath(inviteFile));
+                else if (recovered!=null)
+                {
+                    start.ArgumentList.Add("--tray");
+                    start.ArgumentList.Add("--restart");
+                    start.ArgumentList.Add(recovered);
+                    foreach (var arg in args.Where(a=>a.StartsWith("--resume=",StringComparison.Ordinal)))
+                        start.ArgumentList.Add(arg);
+                }
                 else if (Array.Exists(args,a=>a=="--tray")) start.ArgumentList.Add("--tray");
                 Process.Start(start);
                 return;
@@ -83,7 +98,7 @@ internal static class Program
                 ? Array.FindAll(args,a=>a.StartsWith("--resume=",StringComparison.Ordinal))
                     .Select(a=>a["--resume=".Length..]).ToArray()
                 : null;
-            var window = new ConnectorWindow(preview, Array.Exists(args, a => a == "--tray"),invitation,resume);
+            var window = new ConnectorWindow(preview, Array.Exists(args, a => a == "--tray"),invitation,resume,attempts);
             var registration = ThreadPool.RegisterWaitForSingleObject(activate,
                 (_, _) => window.Dispatcher.InvokeAsync(window.ActivateInvitation), null, Timeout.Infinite, false);
             app.Run(window);

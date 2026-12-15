@@ -4,6 +4,10 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using ShoggothConnector;
 
+if (Environment.GetEnvironmentVariable("SHOGGOTH_TEST_DESKTOP") is string fixture &&
+    DesktopWatch.RunIfWatcher(args,Path.Combine(fixture,"ShoggothGateway","private"))) return;
+if (await DesktopWatchTests.RunFixture(args)) return;
+
 if (args is ["--compare-updates",var previousZip,var targetZip])
 {
     await UpdateDeltaTests.Compare(previousZip,targetZip);
@@ -67,7 +71,8 @@ using (var replay=new Account(args[1],new LocalGateway(url)))
 using var account=new Account(directory,new LocalGateway(url));
 Check((await account.Refresh()).Name=="contributor","Сеанс не восстановлен");
 using var first=new Worker(storage:directory);
-using var second=new Worker(Guid.NewGuid().ToString("N"),directory,new LocalGateway(url));
+var relay=new LocalGateway(url);
+using var second=new Worker(Guid.NewGuid().ToString("N"),directory,relay);
 using var http=new HttpClient { BaseAddress=url };
 Check(Worker.HarnessUrl==Worker.Gateway+"v1","Неверный URL подключения харнеса");
 async Task<HttpStatusCode> Capacity(string key)
@@ -230,7 +235,18 @@ try
     var report=second.DiagnosticEntries();
     Check(report.Any(e=>e.Reason=="process_exit") && !System.Text.Json.JsonSerializer.Serialize(report).Contains("private-canary"),
         "Unsafe report or missing exit event");
+    Check(relay.Automatic.Count==0,"Normal launch or failed process sent a report");
+    relay.RejectNext=true;
+    await WaitFor(async ()=>{ await second.Supervise(DateTimeOffset.UtcNow,"enabled"); return relay.Automatic.Count==1; });
+    Check(!relay.Automatic[0].Contains("private-canary") && relay.Automatic[0].Contains("process_exit")
+        && relay.Automatic[0].Contains("online"),"Auto report must contain only recovery details");
+    await second.Supervise(now.AddSeconds(15),"enabled");
+    Check(relay.Automatic.Count==1,"Automatic upload did not back off");
+    await second.Supervise(now.AddSeconds(35),"enabled");
+    await second.Supervise(now.AddSeconds(75),"enabled");
+    Check(relay.Automatic.Count==2 && relay.Automatic[0]==relay.Automatic[1],"Retry duplicated or changed report");
     await second.UploadDiagnostics(report);
+    Check(relay.Automatic.Count==2,"Manual upload mislabelled");
     RecoveryLog.Prune(Path.GetDirectoryName(history)!,now.AddHours(73));
     Check(!File.Exists(history) || File.ReadAllText(history).Length==0,"Old diagnostics were retained");
     // A user disconnect cancels a pending restart.
@@ -256,6 +272,21 @@ try
     }
     await second.Supervise(tick.AddMinutes(2),"enabled");
     Check(!second.IsRunning && !second.Recovering,"Crash loop exceeded retry limit");
+    Check(new Settings().AutoDiagnostics,"Automatic diagnostics default changed");
+    var crash=new DiagnosticEntry(1,"desktop_error",-1,"unknown");
+    var onlineEntry=new DiagnosticEntry(2,"online",0,"enabled");
+    Check(Worker.Incident([new(0,"stop",0,"disabled"),crash,onlineEntry],"desktop_error").SequenceEqual([crash,onlineEntry]),
+        "Earlier events included in automatic report");
+    Check(Worker.Incident([crash],"desktop_error").Length==0,"Sent before successful reconnect");
+    var profileDirectory=Path.GetDirectoryName(history)!;
+    RecoveryLog.Record(profileDirectory,DateTimeOffset.UtcNow,"desktop_error",42,"unknown");
+    second.Start(await second.Inspect(),recoveredDesktop:true);
+    await WaitFor(async ()=> (await account.Overview(CancellationToken.None)).Servers.Any(s=>s.Id==second.DeviceId));
+    await Task.Delay(350);
+    await second.Supervise(tick.AddMinutes(3),"enabled",autoDiagnostics:false);
+    await second.Supervise(tick.AddMinutes(4),"enabled");
+    Check(relay.Automatic.Count==2,"Opt-out leaked a deferred report");
+    await second.Stop();
     second.Start(await second.Inspect());
     await WaitFor(async ()=> (await account.Overview(CancellationToken.None)).Servers.Any(s=>s.Id==second.DeviceId));
     await account.Revoke(first.DeviceId!);
@@ -301,11 +332,26 @@ sealed record AdminSession(string Token);
 
 sealed class LocalGateway(Uri origin) : DelegatingHandler(new HttpClientHandler {AllowAutoRedirect=false})
 {
+    public List<string> Automatic {get;}=[];
+    public bool RejectNext {get;set;}
+    private async Task<HttpResponseMessage> Diagnostics(HttpRequestMessage request,CancellationToken ct)
+    {
+        var body=await request.Content!.ReadAsStringAsync(ct);
+        using var doc=System.Text.Json.JsonDocument.Parse(body);
+        if (doc.RootElement.TryGetProperty("automatic",out var automatic) && automatic.GetBoolean())
+        {
+            Automatic.Add(body);
+            if (RejectNext) { RejectNext=false; return new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable); }
+        }
+        return await base.SendAsync(request,ct);
+    }
+
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
     {
         var route=request.RequestUri!.AbsoluteUri;
         if(route!=Worker.Gateway+"worker/diagnostics" && route!=Worker.Gateway+"worker/leave" && !route.StartsWith(Worker.Gateway+"account/",StringComparison.Ordinal)) throw new InvalidOperationException(route);
         request.RequestUri=new Uri(origin,route[Worker.Gateway.Length..]);
+        if (route==Worker.Gateway+"worker/diagnostics") return Diagnostics(request,ct);
         return base.SendAsync(request,ct);
     }
 }

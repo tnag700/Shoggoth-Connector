@@ -19,7 +19,7 @@ internal sealed record Settings(int Port = 0, string Model = "", bool LaunchAtLo
     bool StartHidden = false, bool HideOnClose = true, bool ConnectOnLaunch = true, bool AutoUpdate = true,
     string Server = "", string[]? Models = null, string Description = "", string Theme = "system", string Protocol = "auto",
     Dictionary<string,string>? ModelDescriptions = null, bool? CheckForUpdates = null, bool OpenCodeOwners = false,
-    bool UpdateNotifications = false, bool ShareHardware = false)
+    bool UpdateNotifications = false, bool ShareHardware = false, bool AutoDiagnostics = true)
 {
     // Older versions had one switch. Keep background activity off if the user disabled it.
     internal bool ChecksEnabled => CheckForUpdates ?? AutoUpdate;
@@ -92,6 +92,7 @@ internal sealed partial class Worker : IDisposable
     public bool Registered => File.Exists(Private("device.dpapi"));
     public bool HasEngineKey => File.Exists(Private("engine-key.dpapi"));
     public event Action<string>? Log;
+    internal event Action<string,int>? ConnectionChanged;
 
     public Worker(string profile="",string? storage=null,HttpMessageHandler? handler=null)
     {
@@ -224,13 +225,14 @@ internal sealed partial class Worker : IDisposable
         return JsonSerializer.Deserialize<T>(await output,Json) ?? throw new InvalidDataException("Нет данных о сервере.");
     }
 
-    public void Start(ServerInfo server)
+    public void Start(ServerInfo server,bool recoveredDesktop=false)
     {
         if (IsRunning) return;
         if (Options.Server.Length==0 || server.NeedsServer || string.IsNullOrEmpty(server.Origin))
             throw new InvalidOperationException("Сначала выберите движок через «Настроить».");
         CancelRecovery();
         Launch();
+        if (recoveredDesktop) _recoveryCause="desktop_error";
         ActiveAddress=server.Origin;
         File.Delete(Private("confirm"));
     }
@@ -248,16 +250,29 @@ internal sealed partial class Worker : IDisposable
         catch { child.Dispose(); throw; }
         _process?.Dispose();
         _process=child;
+        Interlocked.Exchange(ref _connectionNotice,null);
         _started=DateTimeOffset.UtcNow;
         _wanted=true;
         child.BeginOutputReadLine();
         child.BeginErrorReadLine();
         RecordEvent("start");
+        ConnectionChanged?.Invoke(Profile,child.Id);
     }
 
     private void Report(object sender,DataReceivedEventArgs line)
     {
         var s=line.Data;
+        // Only this child's first successful poll or recovery can trigger a report.
+        if (s!=null && s.StartsWith("@connection:",StringComparison.Ordinal))
+        {
+            if (ReferenceEquals(_process,sender) && s.StartsWith("@connection:"+_instance+":",StringComparison.Ordinal))
+            {
+                if (s.Split(':') is [_,_,var reason,var value] && reason is "online" or "engine_unavailable" or "offline"
+                    && long.TryParse(value,out var at) && at>0 && at<=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
+                    Interlocked.Exchange(ref _connectionNotice,new ConnectionNotice(reason,at));
+            }
+            return;
+        }
         if (string.IsNullOrWhiteSpace(s) || s.Length>360 || s.Contains("https://") || s.Contains("Bearer ")) return;
         Log?.Invoke(s);
     }

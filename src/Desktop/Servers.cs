@@ -31,6 +31,7 @@ public partial class ConnectorWindow
     private void AddWorker(Worker worker)
     {
         _workers.Add(worker);
+        worker.ConnectionChanged+=_desktopWatch.Track;
         worker.Log+=line=>Dispatcher.InvokeAsync(()=>Log((worker==Primary ? "" : worker.Profile[..6]+" · ")+line));
     }
 
@@ -61,7 +62,7 @@ public partial class ConnectorWindow
         }
     }
 
-    private async Task ResumeConnections(string[]? resume=null)
+    private async Task ResumeConnections(string[]? resume,bool recovered)
     {
         foreach (var worker in _workers)
         {
@@ -74,7 +75,7 @@ public partial class ConnectorWindow
                 var server=worker==_worker ? _server : await worker.Inspect();
                 if (server==null || server.NeedsServer || string.IsNullOrEmpty(server.Origin)) continue;
                 EnsureUnique(worker,server.Origin);
-                if (!_exiting) worker.Start(server);
+                if (!_exiting) worker.Start(server,recovered);
             }
             catch (Exception ex) { Log("Автоподключение пропущено. "+ex.Message); }
         }

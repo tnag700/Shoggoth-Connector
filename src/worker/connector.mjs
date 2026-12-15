@@ -118,7 +118,9 @@ async function rejectedField(response) {
 async function generate(base, key, local, job, signal) {
   // The poll only carries an offer on new gateways. While downloading, the
   // normal running loop owns the lease, including cancellation and shutdown.
+  const timings={};
   if (job.download===true) {
+    const started=performance.now();
     const transfer=AbortSignal.any([signal,AbortSignal.timeout(90000)]);
     const response=await fetch(base+'/worker/job',{
       method:'POST',redirect:'error',signal:transfer,
@@ -142,12 +144,15 @@ async function generate(base, key, local, job, signal) {
     if (body?.id!==job.id || body.request?.model!==job.model)
       throw Error('Задание не соответствует предложению шлюза');
     job=body;
+    timings['X-Job-Download-Ms']=String(Math.round(performance.now()-started));
   }
   let response;
   try {
     const enabled = local.models?.some(m => m.id === job.request?.model) ?? job.request?.model === local.model;
     if (chatError(job.request) || !enabled) throw Error('Запрос отклонён');
+    const started=performance.now();
     response = await chatResponse(local,job.request,signal);
+    timings['X-Engine-Headers-Ms']=String(Math.round(performance.now()-started));
     const kind = job.request.stream ? 'text/event-stream' : 'application/json';
     if (response.ok && !response.headers.get('content-type')?.includes(kind)) {
       await response.body?.cancel();
@@ -159,7 +164,7 @@ async function generate(base, key, local, job, signal) {
   const status = response?.status || 502;
   const result = await fetch(base + '/worker/result', {
     method: 'POST', redirect: 'error', signal, duplex: 'half',
-    headers: { ...bearer(key), 'X-Job-Id': job.id, 'X-Engine-Status': String(status),
+    headers: { ...bearer(key), ...timings, 'X-Job-Id': job.id, 'X-Engine-Status': String(status),
       ...(field ? {'X-Engine-Field':field} : {}) },
     body: status === 200 ? response.body : ''
   });
@@ -177,7 +182,8 @@ export function watchDesktopPipe(stream,detach) {
 }
 
 export async function connect({ base, key, local, signal, log = console.log, health, shareHardware = () => false,
-    draining = () => false, reason = () => 'stop', instance=randomBytes(16).toString('hex'), update = () => undefined }) {
+    draining = () => false, reason = () => 'stop', instance=randomBytes(16).toString('hex'), update = () => undefined,
+    connected = () => {} }) {
   let pollSequence=0;
   const leave=(cause,token)=>exchange(base,'/worker/leave',key,{instance,reason:cause,update:update()},token);
   let misses=0;
@@ -185,6 +191,7 @@ export async function connect({ base, key, local, signal, log = console.log, hea
   const samples=gauges(local,signal);
   let running, retry = 1000, online = false;
   let hasPolled=false;
+  let lastPoll=0, engineLostAt=0;
   try {
     // Finish a job even if it arrived from an outstanding long poll during restart.
     // Heartbeats and cancellation remain active until its result reaches the gateway.
@@ -196,7 +203,10 @@ export async function connect({ base, key, local, signal, log = console.log, hea
             await sleep(1000,undefined,{signal});
             continue;
           }
-          if (online) await leave('engine_unavailable',signal);
+          if (online) {
+            engineLostAt=Date.now();
+            await leave('engine_unavailable',signal);
+          }
           online = false;
           throw Error('Локальная модель недоступна');
         }
@@ -214,6 +224,16 @@ export async function connect({ base, key, local, signal, log = console.log, hea
             busy:local.busy, running:current?.id, queue:local.queue }, signal);
         if (publish) { lastDetails=details; refreshDetailsAt=Date.now()+30000; }
         retry = 1000;
+        // Ignore duplicate poll responses. Only confirm recovery after a real gateway reply.
+        if (!job.retry) {
+          const now=Date.now();
+          if (!lastPoll) connected('online',now);
+          else if (engineLostAt) connected('engine_unavailable',engineLostAt);
+          // A long gap is evidence of missed polls, not proof of a crash.
+          else if (now-lastPoll>25000) connected('offline',lastPoll+25000);
+          engineLostAt=0;
+          lastPoll=now;
+        }
         if (!online) log('Подключено. Доступность и очередь — Control.cmd. Выход — Ctrl+C или Stop.cmd.');
         online = true;
         hasPolled=true;
@@ -421,7 +441,13 @@ async function main() {
     });
     try {
       await connect({ base:gatewayUrl,key,local,signal:stop.signal,health:check,shareHardware,
+        connected:(reason,at)=>{
+          if(action==='desktop') console.log('@connection:'+process.env.SHOGGOTH_WORKER_INSTANCE+':'+reason+':'+at);
+        },
         instance:process.env.SHOGGOTH_WORKER_INSTANCE,draining:()=>drain,reason:()=>cause,update:()=>updateState });
+      // Only a lost desktop can authorize a tray restart. The watcher waits
+      // for process exit, after the last result, leave and PID cleanup.
+      if (action==='desktop' && cause==='desktop_lost' && !stop.signal.aborted) process.exitCode=76;
     } finally { commands?.close(); }
   } finally {
     clearInterval(watch);

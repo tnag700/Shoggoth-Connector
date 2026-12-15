@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -26,7 +27,8 @@ internal static class RecoveryLog
             catch (JsonException) { continue; }
             if (item==null || item.Time>now || item.Time<=now.AddHours(-72).AddMinutes(1)) continue;
             if (item.Reason is not ("start" or "stop" or "retry" or "retry_limit" or "restart" or "update"
-                or "desktop_error" or "start_failed" or "process_exit" or "online" or "offline" or "gateway_error")) continue;
+                or "desktop_error" or "start_failed" or "process_exit" or "online" or "offline" or "gateway_error"
+                or "engine_unavailable")) continue;
             if (item.Update is not ("enabled" or "disabled" or "checking" or "downloading" or "ready" or "installing" or "unknown")) continue;
             entries.Add(new(item.Time.ToUnixTimeMilliseconds(),item.Reason,item.Code,item.Update));
         }
@@ -37,6 +39,15 @@ internal static class RecoveryLog
 
     public static void Record(string directory,DateTimeOffset now,string reason,int code,string update) =>
         Rewrite(directory,now,new Entry(now,reason,code,update));
+
+    // The start of a missed-poll interval predates other events already on disk.
+    public static void RecordGap(string directory,long time,string reason)
+    {
+        var now=DateTimeOffset.UtcNow;
+        var from=DateTimeOffset.FromUnixTimeMilliseconds(time);
+        if (from>now.AddHours(-72).AddMinutes(1))
+            Rewrite(directory,now,new Entry(from,reason,0,"unknown"));
+    }
 
     private static void Rewrite(string directory,DateTimeOffset now,Entry? entry)
     {
@@ -78,6 +89,68 @@ internal sealed partial class Worker
     internal bool ConnectedOrRecovering => IsRunning || Recovering;
 
     private string? _lastConnection;
+    private sealed record ConnectionNotice(string Reason,long Time);
+    private ConnectionNotice? _connectionNotice;
+    private string? _recoveryCause;
+    private DiagnosticEntry[]? _pendingReport;
+    private DateTimeOffset _sendAfter;
+    private int _reportAttempts;
+
+    // Take only the current incident. The longer preview remains a manual action.
+    internal static DiagnosticEntry[] Incident(DiagnosticEntry[] entries,string cause)
+    {
+        int start=Array.FindLastIndex(entries,e=>e.Reason==cause);
+        if (start<0 || entries[^1].Reason!="online") return [];
+        return entries[start..];
+    }
+
+    private async Task ReportRecovery(DateTimeOffset now,bool enabled)
+    {
+        var notice=Interlocked.Exchange(ref _connectionNotice,null);
+        if (!enabled)
+        {
+            _pendingReport=null;
+            _recoveryCause=null;
+            return;
+        }
+        try
+        {
+            if (notice!=null)
+            {
+                var cause=_recoveryCause ?? (notice.Reason=="online" ? null : notice.Reason);
+                _recoveryCause=null;
+                if (cause!=null)
+                {
+                    if (cause is "offline" or "engine_unavailable")
+                        RecoveryLog.RecordGap(_directory,notice.Time,cause);
+                    RecordEvent("online");
+                    _lastConnection="online";
+                    _pendingReport=Incident(DiagnosticEntries(),cause);
+                    _reportAttempts=0;
+                }
+            }
+            if (_pendingReport is not {Length:>0} entries || now<_sendAfter || !Registered) return;
+            _reportAttempts++;
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            using var response=await Post("worker/diagnostics",DeviceKey,
+                new {version=Updates.Current.ToString(3),entries,automatic=true},timeout.Token);
+            _pendingReport=null;
+            _sendAfter=now.AddMinutes(1);
+            Log?.Invoke("После восстановления на шлюз отправлен краткий отчёт.");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException
+            or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+        {
+            // Never interrupt the live worker or change its own restart budget.
+            if (ex is UnauthorizedAccessException || _reportAttempts>=3 ||
+                ex is HttpRequestException {StatusCode:System.Net.HttpStatusCode.BadRequest})
+            {
+                _pendingReport=null;
+                Log?.Invoke("Не удалось передать автоотчёт. Журнал можно отправить вручную в разделе «События».");
+            }
+            _sendAfter=now.AddSeconds(_reportAttempts<=1 ? 30 : 90);
+        }
+    }
 
     internal void ObserveConnection(bool? online)
     {
@@ -102,6 +175,10 @@ internal sealed partial class Worker
 
     private void CancelRecovery()
     {
+        _pendingReport=null;
+        _recoveryCause=null;
+        Interlocked.Exchange(ref _connectionNotice,null);
+        if (_wanted) ConnectionChanged?.Invoke(Profile,0);
         _wanted=false;
         _attempts=0;
     }
@@ -123,7 +200,7 @@ internal sealed partial class Worker
 
     // Serialized with Stop and DrainForUpdate by the desktop refresh loop.
     // Only supervise the child we launched. Never replay a generation or start an engine.
-    internal async Task Supervise(DateTimeOffset now,string update)
+    internal async Task Supervise(DateTimeOffset now,string update,bool autoDiagnostics=true)
     {
         if (now>=_pruneAt)
         {
@@ -142,12 +219,18 @@ internal sealed partial class Worker
         if (!_wanted) return;
         if (_process!=null)
         {
-            if (!_process.HasExited) return;
+            if (!_process.HasExited)
+            {
+                await ReportRecovery(now,autoDiagnostics);
+                return;
+            }
             int code=_process.ExitCode;
             _process.Dispose();
             _process=null;
             if (code==0) { CancelRecovery(); return; }
             RecoveryLog.Record(_directory,now,"process_exit",code,update);
+            _pendingReport=null;
+            _recoveryCause=autoDiagnostics ? "process_exit" : null;
             Log?.Invoke($"Рабочий процесс завершился с кодом {code}.");
             // 77/78 are terminal authentication and configuration errors from connector.mjs.
             if (code is 77 or 78 || !Registered || !Confirmed) CancelRecovery();

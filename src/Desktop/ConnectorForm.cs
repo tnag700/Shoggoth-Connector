@@ -34,13 +34,16 @@ public partial class ConnectorWindow : Window
     private DateTime _nextPresence;
     private Task _presence=Task.CompletedTask;
     private readonly Drawing.Icon _icon;
+    private readonly DesktopWatch _desktopWatch;
 
     internal ProcessStartInfo? RestartAfterClose { get; private set; }
 
-    internal ConnectorWindow(bool preview,bool tray,Invitation? invitation=null,string[]? resume=null)
+    internal ConnectorWindow(bool preview,bool tray,Invitation? invitation=null,string[]? resume=null,int recoveryAttempts=0)
     {
         InitializeComponent();
         _copyFeedback.Tick+=(_,_)=>ResetCopyFeedback();
+        _desktopWatch=new DesktopWatch(recoveryAttempts,Log);
+        Closed+=(_,_)=>_desktopWatch.Dispose();
         LoadServers();
         _queuedInvite=invitation;
         ApplyTheme(_worker.Options.Theme);
@@ -94,7 +97,7 @@ public partial class ConnectorWindow : Window
                     try { await Inspect(); }
                     catch (Exception ex) { Notify(ex.Message); }
                 }
-                await ResumeConnections(resume);
+                await ResumeConnections(resume,recoveryAttempts>0);
                 await Poll();
             });
             if (preview)
@@ -237,7 +240,7 @@ public partial class ConnectorWindow : Window
                 (DownloadDetails.Visibility==Visibility.Visible ? "downloading" : "checking") :
                 Primary.Options.ChecksEnabled && Primary.Options.AutoUpdate ? "enabled" : "disabled";
             var now=DateTimeOffset.UtcNow;
-            await Task.WhenAll(_workers.Select(w=>w.Supervise(now,update)));
+            await Task.WhenAll(_workers.Select(w=>w.Supervise(now,update,Primary.Options.AutoDiagnostics)));
             await Poll();
             if (_account.HasSession && DateTime.UtcNow>=_nextAccountCheck) await RefreshAccount();
         }
@@ -521,6 +524,7 @@ public partial class ConnectorWindow : Window
         CheckForUpdates.IsChecked=Primary.Options.ChecksEnabled;
         AutoUpdate.IsChecked=Primary.Options.AutoUpdate;
         UpdateNotifications.IsChecked=Primary.Options.UpdateNotifications;
+        AutoDiagnostics.IsChecked=Primary.Options.AutoDiagnostics;
         SwitchPage(AppPage);
     }
 
@@ -530,7 +534,7 @@ public partial class ConnectorWindow : Window
             LaunchAtLogin=LoginStart.IsChecked==true, StartHidden=HiddenStart.IsChecked==true,
             HideOnClose=CloseToTray.IsChecked==true, AutoUpdate=AutoUpdate.IsChecked==true,
             CheckForUpdates=CheckForUpdates.IsChecked==true, Theme=_theme,
-            UpdateNotifications=UpdateNotifications.IsChecked==true
+            UpdateNotifications=UpdateNotifications.IsChecked==true, AutoDiagnostics=AutoDiagnostics.IsChecked==true
         },"",false);
         if (previous.ChecksEnabled!=Primary.Options.ChecksEnabled || previous.AutoUpdate!=Primary.Options.AutoUpdate)
             UpdateScheduleChanged();
@@ -690,6 +694,7 @@ public partial class ConnectorWindow : Window
             "start"=>"Запуск", "stop"=>"Остановка", "retry"=>"Новая попытка", "retry_limit"=>"Попытки исчерпаны",
             "restart"=>"Перезапуск", "update"=>"Установка", "start_failed"=>"Ошибка запуска",
             "process_exit"=>"Сбой процесса", "desktop_error"=>"Ошибка приложения",
+            "engine_unavailable"=>"Движок не прошёл три проверки",
             "online"=>"В пуле", "offline"=>"Вне пула", _=>"Нет связи со шлюзом"
         };
         string update=entry.Update switch
@@ -703,6 +708,9 @@ public partial class ConnectorWindow : Window
 
     private void PreviewDiagnostics()
     {
+        AutoDiagnosticStatus.Text=Primary.Options.AutoDiagnostics
+            ? "Автоотчёты после сбоя включены. Изменить можно в настройках приложения."
+            : "Автоотчёты выключены. Журнал можно отправить вручную.";
         UploadLog.IsEnabled=false;
         DiagnosticPreview.Clear();
         DiagnosticStatus.Text="";
@@ -759,6 +767,7 @@ public partial class ConnectorWindow : Window
     {
         if(_exiting) return;
         _exiting=true;
+        _desktopWatch.Dispose();
         _poolRequest?.Cancel();
         _timer.Stop();
         _shutdown.Cancel();

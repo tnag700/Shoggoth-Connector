@@ -130,6 +130,7 @@ public partial class ConnectorWindow
             (current.Theme!=_theme || current.LaunchAtLogin!=LoginStart.IsChecked ||
              current.StartHidden!=HiddenStart.IsChecked || current.HideOnClose!=CloseToTray.IsChecked ||
              current.UpdateNotifications!=UpdateNotifications.IsChecked ||
+             current.AutoDiagnostics!=AutoDiagnostics.IsChecked ||
              current.AutoUpdate!=AutoUpdate.IsChecked || current.ChecksEnabled!=CheckForUpdates.IsChecked);
     }
 
@@ -172,6 +173,7 @@ public partial class ConnectorWindow
             IsEnabled=false;
             _poolRequest?.Cancel();
             // The normal Quit path can kill a slow worker. An update must always wait for the full response.
+            _desktopWatch.Dispose();
             await Task.WhenAll(connected.Select(worker=>worker.DrainForUpdate(next!=null)));
             if (!IsVisible || WindowState==WindowState.Minimized || (automatic && !Primary.Options.UpdateNotifications))
                 start.ArgumentList.Add("--tray");
