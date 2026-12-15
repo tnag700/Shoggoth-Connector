@@ -62,15 +62,19 @@ test('Без загрузки файлов или URL, строгий MIME, ко
   reject({...text,file:'private'},'unsupported_parameter','.file');
 });
 
-test('Бюджет количества и декодированных байтов общий для всего диалога',()=>{
-  const many=Array(16).fill(image());
+test('Длинная история с изображениями сохраняет проверку каждого вложения',()=>{
+  const many=Array(140).fill(image());
   const full={role:'user',content:many};
-  check({...chat,messages:[full]},null);
-  check({...chat,messages:[full,{role:'user',content:[image()]}]},'too_many_images','messages[1].content[0].image_url');
+  check({...chat,messages:[full,{role:'user',content:[image()]}]},null);
+  check({...chat,messages:[full,{role:'user',content:[image('file:///bad.png')]}]},
+    'invalid_image','messages[1].content[0].image_url.url');
+});
+
+test('Суммарный размер изображений может превышать 8 МиБ',()=>{
   const bytes=Buffer.alloc(4*1024*1024);
   Buffer.from(png,'base64').copy(bytes);
   const large=image('data:image/png;base64,'+bytes.toString('base64'));
-  check({...chat,messages:[{role:'user',content:[large,large,image()]}]},'images_too_large','messages[0].content[2].image_url.url');
+  check({...chat,messages:[{role:'user',content:[large,large,image()]}]},null);
 });
 
 test('Поле движка ограничено известными путями, текст и произвольные ключи запрещены',()=>{

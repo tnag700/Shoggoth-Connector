@@ -53,14 +53,12 @@ function invalidCache(cache,path) {
 }
 
 // Only inline raster data. Buffer.from(base64) alone also accepts whitespace and invalid padding.
-function validateImage(url,budget) {
+function validateImage(url) {
   const prefix=typeof url==='string' && /^data:image\/(jpeg|png|gif|webp);base64,/.exec(url);
   if (!prefix) return 'invalid_image';
   const data=url.slice(prefix[0].length);
-  if (data.length>4*Math.ceil(budget.bytes/3)) return 'images_too_large';
   if (!data.length || data.length%4 || /[^A-Za-z0-9+/=]/.test(data)) return 'invalid_image';
   const bytes=Buffer.from(data,'base64');
-  if (bytes.length>budget.bytes) return 'images_too_large';
   if (bytes.toString('base64')!==data) return 'invalid_image';
   const header=bytes.toString('hex',0,12);
   const matches={
@@ -70,7 +68,6 @@ function validateImage(url,budget) {
     webp:header.startsWith('52494646') && header.endsWith('57454250')
   };
   if (bytes.length<=12 || !matches[prefix[1]]) return 'invalid_image';
-  budget.bytes-=bytes.length;
 }
 
 // Check both gateway admission and the connector before it contacts the local engine.
@@ -91,7 +88,6 @@ export function chatError(body,diagnostics={}) {
   if (cap!=null && (!Number.isSafeInteger(cap) || cap<1 || cap>4194304))
     return reject('invalid_tokens',body.max_completion_tokens!==undefined?'max_completion_tokens':'max_tokens');
 
-  const budget={count:0,bytes:8*1024*1024};
   for (const [i,msg] of body.messages.entries()) {
     const path='messages['+i+']';
     if (!msg || typeof msg!=='object' || Array.isArray(msg)) return reject('invalid_message',path);
@@ -135,8 +131,7 @@ export function chatError(body,diagnostics={}) {
       if (key) return reject('unsupported_parameter',key);
       if (image.detail!==undefined && !['auto','low','high'].includes(image.detail))
         return reject('invalid_image',field+'.detail');
-      if (++budget.count>16) return reject('too_many_images',field);
-      const issue=validateImage(image.url,budget);
+      const issue=validateImage(image.url);
       if (issue) return reject(issue,field+'.url');
       diagnostics.extended=true;
     }
