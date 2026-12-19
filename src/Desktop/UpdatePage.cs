@@ -14,6 +14,7 @@ public partial class ConnectorWindow
 {
     private readonly UpdateNotice _updateNotice=new(Path.Combine(Vault.Root,"updates"));
     private DateTime _nextCheck;
+    private Task<bool> _cacheCleanup=Task.FromResult(true);
     private CancellationTokenSource? _checking;
     private string? _stagedVersion;
     private DateTime _restartAfter;
@@ -219,6 +220,8 @@ public partial class ConnectorWindow
         }
         try
         {
+            // Cleanup holds the current manifest open until it has finished checking old packages.
+            await _cacheCleanup.WaitAsync(ct);
             await Updates.StageAsync(http,release,BeginTransfer,()=>
             {
                 timer.Stop();

@@ -201,6 +201,27 @@ internal static class Updates
         File.Move(Latest+".new",Latest,true);
     }
 
+    // Only the running, signed release can retire old packages. A pending update,
+    // a portable launch or a failed handover must leave the previous installation intact.
+    internal static bool CleanAfterStartup()
+    {
+        if (!File.Exists(Latest) || Environment.ProcessPath is not string running) return true;
+        try
+        {
+            using var manifest=File.OpenRead(Latest);
+            var release=JsonSerializer.Deserialize<Release>(manifest,JsonSerializerOptions.Web);
+            if (release is not {Sha256:not null,Signature:not null} || Authenticate(release).ToString()!=Current.ToString(3)) return false;
+            using var verified=OpenVerified(Path.Combine(Folder,release.Sha256+".zip"),release);
+            UpdateCache.Prune(new DirectoryInfo(Folder),release.Sha256,running);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+            or CryptographicException or JsonException or FormatException or ArgumentException or System.Security.SecurityException)
+        {
+            return false;
+        }
+    }
+
     // A verified update is used both on ordinary startup and on the restart requested by the UI.
     internal static bool CanRestartAutomatically(Settings options,bool editing,bool temporarySession,bool active) =>
         options.ChecksEnabled && options.AutoUpdate && !editing && !temporarySession && !active;

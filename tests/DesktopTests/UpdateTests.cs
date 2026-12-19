@@ -10,6 +10,7 @@ internal static class UpdateTests
     public static async Task Run(string directory)
     {
         await CheckTransfer();
+        UpdateCacheTests.Run(directory);
         var old=JsonSerializer.Deserialize<Settings>("""{"autoUpdate":false}""",JsonSerializerOptions.Web)!;
         if (old.ChecksEnabled || !new Settings().ChecksEnabled)
             throw new Exception("Изменился выбор фоновой проверки при обновлении");

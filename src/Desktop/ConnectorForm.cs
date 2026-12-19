@@ -167,7 +167,13 @@ public partial class ConnectorWindow : Window
                 _canClose=true;
                 Close();
             }
-            else if (!_exiting) _timer.Start();
+            else if (!_exiting)
+            {
+                _timer.Start();
+                _cacheCleanup=Task.Run(Updates.CleanAfterStartup);
+                if (!await _cacheCleanup)
+                    Log("Не удалось проверить кэш обновлений. Повторим при следующем запуске.");
+            }
         };
         _timer.Tick+=(_,_)=>{
             _=ProbeGateway();

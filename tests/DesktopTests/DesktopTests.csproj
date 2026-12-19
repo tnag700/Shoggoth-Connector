@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="../../src/Desktop/Account.cs;../../src/Desktop/Vault.cs;../../src/Desktop/Invitation.cs;../../src/Desktop/Worker.cs;../../src/Desktop/Recovery.cs;../../src/Desktop/GatewayOverview.cs" />
     <Compile Include="../../src/Desktop/Updates.cs;../../src/Desktop/UpdateDelta.cs" />
+    <Compile Include="../../src/Desktop/UpdateCache.cs" />
     <Compile Include="../../src/Desktop/OpenCodeConfig.cs;../../src/Desktop/DesktopWatch.cs" />
     <EmbeddedResource Include="../../packaging/signer.pem" LogicalName="release-key" />
   </ItemGroup>
