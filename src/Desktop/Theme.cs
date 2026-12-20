@@ -41,20 +41,25 @@ public partial class ConnectorWindow
         bool dark=theme=="dark" || (theme=="system" && WindowsIsDark());
         if (_dark==dark) return;
         _dark=dark;
+        ThemeShortcut.Content=dark ? "\uE706" : "\uE708";
+        Set("Blue","#4265A8","#A2BEFF");
+        Set("BlueSoft","#ECF1FF","#243454");
+        Set("Violet","#8855BF","#D4A2FF");
+        Set("VioletSoft","#F3ECFC","#382B50");
         // WPF's native controls and title bar follow this flag. The app ships with its own .NET 10 runtime.
 #pragma warning disable WPF0001
         ThemeMode=dark ? ThemeMode.Dark : ThemeMode.Light;
 #pragma warning restore WPF0001
         void Set(string key,string day,string night) => Resources[key]=Paint(dark ? night : day);
-        Set("CanvasBrush","#F3F6F8","#101820");
+        Set("CanvasBrush","#F4F6F8","#101820");
         Set("SurfaceBrush","#FFFFFF","#19242E");
         Set("Field","#F6F9FA","#101B24");
-        Set("Ink","#162C37","#E6F0F6");
-        Set("Muted","#536C79","#A9BDCA");
-        Set("Line","#D6E0E5","#354958");
-        Set("Soft","#E0F5EE","#153D38");
+        Set("Ink","#14253D","#E6F0F6");
+        Set("Muted","#576C86","#A9BDCA");
+        Set("Line","#DFE6EF","#354958");
+        Set("Soft","#E1F4F0","#153D38");
         Set("DeclaredInk","#245D9A","#97C6FF");
-        Set("Accent","#076958","#72DEBF");
+        Set("Accent","#067568","#72DEBF");
         Set("Warn","#FFF0E0","#432E22");
         Set("WarnInk","#84451E","#FFCE9E");
         Set("Waiting","#FFF0D3","#403423");

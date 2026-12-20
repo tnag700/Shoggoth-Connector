@@ -83,11 +83,9 @@ public partial class ConnectorWindow
 
     private async Task SelectServer(Worker worker,bool configure)
     {
-        _worker=worker;
+        FocusWorker(worker);
         ShowEngine("Ищем сервер…");
-        _rejected=false;
         _server=null;
-        _state=null;
         _suggestion=null;
         if (configure || worker.NeedsAddress) { ShowConnection(); return; }
         SwitchPage(Overview);
@@ -95,70 +93,55 @@ public partial class ConnectorWindow
         await Inspect();
     }
 
-    private void DrawServers()
+    private void CancelServerClick(object sender,RoutedEventArgs e)
     {
-        ServerList.Children.Clear();
-        foreach (var worker in _workers)
-        {
-            var options=worker.Options;
-            string address=KnownAddress(worker) ?? (worker==Primary ? "Основной сервер · адрес не выбран" : "Новый сервер");
-            string state=worker.Recovering ? "Восстанавливаем подключение" : worker.ConnectedOrRecovering ? "Коннектор запущен" : worker.Registered ? "Отключён" : "Нужна привязка";
-            var models=options.Models is {Length:>0} ? options.Models : worker.DetectedModels;
-            var body=new StackPanel();
-            body.Children.Add(AccountRow(address,state+(worker==_worker ? " · Выбран" : ""),"Открыть",
-                "Перейти к этому подключению и его переключателям приёма задач и очереди.",()=>SelectServer(worker,false)));
-            if (models.Length>0) body.Children.Add(Hint(string.Join(", ",models)));
-            if (!string.IsNullOrWhiteSpace(options.Description)) body.Children.Add(Hint(options.Description));
-            var buttons=new WrapPanel { Margin=new Thickness(0,12,0,0) };
-            void Add(string label,string hint,Func<Task> action)
-            {
-                var button=new Button { Content=label, ToolTip=hint, Padding=new Thickness(12,6,12,6), Margin=new Thickness(0,0,8,4) };
-                button.Click+=async (_,_)=>await Execute(action);
-                buttons.Children.Add(button);
-            }
-            Add("Настроить","Изменить параметры и описания этого подключения.",()=>SelectServer(worker,true));
-            if (worker.ConnectedOrRecovering)
-                Add("Отключить от шлюза","Автоподключение приостановится до ручного запуска. Запрос на этом сервере может прерваться. Другие подключения продолжат работу.",
-                    async ()=>{await worker.Disconnect(); if (worker==_worker) _state=null; DrawServers();});
-            else
-            {
-                if (worker.Registered && options.Server.Length>0)
-                    Add("Подключить","Предоставить выбранные модели участникам через шлюз.",
-                        async ()=>{await SelectServer(worker,false); if (!_rejected) Start();});
-                else if (!worker.Registered && worker!=Primary)
-                    Add("Удалить","Удалить настройки подключения с этого ПК. Движок и файлы моделей останутся.",async ()=>{
-                        if (MessageBox.Show(this,"Удалить локальные настройки этого сервера?","Удаление",
-                            MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes) return;
-                        worker.RemoveLocal();
-                        _workers.Remove(worker);
-                        worker.Dispose();
-                        if (_worker==worker) await SelectServer(Primary,false);
-                        else DrawServers();
-                    });
-            }
-            body.Children.Add(buttons);
-            ServerList.Children.Add(new Border { Style=(Style)FindResource("Card"),Child=body });
-        }
+        if (_executing) return;
+        Notify("");
+        if (_worker!=Primary && !_worker.Registered && _worker.Options.Server.Length==0)
+            RemoveDraft();
+        SwitchPage(ServersPage);
     }
+
+    private void RemoveDraft()
+    {
+        var removed=_worker;
+        FocusWorker(Primary);
+        _otherStates.Remove(removed);
+        _denied.Remove(removed);
+        _speeds.Remove(removed);
+        _workers.Remove(removed);
+        removed.Dispose();
+    }
+
+    private async void RemoveServerClick(object sender,RoutedEventArgs e) => await Execute(()=>{
+        if (_worker!=Primary && !_worker.Registered && !_worker.ConnectedOrRecovering &&
+            MessageBox.Show(this,"Удалить локальные настройки этого сервера?","Удаление",
+                MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes)
+        {
+            _worker.RemoveLocal();
+            RemoveDraft();
+            SwitchPage(ServersPage);
+        }
+        return Task.CompletedTask;
+    });
 
     private void ServersClick(object sender,RoutedEventArgs e)
     {
         if (_executing) return;
         SwitchPage(ServersPage);
-        DrawServers();
     }
 
     private async void FindServersClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{
         Notify("Ищем локальные серверы без ключа API…");
         var found=await Primary.Scan();
-        DrawServers();
+        SearchResults.Children.Clear();
         int added=0;
         foreach (var server in found)
         {
             var key=CanonicalAddress(server.Address);
             if (_workers.Any(w=>KnownAddress(w) is string address && CanonicalAddress(address)==key)) continue;
             added++;
-            ServerList.Children.Add(AccountRow(server.Engine,server.Address+" · "+string.Join(", ",server.Models),
+            SearchResults.Children.Add(AccountRow(server.Engine,server.Address+" · "+string.Join(", ",server.Models),
                 "Настроить","Проверить найденный адрес и выбрать модели для общего доступа.",()=>{
                     AddServer(server);
                     return Task.CompletedTask;
@@ -168,10 +151,10 @@ public partial class ConnectorWindow
             "Найдено новых серверов — "+added+". Выберите нужный в конце списка.");
     });
 
-    private void AddServerClick(object sender,RoutedEventArgs e)
-    {
-        if (!_executing) AddServer(null);
-    }
+    private async void AddServerClick(object sender,RoutedEventArgs e) => await Execute(()=>{
+        AddServer(null);
+        return Task.CompletedTask;
+    });
 
     private void AddServer(ServerSuggestion? server)
     {
@@ -183,12 +166,12 @@ public partial class ConnectorWindow
             worker=new Worker(Guid.NewGuid().ToString("N"));
             AddWorker(worker);
         }
-        _worker=worker;
+        FocusWorker(worker);
+        SearchResults.Children.Clear();
         ShowEngine("Ищем сервер…");
         _server=null;
         _suggestion=server;
-        _rejected=false;
-        _state=null;
+
         ShowConnection();
         ServerUrl.Focus();
     }

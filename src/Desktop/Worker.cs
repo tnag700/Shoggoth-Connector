@@ -97,6 +97,7 @@ internal sealed partial class Worker : IDisposable
     public void RequireConfirmation() => Save("confirm","1");
     internal volatile string? ModelStatus;
     public string? ActiveAddress { get; private set; }
+    public string DetectedEngine { get; private set; } = "";
     public string[] DetectedModels { get; private set; } = [];
     public bool Registered => File.Exists(Private("device.dpapi"));
     public bool HasEngineKey => File.Exists(Private("engine-key.dpapi"));
@@ -212,6 +213,7 @@ internal sealed partial class Worker : IDisposable
         if (!IsRunning || string.IsNullOrEmpty(ActiveAddress))
         {
             ActiveAddress=string.IsNullOrEmpty(server.Origin) ? null : server.Origin;
+            DetectedEngine=server.Engine ?? "";
             DetectedModels=server.Models ?? [];
         }
         return server;

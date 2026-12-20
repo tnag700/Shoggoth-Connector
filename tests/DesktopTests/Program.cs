@@ -175,6 +175,8 @@ try
         Check(server.Models.Single()=="model-"+i,"Профили перепутаны");
         Check(server.Engine==(i==0 ? "Basalt" : "llama.cpp"),"Неверное имя движка в обзоре");
         Check(server.Origin==address,"Неверный адрес для копирования и открытия");
+        Check(w.DetectedEngine==server.Engine && w.ActiveAddress==server.Origin &&
+            w.DetectedModels.SequenceEqual(server.Models),"Карточка сервера не соответствует проверенному профилю");
         w.Start(server);
     }
     var example=new PoolModel("test",8192);

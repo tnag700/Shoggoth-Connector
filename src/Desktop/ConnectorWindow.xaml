@@ -1,5 +1,5 @@
 <Window x:Class="ShoggothConnector.ConnectorWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
- xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Shoggoth Connector" Width="898" Height="706"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Shoggoth Connector" Width="1030" Height="764"
  MinHeight="565" MinWidth="780" WindowStartupLocation="CenterScreen" Background="{DynamicResource CanvasBrush}" FontFamily="Segoe UI"
  FontSize="14" Foreground="{DynamicResource Ink}" TextOptions.TextFormattingMode="Display" UseLayoutRounding="True"
  AllowDrop="True" PreviewDragOver="InviteDragOver" PreviewDrop="InviteDrop" KeyDown="HelpKeyDown">
@@ -41,10 +41,6 @@
    <Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{DynamicResource Muted}"/><Setter Property="BorderBrush" Value="Transparent"/>
    <Setter Property="Padding" Value="12,8"/><Setter Property="Margin" Value="0,1"/>
   </Style>
-  <Style x:Key="NavGroup" TargetType="TextBlock">
-   <Setter Property="Foreground" Value="{DynamicResource Muted}"/><Setter Property="FontSize" Value="11"/>
-   <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="13,14,0,5"/>
-  </Style>
   <Style x:Key="ConnectionBadge" TargetType="Border">
    <Setter Property="ToolTipService.ShowDuration" Value="20000"/>
    <Setter Property="Cursor" Value="Help"/>
@@ -57,8 +53,8 @@
   <Style x:Key="Toggle" TargetType="CheckBox">
    <Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
-    <Border Width="46" Height="26" x:Name="Track" Background="#A6B6BE" CornerRadius="15">
-     <Ellipse x:Name="Thumb" Height="20" Width="20" Fill="White" HorizontalAlignment="Left" Margin="3"/>
+    <Border Width="38" Height="22" x:Name="Track" Background="#A6B6BE" CornerRadius="15">
+     <Ellipse x:Name="Thumb" Height="16" Width="16" Fill="White" HorizontalAlignment="Left" Margin="3"/>
     </Border>
     <ControlTemplate.Triggers>
      <Trigger Property="IsChecked" Value="True"><Setter TargetName="Track" Property="Background" Value="#07816B"/><Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/></Trigger>
@@ -70,87 +66,188 @@
   <Style x:Key="Hint" TargetType="TextBlock"><Setter Property="FontSize" Value="13"/><Setter Property="Foreground" Value="{DynamicResource Muted}"/><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,5,0,0"/></Style>
   <Style x:Key="Label" TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="15"/></Style>
   <Style x:Key="Value" TargetType="TextBlock"><Setter Property="FontSize" Value="21"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,4,0,0"/></Style>
+
+  <Style x:Key="SubTab" TargetType="Button" BasedOn="{StaticResource Nav}">
+   <Setter Property="Padding" Value="1,8,1,11"/><Setter Property="Margin" Value="0,0,24,0"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border BorderThickness="0,0,0,2" BorderBrush="{TemplateBinding BorderBrush}" Padding="{TemplateBinding Padding}" Background="Transparent">
+     <ContentPresenter/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource Accent}"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="IconAction" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Width" Value="36"/><Setter Property="Height" Value="36"/><Setter Property="Padding" Value="0"/>
+   <Setter Property="Margin" Value="6,0,0,0"/><Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+   <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/><Setter Property="FontWeight" Value="Normal"/>
+   <Setter Property="FontSize" Value="16"/>
+  </Style>
+  <DataTemplate x:Key="ServerTemplate">
+   <Border Style="{StaticResource Card}" Padding="16,18" Margin="0,0,0,12">
+    <StackPanel>
+     <DockPanel>
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0" VerticalAlignment="Center">
+       <Button Style="{StaticResource Primary}" Content="{Binding StartText}" Tag="{Binding Target}" Click="StartCardClick" Padding="12,7" Height="36"
+               Visibility="{Binding StartVisibility}" ToolTip="{Binding StartHint}"/>
+       <Button Content="{Binding PauseText}" Tag="{Binding Target}" Click="PauseCardClick" Height="36" Padding="12,6" Visibility="{Binding PauseVisibility}"
+               ToolTip="Пауза останавливает приём новых запросов. Текущий ответ завершится."/>
+       <Button Style="{StaticResource IconAction}" Tag="{Binding Target}" Click="EditCardClick" ToolTip="Настроить сервер" AutomationProperties.Name="Настроить сервер">&#xE9E9;</Button>
+       <Button Style="{StaticResource IconAction}" Tag="{Binding Target}" Click="StopCardClick" ToolTip="Отключить от шлюза" AutomationProperties.Name="Отключить от шлюза"
+               Visibility="{Binding StopVisibility}">&#xE7E8;</Button>
+      </StackPanel>
+      <Border Width="42" Height="42" CornerRadius="12" Background="{Binding MarkBackground}" Margin="0,0,12,0">
+       <Canvas Width="26" Height="26">
+        <Path Data="M 1 7 L 13 0 25 7 13 14 Z" Fill="{Binding Mark}"/>
+        <Path Data="M 1 10 L 13 17 25 10 25 19 13 26 1 19 Z" Fill="{Binding Mark}" Opacity=".45"/>
+        <Path Data="M 1 10 L 13 17 13 26 1 19 Z" Fill="{Binding Mark}" Opacity=".5"/>
+       </Canvas>
+      </Border>
+      <Button Tag="{Binding Target}" Click="DetailsCardClick" Style="{StaticResource Nav}" Padding="0" Margin="0" HorizontalContentAlignment="Stretch"
+              AutomationProperties.Name="{Binding Title}" ToolTip="{Binding DetailsHint}">
+       <StackPanel>
+        <DockPanel HorizontalAlignment="Left">
+         <Border DockPanel.Dock="Right" CornerRadius="7" Background="{Binding Background}" Margin="8,0,0,0" Padding="7,3">
+          <TextBlock Text="{Binding Status}" Foreground="{Binding Ink}" FontSize="12" ToolTip="{Binding Hint}"/>
+         </Border>
+         <TextBlock Text="{Binding Title}" Foreground="{DynamicResource Ink}" FontSize="16" FontWeight="Bold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+        </DockPanel>
+        <TextBlock Text="{Binding Endpoint}" FontSize="12" Margin="0,3,0,0" FontWeight="Normal" TextTrimming="CharacterEllipsis"/>
+       </StackPanel>
+      </Button>
+     </DockPanel>
+     <Border Visibility="{Binding FooterVisibility}" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Line}" Margin="0,16,0,-2" Padding="0,12,0,0">
+      <StackPanel>
+       <TextBlock Text="{Binding Info}" Visibility="{Binding InfoVisibility}" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" FontSize="13"/>
+       <Grid Visibility="{Binding MetricsVisibility}">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="1.15*"/><ColumnDefinition Width="1.25*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <StackPanel>
+         <TextBlock Style="{StaticResource Hint}" Margin="0">Скорость</TextBlock>
+         <DockPanel LastChildFill="False" Margin="0,6,0,0">
+          <TextBlock Style="{StaticResource Label}" Text="{Binding Speed}"/>
+          <Polyline Points="{Binding History}" Width="60" Height="20" Stroke="{DynamicResource Accent}" Margin="10,0,0,0"/>
+         </DockPanel>
+        </StackPanel>
+        <Border Grid.Column="1" BorderThickness="1,0" BorderBrush="{DynamicResource Line}" Padding="14,0">
+         <StackPanel>
+          <TextBlock Style="{StaticResource Hint}" Margin="0">Контекст</TextBlock>
+          <TextBlock Style="{StaticResource Label}" Margin="0,5,0,0" Text="{Binding Context}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Context}"/>
+          <ProgressBar Value="{Binding Occupancy, Mode=OneWay}" Visibility="{Binding ContextVisibility}" Maximum="100" Height="4" Margin="0,4,0,0" Foreground="{DynamicResource Accent}" Background="{DynamicResource Line}"/>
+         </StackPanel>
+        </Border>
+        <StackPanel Grid.Column="2" Margin="14,0,0,0" ToolTip="Запросы на эти модели во всей очереди шлюза. Исполнитель ещё не назначен.">
+         <TextBlock Style="{StaticResource Hint}" Margin="0">Ждут модель</TextBlock>
+         <TextBlock Style="{StaticResource Label}" Margin="0,6,0,0" Text="{Binding Waiting}"/>
+        </StackPanel>
+       </Grid>
+      </StackPanel>
+     </Border>
+    </StackPanel>
+   </Border>
+  </DataTemplate>
  </Window.Resources>
  <Grid>
+ <Grid Name="Shell">
   <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
-  <Border x:Name="Sidebar" Width="202" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0" Padding="13,18,13,12">
+
+  <Border Name="Sidebar" Width="190" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0" Padding="13,24,13,16">
    <DockPanel>
-    <StackPanel DockPanel.Dock="Bottom">
-     <Button Style="{StaticResource Nav}" Click="TrayClick"
-             ToolTip="Окно скроется, подключения продолжат работать. Дважды нажмите значок коннектора возле часов, чтобы вернуться.">Свернуть в трей</Button>
-     <TextBlock x:Name="AppVersion" Margin="13,6,0,0" Foreground="{DynamicResource Muted}" FontSize="12"/>
+    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="4,0,0,29">
+     <Border Width="38" Height="38" Background="{StaticResource Green}" CornerRadius="10">
+      <Path Data="M 0 6 L 11 0 L 22 6 L 11 12 Z M 0 12 L 11 18 L 22 12" Stroke="White" StrokeThickness="2.2" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     </Border>
+
+     <StackPanel Margin="10,0,0,0"><TextBlock FontWeight="Bold" FontSize="17">Shoggoth</TextBlock><TextBlock Foreground="{DynamicResource Muted}" FontSize="12">Connector</TextBlock></StackPanel>
     </StackPanel>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-    <StackPanel>
-     <StackPanel Orientation="Horizontal" Margin="7,0,0,10">
-      <Border Width="37" Height="37" Background="{StaticResource Green}" CornerRadius="10">
-       <Path Data="M 0 6 L 11 0 L 22 6 L 11 12 Z M 0 12 L 11 18 L 22 12" Stroke="White" StrokeThickness="2.2" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-      </Border>
-      <StackPanel Margin="10,0,0,0"><TextBlock FontWeight="Bold" FontSize="17">Shoggoth</TextBlock><TextBlock Foreground="{DynamicResource Muted}" FontSize="12">Connector</TextBlock></StackPanel>
-     </StackPanel>
-     <TextBlock Style="{StaticResource NavGroup}">ДОСТУП К МОДЕЛЯМ</TextBlock>
-     <Button x:Name="GatewayNav"
-             ToolTip="Посмотрите, кто предоставляет модели, какие серверы свободны и сколько запросов ждёт."
-             Style="{StaticResource Nav}" Click="GatewayClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE753;</TextBlock><TextBlock>Шлюз</TextBlock></StackPanel></Button>
-     <Button x:Name="EfficiencyNav" Visibility="Collapsed"
-             ToolTip="Сколько токенов ответа отдали и получили участники за 72 часа."
-             Style="{StaticResource Nav}" Click="EfficiencyClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE9D2;</TextBlock><TextBlock>Рейтинг</TextBlock></StackPanel></Button>
-     <Button x:Name="HarnessNav"
-             ToolTip="Здесь можно скопировать адрес шлюза и личный ключ для QwenShoggoth."
-             Style="{StaticResource Nav}" Click="HarnessClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE71B;</TextBlock><TextBlock>Для Shoggoth</TextBlock></StackPanel></Button>
-     <Button x:Name="OpenCodeNav"
-             ToolTip="Добавить Киберколхоз и список доступных моделей в OpenCode на этом компьютере."
-             Style="{StaticResource Nav}" Click="OpenCodeClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE943;</TextBlock><TextBlock>Для OpenCode</TextBlock></StackPanel></Button>
-     <Border Height="1" Background="{DynamicResource Line}" Margin="12,10,12,0"/>
-     <TextBlock Style="{StaticResource NavGroup}">МОИ ПОДКЛЮЧЕНИЯ</TextBlock>
-     <Button x:Name="OverviewNav"
-             ToolTip="Проверьте выбранное подключение, приостановите приём задач или настройте движок."
-             Style="{StaticResource Nav}" Click="OverviewClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE80F;</TextBlock><TextBlock>Обзор</TextBlock></StackPanel></Button>
-     <Button x:Name="ServersNav"
-             ToolTip="Добавьте другой адрес или выберите подключение, которым хотите управлять."
-             Style="{StaticResource Nav}" Click="ServersClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE968;</TextBlock><TextBlock>Список</TextBlock></StackPanel></Button>
-     <Border Height="1" Background="{DynamicResource Line}" Margin="12,10,12,0"/>
-     <TextBlock Style="{StaticResource NavGroup}">ПРИЛОЖЕНИЕ</TextBlock>
-     <Button x:Name="AccountNav"
-             ToolTip="Здесь можно проверить привязанные устройства и завершить сохранённые сеансы."
-             Style="{StaticResource Nav}" Click="AccountClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE77B;</TextBlock><TextBlock>Аккаунт</TextBlock></StackPanel></Button>
-     <Button x:Name="SettingsNav"
-             ToolTip="Тема, запуск с Windows, поведение окна и обновления. Адрес движка меняется в «Обзор → Настроить»."
-             Style="{StaticResource Nav}" Click="SettingsClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE713;</TextBlock><TextBlock>Настройки</TextBlock></StackPanel></Button>
-     <Button x:Name="LogNav"
-             ToolTip="Журнал текущего запуска и отправка технических событий администратору шлюза."
-             Style="{StaticResource Nav}" Click="LogClick"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,12,0">&#xE9D2;</TextBlock><TextBlock>События</TextBlock></StackPanel></Button>
+    <Border DockPanel.Dock="Bottom" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Line}" Padding="0,12,0,0">
+     <Button Name="AccountNav" Style="{StaticResource Nav}" HorizontalContentAlignment="Stretch" Click="AccountClick" Padding="7,9" ToolTip="Аккаунт и устройства">
+      <DockPanel>
+       <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center">›</TextBlock>
+       <Border Width="34" Height="34" CornerRadius="17" Background="{DynamicResource Soft}" Margin="0,0,10,0">
+        <TextBlock Name="Avatar" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+       </Border>
+       <StackPanel><TextBlock Name="AccountName" Foreground="{DynamicResource Ink}" TextTrimming="CharacterEllipsis"/><TextBlock FontWeight="Normal" FontSize="12">Аккаунт</TextBlock></StackPanel>
+      </DockPanel>
+     </Button>
+    </Border>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+     <StackPanel>
+      <Button Name="ServersNav" Style="{StaticResource Nav}" Click="ServersClick" Height="43" Margin="0,2">
+       <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,13,0">&#xE977;</TextBlock><TextBlock>Мои серверы</TextBlock></StackPanel>
+      </Button>
+      <Button Name="GatewayNav" Style="{StaticResource Nav}" Click="GatewayClick" Height="43" Margin="0,2">
+       <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,13,0">&#xE839;</TextBlock><TextBlock>Шлюз</TextBlock></StackPanel>
+      </Button>
+      <Button Name="HarnessNav" Style="{StaticResource Nav}" Click="HarnessClick" Height="43" Margin="0,2">
+       <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,13,0">&#xE8CE;</TextBlock><TextBlock>Интеграции</TextBlock></StackPanel>
+      </Button>
+
+      <Border Height="1" Background="{DynamicResource Line}" Margin="6,15"/>
+      <Button Name="LogNav" Style="{StaticResource Nav}" Click="LogClick" Height="43" Margin="0,2">
+       <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,13,0">&#xE81C;</TextBlock><TextBlock>События</TextBlock></StackPanel>
+      </Button>
+      <Button Name="SettingsNav" Style="{StaticResource Nav}" Click="SettingsClick" Height="43" Margin="0,2">
+       <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Margin="0,3,13,0">&#xE713;</TextBlock><TextBlock>Настройки</TextBlock></StackPanel>
+      </Button>
     </StackPanel>
     </ScrollViewer>
    </DockPanel>
   </Border>
-  <DockPanel Name="Workspace" Grid.Column="1" Margin="23,16,19,14">
-   <DockPanel DockPanel.Dock="Top" Margin="0,0,5,14">
-    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-     <Border x:Name="GatewayBadge" Style="{StaticResource ConnectionBadge}">
-      <StackPanel>
-       <TextBlock FontSize="12" FontWeight="SemiBold">Шлюз</TextBlock>
-       <TextBlock Name="GatewayStatus" FontWeight="Bold" AutomationProperties.LiveSetting="Polite">●  Проверка…</TextBlock>
-      </StackPanel>
-     </Border>
-     <Border x:Name="Pill" Style="{StaticResource ConnectionBadge}" Margin="8,0,0,0">
-      <StackPanel>
-       <TextBlock FontSize="12" FontWeight="SemiBold">Публикация</TextBlock>
-       <TextBlock Name="StateText" FontWeight="Bold" AutomationProperties.LiveSetting="Polite">●  Проверка…</TextBlock>
-      </StackPanel>
-     </Border>
-     <Button Name="HelpButton" Click="HelpClick" Width="34" Height="34" Padding="0" Margin="10,0,0,0"
+
+  <DockPanel Grid.Column="1">
+   <Border DockPanel.Dock="Top" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="22,10">
+    <DockPanel>
+     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+      <Button Name="ThemeShortcut" Click="ToggleThemeClick" Style="{StaticResource IconAction}" BorderBrush="Transparent" ToolTip="Сменить тему" AutomationProperties.Name="Сменить тему"/>
+      <Button Name="HelpButton" Click="HelpClick" Width="36" Height="36" Padding="0" BorderBrush="Transparent" Margin="4,0,0,0"
              FontSize="18" Foreground="{DynamicResource Accent}" AutomationProperties.AcceleratorKey="F1"
              AutomationProperties.Name="Показать подсказку для раздела" ToolTip="Подсказка для этого раздела · F1">?</Button>
     </StackPanel>
-    <StackPanel Name="LoginBrand" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+
+     <Border Name="GatewayBadge" HorizontalAlignment="Left" VerticalAlignment="Center" Cursor="Help">
+      <StackPanel Orientation="Horizontal">
+       <Border Name="GatewayLight" Width="16" Height="16" CornerRadius="8" Margin="0,0,8,0">
+        <Ellipse Name="GatewayDot" Width="8" Height="8"/>
+       </Border>
+       <TextBlock Name="GatewayStatus" Foreground="{DynamicResource Muted}" FontSize="13" AutomationProperties.LiveSetting="Polite"/>
+      </StackPanel>
+     </Border>
+    </DockPanel>
+   </Border>
+   <DockPanel Name="Workspace" Margin="22,20,20,10">
+    <StackPanel Name="LoginBrand" DockPanel.Dock="Top" Margin="0,0,0,14" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
      <Border Width="38" Height="38" Background="{StaticResource Green}" CornerRadius="10">
       <Path Data="M 0 6 L 11 0 L 22 6 L 11 12 Z M 0 12 L 11 18 L 22 12" Stroke="White" StrokeThickness="2.2" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
      </Border>
      <TextBlock Margin="12,0,0,0" VerticalAlignment="Center" FontSize="21" FontWeight="SemiBold">Shoggoth Connector</TextBlock>
     </StackPanel>
-    <TextBlock Name="Heading" Text="Мой сервер" VerticalAlignment="Center" FontSize="23" TextWrapping="Wrap" FontWeight="SemiBold"/>
-   </DockPanel>
+
+    <DockPanel Name="PageHeading" DockPanel.Dock="Top" Margin="0,0,5,16">
+     <StackPanel DockPanel.Dock="Right" Name="AddActions" Orientation="Horizontal">
+      <Button ToolTip="Найти запущенные движки на этом ПК без ключа API" AutomationProperties.Name="Найти на этом ПК" Click="FindServersClick" Style="{StaticResource IconAction}" Margin="0,0,8,0">&#xE721;</Button>
+      <Button Style="{StaticResource Primary}" Height="39" Click="AddServerClick">＋  Добавить сервер</Button>
+     </StackPanel>
+     <Border DockPanel.Dock="Right" Name="Pill" Style="{StaticResource ConnectionBadge}" VerticalAlignment="Center">
+      <TextBlock Name="StateText" FontSize="13" FontWeight="SemiBold"/>
+     </Border>
+     <StackPanel>
+      <TextBlock Name="Heading" FontWeight="Bold" FontSize="26"/>
+      <TextBlock Name="Subtitle" Style="{StaticResource Hint}" Margin="0,3,0,0"/>
+     </StackPanel>
+    </DockPanel>
+    <Border DockPanel.Dock="Top" Name="Tabs" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Line}" Margin="0,0,5,18">
+     <StackPanel Orientation="Horizontal">
+      <Button Name="ModelsTab" Style="{StaticResource SubTab}" Click="GatewayClick">Модели</Button>
+      <Button Name="QueueTab" Style="{StaticResource SubTab}" Click="QueueTabClick">Очередь</Button>
+      <Button Name="EfficiencyNav" Style="{StaticResource SubTab}" Click="EfficiencyClick">Рейтинг</Button>
+      <Button Name="HarnessTab" Style="{StaticResource SubTab}" Click="HarnessClick">Shoggoth</Button>
+      <Button Name="OpenCodeNav" Style="{StaticResource SubTab}" Click="OpenCodeClick">OpenCode</Button>
+      <Button Name="GeneralTab" Style="{StaticResource SubTab}" Click="GeneralTabClick">Основные</Button>
+      <Button Name="UpdatesTab" Style="{StaticResource SubTab}" Click="UpdatesTabClick">Обновления</Button>
+
+     </StackPanel>
+    </Border>
    <Border DockPanel.Dock="Top" Name="HelpPanel" Visibility="Collapsed" Background="{DynamicResource Soft}"
            CornerRadius="10" Padding="15,11" Margin="0,0,5,12">
     <StackPanel>
@@ -161,9 +258,6 @@
    <Border DockPanel.Dock="Bottom" Background="{DynamicResource Warn}" CornerRadius="9" Padding="13,10" x:Name="Notice" Visibility="Collapsed">
     <TextBlock Name="Message" TextWrapping="Wrap" Foreground="{DynamicResource WarnInk}"/>
    </Border>
-      <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" Visibility="{Binding Visibility, ElementName=SettingsPage}" Orientation="Horizontal"><Button x:Name="SaveButton"
-              ToolTip="Описания можно обновлять без отключения. После смены адреса, ключа, формата или моделей нажмите «Подключиться» в «Обзоре»."
-              Style="{StaticResource Primary}" Click="SaveClick">Сохранить</Button><Button Margin="10,0,0,0" Click="OverviewClick">Отмена</Button></StackPanel>
    <WrapPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" Visibility="{Binding Visibility, ElementName=AppPage}">
     <Button x:Name="SaveAppButton" Style="{StaticResource Primary}" Click="SaveAppClick">Сохранить</Button>
     <Button Margin="10,0,0,0" Click="SettingsClick">Сбросить изменения</Button>
@@ -262,7 +356,7 @@
        <Border Style="{StaticResource Card}" Name="Welcome" Background="{DynamicResource Soft}" Visibility="Collapsed">
         <StackPanel>
          <TextBlock Name="WelcomeTitle" FontSize="19" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" TextWrapping="Wrap"/>
-         <TextBlock Margin="0,6,0,14" TextWrapping="Wrap">Для работы с моделями шлюза свой сервер не нужен. Его можно подключить позже в «Обзоре».</TextBlock>
+         <TextBlock Margin="0,6,0,14" TextWrapping="Wrap">Для работы с моделями шлюза свой сервер не нужен. Его можно подключить позже в разделе «Мои серверы».</TextBlock>
          <WrapPanel>
           <Button Click="HarnessClick" Style="{StaticResource Primary}">Подключить Shoggoth</Button>
           <Button Margin="10,0,0,0" Click="GatewayClick">Посмотреть модели</Button>
@@ -289,17 +383,14 @@
       </StackPanel>
      </StackPanel>
      <StackPanel x:Name="ServersPage" Visibility="Collapsed">
-      <DockPanel Margin="0,0,0,16">
-       <Button DockPanel.Dock="Right" Style="{StaticResource Primary}" Click="AddServerClick"
-               ToolTip="Добавьте уже запущенный движок по адресу. Для нескольких моделей одного движка достаточно одного подключения.">+ Добавить</Button>
-       <TextBlock Style="{StaticResource Hint}" Margin="0,0,15,0">Каждый адрес получает собственный слот, очередь и ключ. Управляйте подключениями независимо.</TextBlock>
-      </DockPanel>
-      <Button HorizontalAlignment="Left" Click="FindServersClick"
-              ToolTip="Ищет работающие на этом компьютере движки без ключа API. Если нужен ключ, нажмите «+ Добавить»."
-              Margin="0,0,0,14">Найти на этом ПК</Button>
-      <StackPanel x:Name="ServerList"/>
+
+      <StackPanel Name="ServerList"/>
+      <StackPanel Name="SearchResults"/>
+      <ContentControl Name="HomeTimer"/>
      </StackPanel>
      <StackPanel x:Name="Overview">
+
+      <Button Content="←  Мои серверы" Click="ServersClick" HorizontalAlignment="Left" Style="{StaticResource Nav}" Padding="0,2" Margin="0,0,0,12"/>
       <Border Style="{StaticResource Card}">
        <StackPanel>
         <Grid>
@@ -399,80 +490,27 @@
        </StackPanel>
       </Border>
      </StackPanel>
-     <StackPanel x:Name="SettingsPage" Visibility="Collapsed">
-      <Border Style="{StaticResource Card}"><StackPanel>
-       <TextBlock Style="{StaticResource Label}">Адрес движка</TextBlock>
-       <TextBlock Style="{StaticResource Hint}">Запустите движок самостоятельно. Укажите адрес API, например http://127.0.0.1:8080/v1 или 8080.</TextBlock>
-       <TextBox x:Name="ServerUrl"
-               ToolTip="Для движка на этом ПК достаточно номера порта, например 8081. Укажите адрес API движка, который хотите предоставить участникам."
-               MaxLength="512" Margin="0,8,0,0" AutomationProperties.Name="Адрес сервера" TextChanged="ServerChanged"/>
-       <DockPanel Margin="0,10,0,0">
-        <TextBlock VerticalAlignment="Center" Margin="0,0,12,0">Формат API</TextBlock>
-        <ComboBox x:Name="Protocol"
-                ToolTip="Оставьте автоопределение. Если список моделей не загружается, выберите формат API, который поддерживает ваш движок."
-                SelectionChanged="ServerChanged" SelectedIndex="0" AutomationProperties.Name="Формат API">
-         <ComboBoxItem Tag="auto">Определить автоматически</ComboBoxItem>
-         <ComboBoxItem Tag="openai">OpenAI Chat Completions</ComboBoxItem>
-         <ComboBoxItem Tag="ollama">Ollama</ComboBoxItem>
-         <ComboBoxItem Tag="anthropic">Anthropic Messages</ComboBoxItem>
-        </ComboBox>
-       </DockPanel>
-       <TextBlock Margin="0,12,0,6">Ключ API, если требуется</TextBlock>
-       <PasswordBox x:Name="EngineKey"
-               ToolTip="Если движок требует авторизацию, укажите его ключ API. Личный ключ из раздела «Для Shoggoth» сюда не подходит."
-               MaxLength="2048" PasswordChanged="ServerChanged" AutomationProperties.Name="Ключ сервера"/>
-       <CheckBox x:Name="ClearKey"
-               ToolTip="При сохранении коннектор забудет ключ этого движка. Сам ключ на стороне движка останется действующим."
-               Click="ServerChanged">Удалить сохранённый ключ</CheckBox>
-       <Button x:Name="DiscoverButton"
-               ToolTip="Запросить список моделей у движка по указанному адресу. Затем отметьте нужные модели и сохраните выбор."
-               Margin="0,10,0,0" HorizontalAlignment="Left" Click="DiscoverClick" Padding="12,7">Получить модели</Button>
-       <TextBlock Name="ModelHint" Style="{StaticResource Hint}"/>
-       <TextBlock Style="{StaticResource Hint}">Описание модели под её названием подскажет директору подходящую роль. Например, «Ревью C# и тесты, без изображений».</TextBlock>
-       <ScrollViewer MaxHeight="208" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Choices"/></ScrollViewer>
-       <TextBlock Margin="0,12,0,6">Описание сервера · для всех его моделей</TextBlock>
-       <TextBox x:Name="Description"
-               ToolTip="Общая заметка для всех выбранных моделей. Например, «По вечерам сервер занят». Текст увидят участники и директор Shoggoth."
-               MaxLength="200" AutomationProperties.Name="Описание сервера"/>
-       <TextBlock Style="{StaticResource Hint}">До 200 знаков в каждом поле. Описания видят участники и директор Shoggoth, включая внешние модели. Ник владельца виден в списке серверов. Не указывайте пароли и ключи. Платные API оплачивает владелец ключа.</TextBlock>
-       <CheckBox x:Name="ShareHardware" Margin="0,14,0,0"
-               ToolTip="По умолчанию выключено. Basalt передаёт только числовые показатели, пока сервер подключён. Изменение вступит в силу после сохранения.">Показывать нагрузку компьютера</CheckBox>
-       <TextBlock Style="{StaticResource Hint}">Для Basalt, Strata, PolyStrata и Seppia при наличии датчиков. Участники, администратор и клиенты с ключом увидят загрузку, температуру и мощность GPU, занятую видеопамять и RAM. Эти данные не сохраняются в истории.</TextBlock>
-       <CheckBox x:Name="IdleUnload" Margin="0,14,0,0"
-                 ToolTip="Только для Basalt с одной моделью и поддержкой загрузки через API.">Выгружать модель при простое</CheckBox>
-       <TextBlock Style="{StaticResource Hint}" Margin="20,3,0,0">Следующий запрос загрузит модель заново. Интервал можно изменить в «Настройках».</TextBlock>
-       <CheckBox x:Name="Automatic"
-               ToolTip="При запуске коннектор попробует восстановить подтверждённое подключение. Сам движок должен быть уже запущен."
-               Margin="0,12,0,0">Подключать при запуске</CheckBox>
-      </StackPanel></Border>
-     </StackPanel>
      <StackPanel x:Name="AppPage" Visibility="Collapsed">
+      <StackPanel Name="GeneralSettings">
       <Border Style="{StaticResource Card}"><StackPanel>
         <TextBlock Style="{StaticResource Label}">Оформление</TextBlock>
-        <StackPanel Orientation="Horizontal" Margin="0,10,0,18">
+        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
          <RadioButton x:Name="ThemeSystem"
                  ToolTip="Приложение будет менять светлую и тёмную тему вместе с Windows."
                  Checked="ThemeChanged" Tag="system" Foreground="{DynamicResource Ink}" Margin="0,0,20,0">Как в Windows</RadioButton>
          <RadioButton x:Name="ThemeLight" Checked="ThemeChanged" Tag="light" Foreground="{DynamicResource Ink}" Margin="0,0,20,0">Светлая</RadioButton>
          <RadioButton x:Name="ThemeDark" Checked="ThemeChanged" Tag="dark" Foreground="{DynamicResource Ink}">Тёмная</RadioButton>
         </StackPanel>
-        <TextBlock Style="{StaticResource Label}" Margin="0,0,0,6">Запуск и поведение</TextBlock>
-        <CheckBox x:Name="LoginStart"
-                ToolTip="Запускать коннектор при входе в вашу учётную запись Windows. Автоподключение задаётся отдельно для каждого движка.">Запускать при входе в Windows</CheckBox>
-        <CheckBox x:Name="HiddenStart"
-                ToolTip="Если есть привязанный сервер, при запуске окно скроется. Дважды нажмите значок коннектора возле часов, чтобы открыть его.">Запускать свёрнутым в трей</CheckBox>
-        <CheckBox x:Name="CloseToTray"
-                ToolTip="Крестик скроет окно, а приём запросов продолжится. Для полного выхода выберите «Отключить и выйти» в меню значка возле часов.">При закрытии окна оставлять приложение в трее</CheckBox>
-        <CheckBox x:Name="AutoDiagnostics" Margin="0,10,0,0">Отправлять отчёт после восстановления связи</CheckBox>
-        <TextBlock Style="{StaticResource Hint}" Margin="20,3,0,0">Для всех моих серверов. Администратор увидит версию, время, коды событий и состояние обновления за период сбоя. Без адресов, ключей и переписки. Хранение до 72 часов.</TextBlock>
       </StackPanel></Border>
-      <Border x:Name="IdleMinutesCard" Style="{StaticResource Card}" Padding="20,16"
+
+       <ContentControl Name="SettingsTimer">
+      <Border x:Name="IdleMinutesCard" Style="{StaticResource Card}" Padding="16,12"
               ToolTip="{Binding ToolTip, ElementName=IdleMinutesBox}">
        <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
          <StackPanel Orientation="Horizontal">
-          <TextBlock Style="{StaticResource Label}">Простой до выгрузки модели</TextBlock>
+          <TextBlock FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource Accent}" Margin="0,3,9,0">&#xE916;</TextBlock><TextBlock Style="{StaticResource Label}">Выгрузка при простое</TextBlock>
           <TextBlock FontFamily="Segoe UI Symbol" FontSize="18" Foreground="{DynamicResource Accent}" Margin="7,-2,0,0" Cursor="Help">ⓘ</TextBlock>
          </StackPanel>
          <TextBlock x:Name="IdleMinutesHint" Style="{StaticResource Hint}">От 15 до 1440 минут. Таймер общий для всех подключений с выгрузкой.</TextBlock>
@@ -481,16 +519,45 @@
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
          <TextBox x:Name="IdleMinutesBox" Width="76" FontSize="16" FontWeight="SemiBold" TextAlignment="Center"
-                  TextChanged="IdleMinutesEdited" GotFocus="IdleMinutesFocused"
+                  TextChanged="IdleMinutesEdited" GotFocus="IdleMinutesFocused" KeyDown="TimerKeyDown"
                   AutomationProperties.Name="Простой до выгрузки модели в минутах"
-                  ToolTip="Таймер отсчитывает простой с последнего запроса на любом подключении с включённой выгрузкой. После выгрузки первый запрос займёт больше времени, пока модель загрузится в память."
+                  ToolTip="От 15 до 1440 минут. Таймер отсчитывает простой с последнего запроса на любом подключении с включённой выгрузкой. После выгрузки первый запрос займёт больше времени, пока модель загрузится в память."
                   AutomationProperties.HelpText="{Binding ToolTip, RelativeSource={RelativeSource Self}}"/>
          <TextBlock Margin="8,0,0,0" VerticalAlignment="Center">мин</TextBlock>
+         <Button Name="SaveTimer" Click="SaveTimerClick" Style="{StaticResource Primary}" Margin="10,0,0,0" Padding="12,7" Visibility="Collapsed">Сохранить</Button>
         </StackPanel>
        </Grid>
       </Border>
-      <Border Style="{StaticResource Card}" Name="UpdatesCard" Padding="20,14"><StackPanel>
+
+       </ContentControl>
+       <Border Style="{StaticResource Card}" Padding="20,10"><StackPanel>
+       <DockPanel Margin="0,10">
+        <CheckBox DockPanel.Dock="Right" Name="LoginStart" Style="{StaticResource Toggle}" AutomationProperties.Name="Запускать вместе с Windows" ToolTip="Запускать коннектор при входе в вашу учётную запись Windows. Автоподключение задаётся отдельно для каждого движка."/>
+        <Label Target="{Binding ElementName=LoginStart}" Foreground="{DynamicResource Ink}" Padding="0" VerticalAlignment="Center">Запускать вместе с Windows</Label>
+       </DockPanel>
+       <DockPanel Margin="0,10">
+        <CheckBox DockPanel.Dock="Right" Name="HiddenStart" Style="{StaticResource Toggle}" AutomationProperties.Name="Запускать в трее" ToolTip="Если есть привязанный сервер, при запуске окно скроется. Дважды нажмите значок коннектора возле часов, чтобы открыть его."/>
+        <Label Target="{Binding ElementName=HiddenStart}" Foreground="{DynamicResource Ink}" Padding="0" VerticalAlignment="Center">Запускать в трее</Label>
+       </DockPanel>
+       <DockPanel Margin="0,10">
+        <CheckBox DockPanel.Dock="Right" Name="CloseToTray" Style="{StaticResource Toggle}" AutomationProperties.Name="При закрытии сворачивать в трей" ToolTip="Крестик скроет окно, а приём запросов продолжится. Для полного выхода выберите «Отключить и выйти» в меню значка возле часов."/>
+        <Label Target="{Binding ElementName=CloseToTray}" Foreground="{DynamicResource Ink}" Padding="0" VerticalAlignment="Center">При закрытии сворачивать в трей</Label>
+       </DockPanel>
+
+       </StackPanel></Border>
+       <Border Style="{StaticResource Card}" Padding="20,10,20,16"><StackPanel>
+       <DockPanel Margin="0,10">
+        <CheckBox DockPanel.Dock="Right" Name="AutoDiagnostics" Style="{StaticResource Toggle}" AutomationProperties.Name="Отчёт после восстановления"/>
+        <Label Target="{Binding ElementName=AutoDiagnostics}" Foreground="{DynamicResource Ink}" Padding="0" VerticalAlignment="Center">Отчёт после восстановления</Label>
+       </DockPanel>
+        <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,0">Для всех моих серверов. Администратор увидит версию, время, коды событий и состояние обновления за период сбоя. Без адресов, ключей и переписки. Хранение до 72 часов.</TextBlock>
+      </StackPanel></Border>
+
+      </StackPanel>
+      <Border Style="{StaticResource Card}" Name="UpdatesCard" Visibility="Collapsed" Padding="20,14"><StackPanel>
         <TextBlock Style="{StaticResource Label}">Обновления</TextBlock>
+
+        <TextBlock Name="AppVersion" Style="{StaticResource Hint}" Margin="0,4,0,10"/>
         <CheckBox x:Name="CheckForUpdates"
                 ToolTip="Проверять версию через шлюз после входа или запуска и затем раз в минуту. Проверка работает и в трее.">Проверять обновления раз в минуту</CheckBox>
         <CheckBox x:Name="UpdateNotifications" IsEnabled="{Binding IsChecked, ElementName=CheckForUpdates}" Margin="20,4,0,0"
@@ -587,7 +654,7 @@
        <Button DockPanel.Dock="Right" Name="RefreshPool"
                ToolTip="Запросить свежие данные сейчас. Пока раздел открыт, список обновляется автоматически."
                Click="RefreshPoolClick" Padding="13,7">Обновить</Button>
-       <CheckBox DockPanel.Dock="Right" x:Name="PoolDetails" VerticalAlignment="Center" Margin="0,0,18,0"
+       <CheckBox DockPanel.Dock="Right" x:Name="PoolDetails" Click="PoolDetailsClick" VerticalAlignment="Center" Margin="0,0,18,0"
                  ToolTip="Показать скорость обработки ввода, ожидание в очереди, кэш, принятие черновых токенов и объём ответов.">Подробнее</CheckBox>
        <TextBlock Name="PoolFreshness" Style="{StaticResource Hint}" Margin="0,0,12,0" VerticalAlignment="Center"/>
       </DockPanel>
@@ -597,7 +664,60 @@
         <Button Name="PoolLogin" Style="{StaticResource Primary}" HorizontalAlignment="Left" Margin="0,14,0,0" Click="PoolLoginClick">Войти в аккаунт</Button>
        </StackPanel>
       </Border>
+
       <StackPanel Name="PoolContent" Visibility="Collapsed">
+       <StackPanel Name="QueuePanel" Visibility="Collapsed">
+        <Border Name="QueueEmpty" Style="{StaticResource Card}"><TextBlock>Сейчас нет ожидающих запросов.</TextBlock></Border>
+       <Border Name="QueueCard"
+               ToolTip="Место среди запросов, которые ждут хотя бы один общий сервер. На разных серверах могут быть свои первые места. Справа показано, сколько запрос уже ждёт."
+               Style="{StaticResource Card}" Padding="18,14" Visibility="Collapsed">
+        <StackPanel>
+         <DockPanel>
+          <TextBlock DockPanel.Dock="Right" Foreground="{DynamicResource Muted}" FontSize="13">Ожидание</TextBlock>
+          <TextBlock Style="{StaticResource Label}">Очередь шлюза</TextBlock>
+         </DockPanel>
+         <ItemsControl Name="PoolQueue">
+          <ItemsControl.ItemTemplate><DataTemplate>
+           <DockPanel Margin="0,8,0,0">
+            <TextBlock DockPanel.Dock="Right" Margin="12,0,0,0" Foreground="{DynamicResource WaitingInk}" Text="{Binding Duration}"/>
+            <TextBlock Text="{Binding QueueLabel}" TextWrapping="Wrap"/>
+           </DockPanel>
+          </DataTemplate></ItemsControl.ItemTemplate>
+         </ItemsControl>
+        </StackPanel>
+       </Border>
+
+       </StackPanel>
+       <StackPanel Name="ModelsPanel">
+        <DockPanel Margin="0,0,0,12">
+         <TextBox DockPanel.Dock="Right" Name="ModelSearch" Width="214" ToolTip="Поиск по названию модели или имени участника" AutomationProperties.Name="Модель или участник" TextChanged="SearchChanged"/>
+         <TextBlock VerticalAlignment="Center" Style="{StaticResource Label}">Модель или участник</TextBlock>
+        </DockPanel>
+        <Border Style="{StaticResource Card}" Padding="15,8" Name="CompactPool">
+         <StackPanel>
+          <Grid Margin="6,7,6,13" TextElement.Foreground="{DynamicResource Muted}" TextElement.FontSize="13">
+           <Grid.ColumnDefinitions><ColumnDefinition Width="1.7*"/><ColumnDefinition Width="1.1*"/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+           <TextBlock>Модель</TextBlock><TextBlock Grid.Column="1">Владелец</TextBlock><TextBlock Grid.Column="2">Контекст</TextBlock><TextBlock Grid.Column="3">Состояние</TextBlock>
+          </Grid>
+          <ItemsControl Name="ModelRows"><ItemsControl.ItemTemplate><DataTemplate>
+           <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="6,13">
+            <Grid>
+             <Grid.ColumnDefinitions><ColumnDefinition Width="1.7*"/><ColumnDefinition Width="1.1*"/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+             <StackPanel Margin="0,0,10,0">
+              <TextBlock Text="{Binding Model.Id}" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="{DynamicResource Accent}"/>
+              <TextBlock Style="{StaticResource Hint}" Text="{Binding Server.Engine}" Margin="0,2,0,0"/>
+             </StackPanel>
+             <TextBlock Grid.Column="1" Text="{Binding Owner}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+             <TextBlock Grid.Column="2" Text="{Binding Model.ContextLabel}" FontSize="13" VerticalAlignment="Center"/>
+             <Border Grid.Column="3" Padding="7,5" CornerRadius="7" HorizontalAlignment="Left" VerticalAlignment="Center" Background="{DynamicResource Soft}">
+              <TextBlock Text="{Binding Status}" Foreground="{DynamicResource Accent}" FontSize="12" TextWrapping="Wrap"/>
+             </Border>
+            </Grid>
+           </Border>
+          </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+         </StackPanel>
+        </Border>
+        <StackPanel Name="PoolExtras" Visibility="Collapsed">
        <Border Style="{StaticResource Card}" Padding="18,13">
         <UniformGrid Columns="3">
          <StackPanel Background="Transparent"
@@ -636,26 +756,10 @@
          </ItemsControl>
         </StackPanel>
        </Border>
-       <Border Name="QueueCard"
-               ToolTip="Место среди запросов, которые ждут хотя бы один общий сервер. На разных серверах могут быть свои первые места. Справа показано, сколько запрос уже ждёт."
-               Style="{StaticResource Card}" Padding="18,14" Visibility="Collapsed">
-        <StackPanel>
-         <DockPanel>
-          <TextBlock DockPanel.Dock="Right" Foreground="{DynamicResource Muted}" FontSize="13">Ожидание</TextBlock>
-          <TextBlock Style="{StaticResource Label}">Очередь шлюза</TextBlock>
-         </DockPanel>
-         <ItemsControl Name="PoolQueue">
-          <ItemsControl.ItemTemplate><DataTemplate>
-           <DockPanel Margin="0,8,0,0">
-            <TextBlock DockPanel.Dock="Right" Margin="12,0,0,0" Foreground="{DynamicResource WaitingInk}" Text="{Binding Duration}"/>
-            <TextBlock Text="{Binding QueueLabel}" TextWrapping="Wrap"/>
-           </DockPanel>
-          </DataTemplate></ItemsControl.ItemTemplate>
-         </ItemsControl>
+
         </StackPanel>
-       </Border>
        <TextBlock Name="PoolEmpty" Style="{StaticResource Hint}" Visibility="Collapsed" Margin="0,0,0,14">Сейчас никто не делится моделями. Серверы появятся здесь автоматически.</TextBlock>
-       <ItemsControl Name="PoolServers">
+       <ItemsControl Name="PoolServers" Visibility="Collapsed">
         <ItemsControl.ItemTemplate><DataTemplate>
          <Border Style="{StaticResource Card}" Padding="18,14">
           <StackPanel>
@@ -782,6 +886,8 @@
         </DataTemplate></ItemsControl.ItemTemplate>
        </ItemsControl>
        <TextBlock Style="{StaticResource Hint}" Margin="0">Показаны серверы, принимающие запросы. Все модели одного сервера делят один слот. Время указано с момента назначения запроса или постановки в очередь.</TextBlock>
+
+       </StackPanel>
       </StackPanel>
      </StackPanel>
      <StackPanel x:Name="OpenCodePage" Visibility="Collapsed">
@@ -808,14 +914,15 @@
       <Border Style="{StaticResource Card}"><StackPanel>
        <TextBlock Style="{StaticResource Label}">Как выбрать модель</TextBlock>
        <TextBlock Style="{StaticResource Hint}">Перезапустите OpenCode. Откройте список моделей или введите /models в чате и найдите «Киберколхоз» (cyberkolkhoz).</TextBlock>
-       <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0">Если состав пула изменился, обновите список этой же кнопкой. Чтобы отозвать доступ на всех ПК, откройте «Для Shoggoth» → «Отозвать ключ».</TextBlock>
+       <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0">Если состав пула изменился, обновите список этой же кнопкой. Чтобы отозвать доступ на всех ПК, откройте «Интеграции» → «Shoggoth» → «Отозвать ключ».</TextBlock>
       </StackPanel></Border>
      </StackPanel>
      <StackPanel x:Name="HarnessPage" Visibility="Collapsed">
       <Border Style="{StaticResource Card}"><StackPanel>
-       <TextBlock Style="{StaticResource Label}">1. Откройте настройки Shoggoth</TextBlock>
+
+       <TextBlock Style="{StaticResource Label}" FontSize="18">QwenShoggoth</TextBlock>
        <TextBlock Style="{StaticResource Hint}">Серверы (LLM) → Шлюз GPU → Подключить или сменить шлюз</TextBlock>
-       <TextBlock Style="{StaticResource Label}" Margin="0,18,0,8">2. Вставьте URL шлюза</TextBlock>
+       <TextBlock Style="{StaticResource Label}" Margin="0,18,0,8">1. Адрес шлюза</TextBlock>
        <DockPanel>
         <Button DockPanel.Dock="Right" Margin="10,0,0,0" Click="CopyHarnessUrlClick"
                 ToolTip="Скопировать полный адрес шлюза с окончанием /v1. Вставьте его в поле URL шлюза в Shoggoth."
@@ -824,7 +931,7 @@
                 ToolTip="Общий адрес API для QwenShoggoth. Вставьте его в настройках шлюза вместе со своим личным ключом."
                 IsReadOnly="True" TextWrapping="Wrap" AutomationProperties.Name="URL шлюза для Shoggoth"/>
        </DockPanel>
-       <TextBlock Style="{StaticResource Label}" Margin="0,18,0,0">3. Вставьте ключ харнеса</TextBlock>
+       <TextBlock Style="{StaticResource Label}" Margin="0,18,0,0">2. Личный ключ</TextBlock>
        <TextBlock Style="{StaticResource Hint}">Вставьте ключ без слова Bearer. Ключ локального движка и код привязки устройства здесь не подходят.</TextBlock>
        <TextBlock Name="HarnessIdentity" Style="{StaticResource Hint}" Margin="0,10,0,0"/>
        <WrapPanel Margin="0,12,0,0">
@@ -839,14 +946,21 @@
        <TextBlock x:Name="HarnessFeedback" TextWrapping="Wrap" Foreground="{DynamicResource Accent}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
       </StackPanel></Border>
       <Border Style="{StaticResource Card}"><StackPanel>
-       <TextBlock Style="{StaticResource Label}">4. Нажмите «Проверить и подключить»</TextBlock>
+       <TextBlock Style="{StaticResource Label}">3. Нажмите «Проверить и подключить»</TextBlock>
        <TextBlock Style="{StaticResource Hint}">После проверки станут доступны «Через шлюз» и «Оба способа». Модели и свободные слоты появятся автоматически.</TextBlock>
        <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0">Шлюз и сервер участника, который обрабатывает запрос, получат его содержимое. Для локальных задач выберите «Напрямую».</TextBlock>
       </StackPanel></Border>
      </StackPanel>
      <StackPanel x:Name="LogPage" Visibility="Collapsed">
       <Border Style="{StaticResource Card}"><StackPanel>
+       <TextBlock Style="{StaticResource Label}">Журнал подключения</TextBlock>
+       <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,15">Последние 120 сообщений этого запуска. Остаются на этом ПК.</TextBlock>
+       <TextBox Name="Journal" FontFamily="Consolas" FontSize="13" Height="185" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="{DynamicResource Field}"/>
+      </StackPanel></Border>
+      <Border Style="{StaticResource Card}"><StackPanel>
        <TextBlock Style="{StaticResource Label}">Диагностика подключения</TextBlock>
+
+       <ComboBox Name="DiagnosticServer" AutomationProperties.Name="Сервер для отчёта" SelectionChanged="DiagnosticServerChanged" Margin="0,10,0,0"/>
        <TextBlock x:Name="DiagnosticTarget" Style="{StaticResource Hint}"/>
        <TextBlock Style="{StaticResource Hint}">Администратор получит версию приложения и до 60 событий за последние 72 часа. Без адресов, ключей и переписки. Ручной отчёт хранится отдельно от автоматического.</TextBlock>
        <TextBlock Name="AutoDiagnosticStatus" Style="{StaticResource Hint}" Margin="0,5,0,0"/>
@@ -855,23 +969,111 @@
                  IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="{DynamicResource Field}"/>
        </Expander>
        <WrapPanel>
-        <Button x:Name="UploadLog" Click="UploadLogClick" Style="{StaticResource Primary}" Content="Отправить журнал на шлюз"/>
+        <Button x:Name="UploadLog" Click="UploadLogClick" Style="{StaticResource Primary}" Content="Отправить отчёт"/>
         <Button Click="ReloadLogClick" Content="Обновить список" Margin="8,0,0,0"/>
        </WrapPanel>
        <TextBlock x:Name="DiagnosticStatus" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
       </StackPanel></Border>
-      <Border Style="{StaticResource Card}"><StackPanel>
-       <TextBlock Style="{StaticResource Label}">Журнал подключения</TextBlock>
-       <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,15">Последние события этого запуска. Содержимое диалогов не записывается.</TextBlock>
-       <TextBox Name="Journal" FontFamily="Consolas" FontSize="13" Height="360" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="{DynamicResource Field}"/>
-      </StackPanel></Border>
       <TextBlock Text="Адрес службы коннектора" Style="{StaticResource Label}"/>
       <TextBlock Name="GatewayAddress"
-              ToolTip="Служебный адрес коннектора. Для настройки QwenShoggoth скопируйте URL из раздела «Для Shoggoth»."
+              ToolTip="Служебный адрес коннектора. Для настройки QwenShoggoth скопируйте URL из раздела «Интеграции → Shoggoth»."
               Style="{StaticResource Hint}"/>
      </StackPanel>
     </Grid>
    </ScrollViewer>
   </DockPanel>
+
+  </DockPanel>
  </Grid>
+ <Grid Name="Editor" Background="#660E2030" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">
+  <Border Style="{StaticResource Card}" Width="510" VerticalAlignment="Center" Margin="16" Padding="0">
+   <DockPanel>
+    <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="22,13">
+     <DockPanel>
+      <Button DockPanel.Dock="Right" Click="CancelServerClick" Style="{StaticResource IconAction}" BorderBrush="Transparent" AutomationProperties.Name="Закрыть">&#xE711;</Button>
+      <TextBlock Name="EditorTitle" FontSize="18" FontWeight="Bold" VerticalAlignment="Center"/>
+     </DockPanel>
+    </Border>
+    <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="22,14">
+     <StackPanel>
+      <TextBlock Foreground="{DynamicResource WarnInk}" Text="{Binding Text,ElementName=Message}" Visibility="{Binding Visibility,ElementName=Notice}" Margin="0,0,0,10" TextWrapping="Wrap"/>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+       <Button Name="RemoveServer" Foreground="{DynamicResource WarnInk}" Click="RemoveServerClick" Margin="0,0,16,0">Удалить</Button>
+       <Button Margin="0,0,10,0" Click="CancelServerClick">Отмена</Button>
+       <Button Name="SaveButton" Style="{StaticResource Primary}" Click="SaveClick">Сохранить</Button>
+      </StackPanel>
+     </StackPanel>
+    </Border>
+    <ScrollViewer Name="EditorScroll" VerticalScrollBarVisibility="Auto">
+     <StackPanel x:Name="SettingsPage" Visibility="Collapsed" Margin="22,16">
+
+       <TextBlock Name="EditorSummary" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,12"/>
+       <TextBlock Name="EditorWarning" Style="{StaticResource Hint}" Foreground="{DynamicResource WarnInk}" Margin="0,0,0,12">Перед сменой адреса, ключа, моделей или выгрузки отключите сервер. Описания можно менять на ходу.</TextBlock>
+       <TextBlock Style="{StaticResource Label}">Адрес сервера</TextBlock>
+       <TextBox x:Name="ServerUrl"
+               ToolTip="Для движка на этом ПК достаточно номера порта, например 8081. Укажите адрес API движка, который хотите предоставить участникам."
+               MaxLength="512" Margin="0,8,0,0" AutomationProperties.Name="Адрес сервера" TextChanged="ServerChanged"/>
+
+       <DockPanel Margin="0,12,0,0">
+       <Button x:Name="DiscoverButton"
+               ToolTip="Запросить список моделей у движка по указанному адресу. Затем отметьте нужные модели и сохраните выбор."
+               DockPanel.Dock="Right" HorizontalAlignment="Left" Click="DiscoverClick" Padding="12,7">↻  Получить модели</Button>
+
+        <TextBlock Style="{StaticResource Label}" VerticalAlignment="Center">Модели</TextBlock>
+       </DockPanel>
+       <TextBlock Name="ModelHint" Style="{StaticResource Hint}"/>
+       <ScrollViewer MaxHeight="208" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Choices"/></ScrollViewer>
+
+       <Border Background="{DynamicResource Field}" Padding="14,4" CornerRadius="10" Margin="0,12,0,8"><StackPanel>
+       <DockPanel Margin="0,10">
+        <CheckBox DockPanel.Dock="Right" Name="IdleUnload" Style="{StaticResource Toggle}" AutomationProperties.Name="Выгружать при простое" ToolTip="Только для Basalt с одной моделью и поддержкой загрузки через API."/>
+        <Label Target="{Binding ElementName=IdleUnload}" Foreground="{DynamicResource Ink}" Padding="0" VerticalAlignment="Center">Выгружать при простое</Label>
+       </DockPanel>
+
+        <TextBlock Name="UnloadTip" Style="{StaticResource Hint}" Margin="0,0,0,10"/>
+        <Border Height="1" Background="{DynamicResource Line}"/>
+       <DockPanel Margin="0,10">
+        <CheckBox DockPanel.Dock="Right" Name="Automatic" Style="{StaticResource Toggle}" AutomationProperties.Name="Подключать при запуске" ToolTip="При запуске коннектор попробует восстановить подтверждённое подключение. Сам движок должен быть уже запущен."/>
+        <Label Target="{Binding ElementName=Automatic}" Foreground="{DynamicResource Ink}" Padding="0" VerticalAlignment="Center">Подключать при запуске</Label>
+       </DockPanel>
+
+       </StackPanel></Border>
+       <Expander Name="Advanced" Header="Дополнительные параметры" Foreground="{DynamicResource Accent}">
+        <StackPanel TextElement.Foreground="{DynamicResource Ink}">
+       <DockPanel Margin="0,10,0,0">
+        <TextBlock VerticalAlignment="Center" Margin="0,0,12,0">Формат API</TextBlock>
+        <ComboBox x:Name="Protocol"
+                ToolTip="Оставьте автоопределение. Если список моделей не загружается, выберите формат API, который поддерживает ваш движок."
+                SelectionChanged="ServerChanged" SelectedIndex="0" AutomationProperties.Name="Формат API">
+         <ComboBoxItem Tag="auto">Определить автоматически</ComboBoxItem>
+         <ComboBoxItem Tag="openai">OpenAI Chat Completions</ComboBoxItem>
+         <ComboBoxItem Tag="ollama">Ollama</ComboBoxItem>
+         <ComboBoxItem Tag="anthropic">Anthropic Messages</ComboBoxItem>
+        </ComboBox>
+       </DockPanel>
+       <TextBlock Margin="0,12,0,6">Ключ API, если требуется</TextBlock>
+       <PasswordBox x:Name="EngineKey"
+               ToolTip="Если движок требует авторизацию, укажите его ключ API. Личный ключ из раздела «Интеграции → Shoggoth» сюда не подходит."
+               MaxLength="2048" PasswordChanged="ServerChanged" AutomationProperties.Name="Ключ сервера"/>
+       <CheckBox x:Name="ClearKey"
+               ToolTip="При сохранении коннектор забудет ключ этого движка. Сам ключ на стороне движка останется действующим."
+               Click="ServerChanged">Удалить сохранённый ключ</CheckBox>
+       <TextBlock Margin="0,12,0,6">Описание сервера · для всех его моделей</TextBlock>
+       <TextBox x:Name="Description"
+               ToolTip="Общая заметка для всех выбранных моделей. Например, «По вечерам сервер занят». Текст увидят участники и директор Shoggoth."
+               MaxLength="200" AutomationProperties.Name="Описание сервера"/>
+       <TextBlock Style="{StaticResource Hint}">До 200 знаков в каждом поле. Описания видят участники и директор Shoggoth, включая внешние модели. Ник владельца виден в списке серверов. Не указывайте пароли и ключи. Платные API оплачивает владелец ключа.</TextBlock>
+       <CheckBox x:Name="ShareHardware" Margin="0,14,0,0"
+               ToolTip="По умолчанию выключено. Basalt передаёт только числовые показатели, пока сервер подключён. Изменение вступит в силу после сохранения.">Показывать нагрузку компьютера</CheckBox>
+       <TextBlock Style="{StaticResource Hint}">Для Basalt, Strata, PolyStrata и Seppia при наличии датчиков. Участники, администратор и клиенты с ключом увидят загрузку, температуру и мощность GPU, занятую видеопамять и RAM. Эти данные не сохраняются в истории.</TextBlock>
+
+        </StackPanel>
+       </Expander>
+     </StackPanel>
+
+    </ScrollViewer>
+   </DockPanel>
+  </Border>
+ </Grid>
+</Grid>
 </Window>

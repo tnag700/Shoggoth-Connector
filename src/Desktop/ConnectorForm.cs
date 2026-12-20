@@ -72,7 +72,7 @@ public partial class ConnectorWindow : Window
         HarnessUrl.Text=Worker.HarnessUrl;
         bool hasDevice=_workers.Any(w=>w.Registered);
         SwitchPage(invitation!=null || (NeedsLogin && !preview) ? AccountPage :
-            hasDevice || preview ? Overview : GatewayPage);
+            ServersPage);
         // A silent handover must not briefly take focus when WPF first creates the window.
         bool startInTray=!preview && invitation==null && (resume!=null ? tray :
             (tray || Primary.Options.StartHidden) && _workers.Any(w=>w.Registered));
@@ -99,6 +99,7 @@ public partial class ConnectorWindow : Window
                 }
                 await ResumeConnections(resume,recoveryAttempts>0);
                 await Poll();
+                await RefreshCards();
             });
             if (preview)
             {
@@ -135,7 +136,8 @@ public partial class ConnectorWindow : Window
                 ShowConnection();
                 await Task.Delay(180);
                 Capture("connection");
-                PageScroll.ScrollToEnd();
+                Advanced.IsExpanded=true;
+                EditorScroll.ScrollToEnd();
                 await Task.Delay(150);
                 Capture("sharing");
                 ShowAppSettings();
@@ -143,18 +145,21 @@ public partial class ConnectorWindow : Window
                 Capture("settings");
                 UpdateStatus.Text="Скачиваем обновление…";
                 ShowDownload(new DownloadSample(47*1048576,80*1048576,6350000));
+                ShowUpdates(true);
                 UpdatesCard.BringIntoView();
                 await Task.Delay(180);
                 Capture("update-progress");
                 DownloadDetails.Visibility=Visibility.Collapsed;
                 _stagedVersion=Updates.Current.ToString(3);
                 ShowReadyUpdate();
+                ShowUpdates(true);
                 UpdatesCard.BringIntoView();
                 await Task.Delay(180);
                 Capture("update-ready");
                 _stagedVersion=null;
                 RestartUpdate.Content="Перезапустить коннектор";
                 UpdateStatus.Text="Проверка ещё не выполнялась.";
+                ShowUpdates(false);
                 ThemeDark.IsChecked=true;
                 await Task.Delay(180);
                 Capture("settings-dark");
@@ -248,6 +253,7 @@ public partial class ConnectorWindow : Window
             var now=DateTimeOffset.UtcNow;
             await Task.WhenAll(_workers.Select(w=>w.Supervise(now,update,Primary.Options.AutoDiagnostics)));
             await Poll();
+            await RefreshCards();
             if (_account.HasSession && DateTime.UtcNow>=_nextAccountCheck) await RefreshAccount();
         }
         catch (Exception ex) { Notify(ex.Message); }
@@ -407,6 +413,7 @@ public partial class ConnectorWindow : Window
     private void RenderState()
     {
         RenderAccount();
+        if (ServersPage.Visibility==Visibility.Visible) DrawServers();
         bool registered=_worker.Registered && !_rejected;
         bool running=_worker.ConnectedOrRecovering;
         bool online=running && _state?.Online==true;
@@ -484,6 +491,7 @@ public partial class ConnectorWindow : Window
     private async void ConnectionClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{
         if (_worker.ConnectedOrRecovering)
         {
+            if (!ConfirmStop()) return;
             await _worker.Disconnect();
             Log("Подключение отключено до ручного запуска");
             if (_worker.Options.Server.Length==0) await Inspect();
@@ -492,44 +500,13 @@ public partial class ConnectorWindow : Window
         await Poll();
     });
 
-    private void SwitchPage(StackPanel page)
-    {
-        if (page!=AccountPage) _returnToHarness=_returnToGateway=_returnToOpenCode=false;
-        if (page!=HarnessPage) HarnessFeedback.Text="";
-        if (page!=AppPage) ApplyTheme(Primary.Options.Theme);
-        PageScroll.ScrollToTop();
-        foreach(var (panel,button,title) in new[]{
-            (Overview,OverviewNav,"Обзор"),(GatewayPage,GatewayNav,"Шлюз"),
-            (ServersPage,ServersNav,"Мои подключения"),(HarnessPage,HarnessNav,"Подключить Shoggoth"),
-            (OpenCodePage,OpenCodeNav,"OpenCode"),(EfficiencyPage,EfficiencyNav,"Эффективность"),
-            (AccountPage,AccountNav,"Аккаунт"),(AppPage,SettingsNav,"Настройки приложения"),(LogPage,LogNav,"События")})
-        {
-            bool active=page==panel;
-            panel.Visibility=VisibleIf(active);
-            if(active) Heading.Text=title;
-            if (active) button.SetResourceReference(Button.BackgroundProperty,"Soft");
-            else button.Background=Brushes.Transparent;
-            button.SetResourceReference(Button.ForegroundProperty,active?"Accent":"Muted");
-        }
-        SettingsPage.Visibility=VisibleIf(page==SettingsPage);
-        if (page==SettingsPage)
-        {
-            Heading.Text="Подключение";
-            OverviewNav.SetResourceReference(Button.BackgroundProperty,"Soft");
-            OverviewNav.SetResourceReference(Button.ForegroundProperty,"Accent");
-        }
-        RenderNavigation();
-    }
-
     private void IdleMinutesFocused(object sender,RoutedEventArgs e) =>
         IdleMinutesCard.BringIntoView();
 
     private void IdleMinutesEdited(object sender,TextChangedEventArgs e)
     {
         AppSaved.Text="";
-        bool valid=Settings.TryParseIdleMinutes(IdleMinutesBox.Text,out _);
-        IdleMinutesHint.Visibility=VisibleIf(valid);
-        IdleMinutesError.Visibility=VisibleIf(!valid);
+        RefreshTimer();
     }
 
     private void ShowAppSettings()
@@ -545,7 +522,6 @@ public partial class ConnectorWindow : Window
         AutoUpdate.IsChecked=Primary.Options.AutoUpdate;
         UpdateNotifications.IsChecked=Primary.Options.UpdateNotifications;
         AutoDiagnostics.IsChecked=Primary.Options.AutoDiagnostics;
-        IdleMinutesBox.Text=Primary.Options.IdleMinutes.ToString();
         SwitchPage(AppPage);
     }
 
@@ -553,6 +529,7 @@ public partial class ConnectorWindow : Window
         var previous=Primary.Options;
         if (!Settings.TryParseIdleMinutes(IdleMinutesBox.Text,out int minutes))
         {
+            ShowUpdates(false);
             IdleMinutesCard.BringIntoView();
             IdleMinutesBox.Focus();
             IdleMinutesBox.SelectAll();
@@ -590,9 +567,17 @@ public partial class ConnectorWindow : Window
         ShowModels(_suggestion?.Models ?? settings.Models ?? [],settings.Models ?? []);
         DiscoverButton.IsEnabled=!_executing && ServerUrl.Text.Length>0;
         IdleUnload.IsChecked=ServerUrl.Text==settings.Server && settings.IdleUnload;
-        IdleUnload.Content=$"Выгружать модель после {Primary.Options.IdleMinutes} мин простоя";
+        UnloadTip.Text=$"Через {Primary.Options.IdleMinutes} мин. Общий интервал меняется на главной.";
+        EditorTitle.Text=settings.Server.Length==0 ? "Добавить сервер" : "Настроить сервер";
+        EditorSummary.Text=_suggestion?.Engine ?? _worker.DetectedEngine;
+        EditorSummary.Visibility=VisibleIf(EditorSummary.Text.Length>0);
+        EditorWarning.Visibility=VisibleIf(_worker.ConnectedOrRecovering);
+        RemoveServer.Visibility=VisibleIf(_worker!=Primary && !_worker.Registered && !_worker.ConnectedOrRecovering && settings.Server.Length>0);
+        Advanced.IsExpanded=false;
+        EditorScroll.ScrollToTop();
         Automatic.IsChecked=settings.ConnectOnLaunch;
         SwitchPage(SettingsPage);
+        ServerUrl.Focus();
     }
 
     // Keep unsaved notes when refreshing the catalogue, never transfer them to a different address.
@@ -603,25 +588,32 @@ public partial class ConnectorWindow : Window
         Choices.Children.Clear();
         foreach (var id in ids)
         {
-            var box=new CheckBox { Content=new TextBlock { Text=id, TextWrapping=TextWrapping.Wrap },
+            var row=new DockPanel { Margin=new Thickness(0,8,2,2) };
+            var box=new CheckBox { Style=(Style)FindResource("Toggle"),
                 ToolTip="После подключения отмеченные модели будут доступны участникам шлюза. Можно выбрать от 1 до 16 моделей.",
                 Tag=id, IsChecked=selected.Contains(id) || ids.Length==1 };
-            Choices.Children.Add(box);
+            System.Windows.Automation.AutomationProperties.SetName(box,id);
+            DockPanel.SetDock(box,Dock.Right);
+            row.Children.Add(box);
+            row.Children.Add(new TextBlock { Text=id,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,10,0) });
+            Choices.Children.Add(row);
             var note=new TextBox { MaxLength=200, Text=_modelNotes.GetValueOrDefault(id,""),
                 ToolTip="Здесь укажите специализацию и ограничения только этой модели. До 200 знаков. Подсказку может увидеть внешняя модель директора.",
-                Margin=new Thickness(20,0,4,6),
+                Margin=new Thickness(0,4,4,6) };
+            var description=new Expander { Header="Описание для участников",Content=note,FontSize=12,
                 Visibility=VisibleIf(box.IsChecked==true) };
+            description.SetResourceReference(ForegroundProperty,"Muted");
             System.Windows.Automation.AutomationProperties.SetName(note,"Описание модели "+id);
             note.TextChanged+=(_,_)=>_modelNotes[id]=note.Text;
-            box.Checked+=(_,_)=>note.Visibility=Visibility.Visible;
-            box.Unchecked+=(_,_)=>note.Visibility=Visibility.Collapsed;
-            Choices.Children.Add(note);
+            box.Checked+=(_,_)=>description.Visibility=Visibility.Visible;
+            box.Unchecked+=(_,_)=>description.Visibility=Visibility.Collapsed;
+            Choices.Children.Add(description);
         }
         ModelHint.Text=ids.Length>0 ? "Отметьте модели для общего доступа. У них один слот и общая очередь." :
             "Укажите адрес и получите список доступных моделей.";
     }
 
-    private string[] SelectedModels() => Choices.Children.OfType<CheckBox>()
+    private string[] SelectedModels() => Choices.Children.OfType<DockPanel>().SelectMany(row=>row.Children.OfType<CheckBox>())
         .Where(box => box.IsChecked==true).Select(box => (string)box.Tag).ToArray();
 
     private void ServerChanged(object sender,RoutedEventArgs e)
@@ -687,7 +679,7 @@ public partial class ConnectorWindow : Window
             throw new ArgumentException("Для выгрузки выберите одну модель Basalt и протокол OpenAI или Авто.");
         bool changed=idleUnload!=current.IdleUnload || ApiMode!=current.Protocol || address!=current.Server || !ids.SequenceEqual(current.Models ?? []) ||
             EngineKey.Password.Length>0 || ClearKey.IsChecked==true;
-        if(changed && _worker.ConnectedOrRecovering) throw new InvalidOperationException("Сначала отключитесь в разделе «Обзор».");
+        if(changed && _worker.ConnectedOrRecovering) throw new InvalidOperationException("Сначала отключите сервер кнопкой питания в разделе «Мои серверы».");
         var next=current with { Port=0, Model="", ConnectOnLaunch=Automatic.IsChecked==true,
             Server=address, Models=ids, Description=description, Protocol=ApiMode,
             ShareHardware=ShareHardware.IsChecked==true, IdleUnload=idleUnload,
@@ -701,7 +693,7 @@ public partial class ConnectorWindow : Window
         ServerNote.Text=description;
         ServerNote.Visibility=VisibleIf(description.Length>0);
         EngineKey.Clear();
-        SwitchPage(Overview);
+        SwitchPage(ServersPage);
         Log("Настройки сохранены");
         if (changed || _server==null) await Inspect();
         if (address.Length>0 && !_worker.Registered && _account.SignedIn && !_rejected)
@@ -719,7 +711,18 @@ public partial class ConnectorWindow : Window
     {
         if (_executing) return;
         SwitchPage(LogPage);
-        PreviewDiagnostics();
+        DiagnosticServer.Items.Clear();
+        foreach (var worker in _workers)
+            DiagnosticServer.Items.Add(new ComboBoxItem { Tag=worker, Content=KnownAddress(worker) ?? "Основной сервер" });
+        DiagnosticServer.SelectedIndex=_workers.IndexOf(_worker);
+        DiagnosticServer.Visibility=VisibleIf(_workers.Count>1);
+    }
+
+    private Worker ReportServer => (DiagnosticServer.SelectedItem as ComboBoxItem)?.Tag as Worker ?? _worker;
+
+    private void DiagnosticServerChanged(object sender,SelectionChangedEventArgs e)
+    {
+        if (DiagnosticServer.SelectedItem!=null) PreviewDiagnostics();
     }
 
     private void ReloadLogClick(object sender,RoutedEventArgs e)
@@ -756,10 +759,10 @@ public partial class ConnectorWindow : Window
         DiagnosticStatus.Text="";
         try
         {
-            _diagnosticDevice=_worker.DeviceId;
-            DiagnosticTarget.Text=_diagnosticDevice==null ? "Сначала привяжите сервер в разделе «Обзор»." :
+            _diagnosticDevice=ReportServer.DeviceId;
+            DiagnosticTarget.Text=_diagnosticDevice==null ? "Привяжите сервер в разделе «Мои серверы»." :
                 $"Подключение {_diagnosticDevice} · коннектор {Updates.Current.ToString(3)}";
-            _diagnostics=_worker.DiagnosticEntries();
+            _diagnostics=ReportServer.DiagnosticEntries();
             DiagnosticPreview.Text=string.Join(Environment.NewLine,_diagnostics.Reverse().Select(DescribeEvent));
             DiagnosticStatus.Text=_diagnostics.Length==0 ? "Событий пока нет." : $"Событий для отправки — {_diagnostics.Length}.";
             UploadLog.IsEnabled=_diagnosticDevice!=null && _diagnostics.Length>0;
@@ -768,16 +771,16 @@ public partial class ConnectorWindow : Window
     }
 
     private async void UploadLogClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{
-        if (_diagnosticDevice==null || _diagnosticDevice!=_worker.DeviceId)
+        if (_diagnosticDevice==null || _diagnosticDevice!=ReportServer.DeviceId)
         {
             PreviewDiagnostics();
             return;
         }
-        UploadLog.IsEnabled=false;
+        DiagnosticServer.IsEnabled=UploadLog.IsEnabled=false;
         DiagnosticStatus.Text="Отправляем журнал…";
         try
         {
-            await _worker.UploadDiagnostics(_diagnostics);
+            await ReportServer.UploadDiagnostics(_diagnostics);
             DiagnosticStatus.Text=$"Передано событий — {_diagnostics.Length}. Администратор увидит их в карточке устройства.";
         }
         catch (Exception)
@@ -785,14 +788,8 @@ public partial class ConnectorWindow : Window
             DiagnosticStatus.Text="Не удалось отправить журнал. Обновите список и проверьте соединение и привязку.";
             UploadLog.IsEnabled=true;
         }
+        finally { DiagnosticServer.IsEnabled=true; }
     });
-    private async void OverviewClick(object sender,RoutedEventArgs e)
-    {
-        if (_executing) return;
-        if (_worker.NeedsAddress || _server==null)
-            await Execute(()=>SelectServer(_worker.NeedsAddress ? Primary : _worker,false));
-        else SwitchPage(Overview);
-    }
     private void TrayClick(object sender,RoutedEventArgs e) => Hide();
     private void ClosingWindow(object? sender,CancelEventArgs e)
     {

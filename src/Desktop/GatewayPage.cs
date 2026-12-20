@@ -16,7 +16,7 @@ public partial class ConnectorWindow
 
     private void GatewayClick(object sender,RoutedEventArgs e)
     {
-        if (!_executing) SwitchPage(GatewayPage);
+        if (!_executing) ShowGateway(false);
     }
 
     private void PoolLoginClick(object sender,RoutedEventArgs e)
@@ -40,7 +40,9 @@ public partial class ConnectorWindow
         // A response from a previous visit must not repopulate the view after logout or a profile change.
         _poolRequest?.Cancel();
         _poolRequest=null;
-        OnlineList.ItemsSource=PoolServers.ItemsSource=PoolQueue.ItemsSource=null;
+        _poolServers=[];
+        ModelRows.ItemsSource=OnlineList.ItemsSource=PoolServers.ItemsSource=PoolQueue.ItemsSource=null;
+        QueueTab.Content="Очередь";
         PoolContent.Visibility=PoolMessage.Visibility=Visibility.Collapsed;
     }
 
@@ -48,7 +50,9 @@ public partial class ConnectorWindow
     {
         PoolFreshness.Text=signIn ? "Доступ к шлюзу" : "Нет актуальных данных · повторяем каждые 4 с";
         PoolContent.Visibility=Visibility.Collapsed;
-        OnlineList.ItemsSource=PoolServers.ItemsSource=PoolQueue.ItemsSource=null;
+        _poolServers=[];
+        ModelRows.ItemsSource=OnlineList.ItemsSource=PoolServers.ItemsSource=PoolQueue.ItemsSource=null;
+        QueueTab.Content="Очередь";
         PoolReason.Text=text;
         PoolLogin.Visibility=VisibleIf(signIn);
         PoolMessage.Visibility=Visibility.Visible;
@@ -119,9 +123,12 @@ public partial class ConnectorWindow
         PoolWaiting.Text=snapshot.Queue.Length.ToString();
         PoolEmpty.Visibility=VisibleIf(snapshot.Servers.Length==0);
         QueueCard.Visibility=VisibleIf(snapshot.Queue.Length>0);
+        QueueEmpty.Visibility=VisibleIf(snapshot.Queue.Length==0);
+        QueueTab.Content="Очередь · "+snapshot.Queue.Length;
         PoolQueue.ItemsSource=snapshot.Queue;
         var localIds=_workers.Where(w=>w.Registered).Select(w=>w.DeviceId).ToHashSet();
-        PoolServers.ItemsSource=snapshot.Servers.Select(s=>localIds.Contains(s.Id) ? s with {IsLocal=true} : s).ToArray();
+        _poolServers=snapshot.Servers.Select(s=>localIds.Contains(s.Id) ? s with {IsLocal=true} : s).ToArray();
+        FilterPool();
     }
 
     private async Task PreviewGateway()
@@ -147,11 +154,13 @@ public partial class ConnectorWindow
             await Task.Delay(150);
             Capture("gateway-"+theme);
             PoolDetails.IsChecked=true;
+            FilterPool();
             await Task.Delay(100);
             PageScroll.ScrollToVerticalOffset(PoolServers.TranslatePoint(new Point(),PageScroll).Y);
             await Task.Delay(150);
             Capture("performance-"+theme);
             PoolDetails.IsChecked=false;
+            FilterPool();
             PageScroll.ScrollToHome();
         }
     }
