@@ -22,6 +22,7 @@ Directory.CreateDirectory(directory);
 await UpdateTests.Run(directory);
 await UpdateDeltaTests.Run(directory);
 EfficiencyTests.Run();
+DiagnosticTests.Run(directory);
 var invite=Invitation.Read(Path.Combine(args[1],"invite.shoggoth"));
 var legacy=Invitation.Read(Path.Combine(args[1],"legacy.shoggoth"));
 Check(legacy.Link==invite.Link && legacy.Code==null && invite.Code?.Length==20,"Неверный формат приглашения");

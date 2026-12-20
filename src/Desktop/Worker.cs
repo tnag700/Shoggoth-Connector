@@ -241,7 +241,7 @@ internal sealed partial class Worker : IDisposable
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));
         try { await process.WaitForExitAsync(timeout.Token); }
         catch (OperationCanceledException) { process.Kill(true); throw new IOException("Сервер не ответил вовремя."); }
-        if (process.ExitCode!=0) throw new IOException((await error).Trim());
+        if (process.ExitCode!=0) throw new IOException(DiagnosticEvents.DiscoveryError(await error));
         return JsonSerializer.Deserialize<T>(await output,Json) ?? throw new InvalidDataException("Нет данных о сервере.");
     }
 
@@ -265,7 +265,7 @@ internal sealed partial class Worker : IDisposable
         start.Environment["SHOGGOTH_UPDATE_STATE"]=_update;
         var child=new Process {StartInfo=start};
         child.OutputDataReceived+=Report;
-        child.ErrorDataReceived+=Report;
+        // Drain stderr separately. Only structured stdout from this worker may become a desktop event.
         try { child.Start(); }
         catch { child.Dispose(); throw; }
         _process?.Dispose();
@@ -283,17 +283,18 @@ internal sealed partial class Worker : IDisposable
     private void Report(object sender,DataReceivedEventArgs line)
     {
         var s=line.Data;
-        if (s!=null && s.StartsWith("@model:",StringComparison.Ordinal))
+        if (s==null || s.Length>160 || !ReferenceEquals(_process,sender) || _instance==null) return;
+        if (s.StartsWith("@model:",StringComparison.Ordinal))
         {
-            if (ReferenceEquals(_process,sender) && s.Split(':',4) is [_,var instance,var state,var reason] && instance==_instance)
+            if (s.Split(':',4) is [_,var instance,var state,_] && instance==_instance)
                 ModelStatus=state switch {
                     "ready"=>"Готова", "loading"=>"Загружается", "loadable"=>"Выгружена",
-                    "failed"=>"Ошибка модели. "+reason, _=>null
+                    "failed"=>"Ошибка модели. Проверьте раздел «События».", _=>null
                 };
             return;
         }
         // Only this child's first successful poll or recovery can trigger a report.
-        if (s!=null && s.StartsWith("@connection:",StringComparison.Ordinal))
+        if (s.StartsWith("@connection:",StringComparison.Ordinal))
         {
             if (ReferenceEquals(_process,sender) && s.StartsWith("@connection:"+_instance+":",StringComparison.Ordinal))
             {
@@ -303,8 +304,12 @@ internal sealed partial class Worker : IDisposable
             }
             return;
         }
-        if (string.IsNullOrWhiteSpace(s) || s.Length>360 || s.Contains("https://") || s.Contains("Bearer ")) return;
-        Log?.Invoke(s);
+        var entry=DiagnosticEvents.Parse(s,_instance,_update);
+        if (entry==null) return;
+        // Successful requests have a full trace on the gateway. Keep the bounded recovery history for incidents.
+        if (entry.Reason is not ("job_start" or "job_engine" or "job_upload" or "job_ok"))
+            RecoveryLog.Record(_directory,entry);
+        Log?.Invoke(DiagnosticEvents.Describe(entry));
     }
 
     // Only the desktop worker owns this pipe. Never force-stop the engine or another connector.
@@ -412,7 +417,10 @@ internal sealed partial class Worker : IDisposable
     public async Task<DeviceState> Control(object? patch=null)
     {
         using var response=await Post("worker/control",DeviceKey,patch ?? new {});
-        return await response.Content.ReadFromJsonAsync<DeviceState>() ?? throw new IOException("Пустой ответ шлюза.");
+        var state=await response.Content.ReadFromJsonAsync<DeviceState>();
+        if (state?.Id==null || !DiagnosticEvents.ValidLabel(state.Id))
+            throw new InvalidDataException("Некорректный идентификатор сервера.");
+        return state;
     }
 
     public void Dispose()

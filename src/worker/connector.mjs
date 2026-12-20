@@ -116,7 +116,30 @@ async function rejectedField(response) {
   }
 }
 
-async function generate(base, key, local, job, signal) {
+// The trace label is independent of the job lease. Never print request or response data.
+function traceLabel(offer) {
+  return typeof offer.requestId==='string' && /^[a-f0-9]{12}$/.test(offer.requestId) ? offer.requestId : '';
+}
+
+function desktopEvent(reason,code=0,duration,requestId='') {
+  const ms=Number.isFinite(duration) ? Math.min(86400000,Math.max(0,Math.round(duration))) : '';
+  const status=Number.isInteger(code) && code>=100 && code<=599 ? code : 0;
+  console.log(['@event',process.env.SHOGGOTH_WORKER_INSTANCE,reason,status,ms,requestId].join(':'));
+}
+
+export function gatewayFailure(e) {
+  if (Number.isInteger(e.status)) return 'gateway_http';
+  if (e.name==='TimeoutError') return 'gateway_timeout';
+  if (e instanceof SyntaxError) return 'gateway_invalid';
+  const code=e.cause?.code ?? e.code;
+  if (code==='ECONNREFUSED') return 'gateway_refused';
+  if (code==='ENOTFOUND' || code==='EAI_AGAIN') return 'gateway_dns';
+  if (code==='ETIMEDOUT' || code==='UND_ERR_CONNECT_TIMEOUT') return 'gateway_timeout';
+  if (/CERT|TLS|SSL/.test(code)) return 'gateway_tls';
+  return 'gateway_network';
+}
+
+async function generate(base, key, local, job, signal, progress) {
   // The poll only carries an offer on new gateways. While downloading, the
   // normal running loop owns the lease, including cancellation and shutdown.
   const timings={};
@@ -129,7 +152,7 @@ async function generate(base, key, local, job, signal) {
     });
     if (!response.ok) {
       await response.body?.cancel();
-      throw Error('Загрузка задания, HTTP '+response.status);
+      throw Object.assign(Error('Загрузка задания, HTTP '+response.status),{status:response.status});
     }
     // Bind cancellation to the body reader as well. After fetch resolves,
     // a stalled body can outlive the request's internal abort listener.
@@ -148,9 +171,12 @@ async function generate(base, key, local, job, signal) {
     timings['X-Job-Download-Ms']=String(Math.round(performance.now()-started));
   }
   let response;
+  let invalid=false;
+  progress('job_engine');
   try {
     const enabled = local.models?.some(m => m.id === job.request?.model) ?? job.request?.model === local.model;
-    if (chatError(job.request) || !enabled) throw Error('Запрос отклонён');
+    invalid=!!chatError(job.request) || !enabled;
+    if (invalid) throw Error('Запрос отклонён');
     const started=performance.now();
     response = await chatResponse(local,job.request,signal);
     timings['X-Engine-Headers-Ms']=String(Math.round(performance.now()-started));
@@ -163,6 +189,7 @@ async function generate(base, key, local, job, signal) {
   const field=response?.status===400 ? await rejectedField(response) : undefined;
   if (response && !response.ok && response.status!==400) await response.body?.cancel();
   const status = response?.status || 502;
+  progress('job_upload');
   const result = await fetch(base + '/worker/result', {
     method: 'POST', redirect: 'error', signal, duplex: 'half',
     headers: { ...bearer(key), ...timings, 'X-Job-Id': job.id, 'X-Engine-Status': String(status),
@@ -170,7 +197,9 @@ async function generate(base, key, local, job, signal) {
     body: status === 200 ? response.body : ''
   });
   await result.body?.cancel();
-  if (status !== 200 || !result.ok) throw Error('Движок HTTP ' + status + ', шлюз HTTP ' + result.status);
+  if (invalid) throw Object.assign(Error('Запрос отклонён'),{reason:'job_invalid'});
+  if (status!==200) throw Object.assign(Error('Ошибка движка'),{reason:'job_engine_failed',status:response?.status});
+  if (!result.ok) throw Object.assign(Error('Ошибка передачи результата'),{status:result.status});
 }
 
 // The desktop can disappear while a response is still in flight. A write to its
@@ -190,7 +219,7 @@ async function loadForJob(lifecycle,offer,poll,signal,draining) {
   const timeout=ack.loadTimeoutMs ?? 180000;
   if (!Number.isSafeInteger(timeout) || timeout<=0) return;
   const token=AbortSignal.any([signal,abort.signal,AbortSignal.timeout(Math.min(timeout,2147483647))]);
-  const done=lifecycle.load(token,draining);
+  const done=lifecycle.load(token,draining,traceLabel(offer));
   try {
     while (await Promise.race([done.then(()=>false),sleep(1200,true)])) {
       if (token.aborted || draining()) break;
@@ -205,7 +234,7 @@ async function loadForJob(lifecycle,offer,poll,signal,draining) {
 
 export async function connect({ base, key, local, signal, lifecycle, log = console.log, health, shareHardware = () => false,
     draining = () => false, reason = () => 'stop', instance=randomBytes(16).toString('hex'), update = () => undefined,
-    connected = () => {} }) {
+    diagnostic = () => {}, connected = () => {} }) {
   let pollSequence=0;
   const leave=(cause,token)=>exchange(base,'/worker/leave',key,{instance,reason:cause,update:update()},token);
   let misses=0, reportLoadFailure=false;
@@ -213,6 +242,7 @@ export async function connect({ base, key, local, signal, lifecycle, log = conso
   const samples=gauges(local,signal);
   let running, retry = 1000, online = false;
   let hasPolled=false;
+  let previousFailure;
   let lastPoll=0, engineLostAt=0;
   try {
     // Finish a job even if it arrived from an outstanding long poll during restart.
@@ -232,7 +262,7 @@ export async function connect({ base, key, local, signal, lifecycle, log = conso
             await leave('engine_unavailable',signal);
           }
           online = false;
-          throw Error('Локальная модель недоступна');
+          throw Object.assign(Error('Локальная модель недоступна'),{engineOffline:true});
         }
         misses=0;
         if (signal.aborted || (!running && draining())) break;
@@ -241,7 +271,7 @@ export async function connect({ base, key, local, signal, lifecycle, log = conso
         const publish = !online || details!==lastDetails || Date.now() >= refreshDetailsAt;
         const poll = fields => exchange(base, '/worker/poll', key,
           { instance, pollSequence:++pollSequence, model:local.model, context:local.context, engine:local.engine,
-            protocol:local.protocol, engineName:local.displayEngine, connectorVersion, chatParts:1, jobDownload:1, details:publish ? local.details : undefined,
+            protocol:local.protocol, engineName:local.displayEngine, connectorVersion, chatParts:1, jobDownload:1, diagnostics:2, details:publish ? local.details : undefined,
             models:local.models?.length > 1 || local.models?.[0]?.description ? local.models : undefined,
             description:local.description,
             ...samples(current,shareHardware()),
@@ -253,6 +283,7 @@ export async function connect({ base, key, local, signal, lifecycle, log = conso
         retry = 1000;
         // Ignore duplicate poll responses. Only confirm recovery after a real gateway reply.
         if (!job.retry) {
+          previousFailure=undefined;
           const now=Date.now();
           if (!lastPoll) connected('online',now);
           else if (engineLostAt) connected('engine_unavailable',engineLostAt);
@@ -281,19 +312,39 @@ export async function connect({ base, key, local, signal, lifecycle, log = conso
         } else if (job.id && (!lifecycle || lifecycle.state==='ready')) {
           const abort = new AbortController();
           const jobSignal = AbortSignal.any([signal, abort.signal, AbortSignal.timeout(605000)]);
+          const started=performance.now();
+          const label=traceLabel(job);
+          let failure='job_download_failed';
+          function progress(stage) {
+            failure=stage+'_failed';
+            diagnostic(stage,0,performance.now()-started,label);
+          }
+          diagnostic('job_start',0,undefined,label);
           log('Слот занят.');
           running = { id: job.id, model:job.download ? job.model : job.request.model, signal:jobSignal, abort };
-          running.done = generate(base, key, local, job, jobSignal)
-            .catch(e => { if (!jobSignal.aborted) log(e.message); })
+          running.done = generate(base, key, local, job, jobSignal, progress)
+            .then(()=>diagnostic('job_ok',0,performance.now()-started,label))
+            .catch(e => {
+              const timeout=jobSignal.reason?.name==='TimeoutError' || e.name==='TimeoutError';
+              const reason=timeout ? 'job_timeout' : jobSignal.aborted ? 'job_cancelled' : e.reason ?? failure;
+              diagnostic(reason,e.status,performance.now()-started,label);
+              if (!jobSignal.aborted) log('Не удалось выполнить задание · '+reason);
+            })
             .finally(() => { abort.abort(); running = undefined; lifecycle?.activity(); log('Слот свободен.'); });
         } else if (job.retry) {
           throw Error('Это устройство уже подключено.');
         }
       } catch (e) {
         if (signal.aborted) break;
+        const failure=gatewayFailure(e);
+        const signature=failure+':'+(e.status ?? 0);
+        if (!e.engineOffline && signature!==previousFailure) {
+          diagnostic(failure,e.status);
+          previousFailure=signature;
+        }
         if (e.status === 401) throw Object.assign(Error('Доступ отозван. Получите код устройства в кабинете и заново привяжите сервер.'),{exitCode:77});
         if (e.status === 400) throw Object.assign(Error('Шлюз не принял описание модели.'),{exitCode:78});
-        log(e.message + ' Повтор через ' + retry/1000 + ' с.');
+        log((e.engineOffline?'Локальная модель недоступна':gatewayFailure(e))+' · повтор через '+retry/1000+' с.');
         await sleep(retry, undefined, { signal }).catch(() => {});
         retry = Math.min(30000, retry * 2);
       }
@@ -424,8 +475,10 @@ async function main() {
       context:Math.min(...local.models.map(m=>m.context)), queue:local.queue.limit }));
     return;
   }
-  console.log('Найдено: ' + origin + ' · ' + models.join(', '));
-  console.log('Очередь: ' + (local.queue.limit ? 'поддерживается, до ' + local.queue.limit + ' мест' : 'не подтверждена'));
+  if (action!=='desktop') {
+    console.log('Найдено: ' + origin + ' · ' + models.join(', '));
+    console.log('Очередь: ' + (local.queue.limit ? 'поддерживается, до ' + local.queue.limit + ' мест' : 'не подтверждена'));
+  }
   if (action === 'plan') return;
   privateDirectory();
   const last = Number(read('running.pid'));
@@ -477,7 +530,8 @@ async function main() {
         getIdleMinutes:()=>readIdleMinutes(join(home,'private','ui.json')),
         readMarker:()=>read('unloaded.json'),
         saveMarker:value=>value ? writeFileSync(file('unloaded.json'),value) : remove('unloaded.json'),
-        notify:(state,reason)=>console.log('@model:'+process.env.SHOGGOTH_WORKER_INSTANCE+':'+state+':'+reason)
+        diagnostic:desktopEvent,
+        notify:state=>console.log('@model:'+process.env.SHOGGOTH_WORKER_INSTANCE+':'+state+':')
       }).catch(e=>{ throw Object.assign(e,{exitCode:78}); });
     }
     function shareHardware() {
@@ -497,6 +551,7 @@ async function main() {
     });
     try {
       await connect({ base:gatewayUrl,key,local,signal:stop.signal,health:check,shareHardware,lifecycle,
+        ...(action==='desktop' ? {diagnostic:desktopEvent,log:()=>{}} : {}),
         connected:(reason,at)=>{
           if(action==='desktop') console.log('@connection:'+process.env.SHOGGOTH_WORKER_INSTANCE+':'+reason+':'+at);
         },

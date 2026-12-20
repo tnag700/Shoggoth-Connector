@@ -3,7 +3,40 @@ import {join} from 'node:path';
 
 const reasons=['stop','update','restart','desktop_lost','engine_unavailable','process_exit'];
 const states=['enabled','disabled','checking','downloading','ready','installing'];
-const localReasons=[...reasons,'start','retry','start_failed','desktop_error','online','offline','gateway_error','retry_limit'];
+const localReasons=[...reasons,'start','retry','start_failed','desktop_error','online','offline','gateway_error','retry_limit',
+  'gateway_timeout',
+  'gateway_dns',
+  'gateway_tls',
+  'gateway_refused',
+  'gateway_network',
+  'gateway_http',
+  'gateway_invalid',
+  'load_start',
+  'load_ok',
+  'load_timeout',
+  'load_cancelled',
+  'load_failed',
+  'load_mismatch',
+  'unload_start',
+  'unload_ok',
+  'unload_timeout',
+  'unload_cancelled',
+  'unload_busy',
+  'unload_failed',
+  'model_missing',
+  'model_invalid',
+  'model_status',
+  'model_unconfirmed',
+  'job_start',
+  'job_engine',
+  'job_upload',
+  'job_ok',
+  'job_engine_failed',
+  'job_download_failed',
+  'job_upload_failed',
+  'job_cancelled',
+  'job_timeout',
+  'job_invalid'];
 const lifetime=72*3600000;
 export const validInstance=value=>typeof value==='string' && /^[a-f0-9]{32}$/.test(value);
 
@@ -18,7 +51,9 @@ export function leaveReport(body,fail) {
 
 function validEntry(entry,now) {
   return entry && typeof entry==='object' &&
-    Object.keys(entry).every(key=>['time','reason','code','update'].includes(key)) &&
+    Object.keys(entry).every(key=>['time','reason','code','update','durationMs','requestId'].includes(key)) &&
+    (entry.durationMs===undefined || Number.isInteger(entry.durationMs) && entry.durationMs>=0 && entry.durationMs<=86400000) &&
+    (entry.requestId===undefined || typeof entry.requestId==='string' && /^[a-f0-9]{12}$/.test(entry.requestId)) &&
     Number.isSafeInteger(entry.time) && entry.time>now-lifetime+1000 && entry.time<=now+60000 &&
     localReasons.includes(entry.reason) && Number.isInteger(entry.code) &&
     entry.code>=-2147483648 && entry.code<=2147483647 && [...states,'unknown'].includes(entry.update);

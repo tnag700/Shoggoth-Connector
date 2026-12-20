@@ -18,7 +18,7 @@ async function fixture(t) {
   const slots=[{is_processing:false},{is_processing:false}];
   const control=new AbortController();
   const events=[],commands=[],polls=[];
-  const f={status,slots,paths,control,events,commands,polls,time:0,marker:''};
+  const f={status,slots,paths,control,events,commands,polls,diagnostics:[],time:0,marker:''};
   const server=createServer(async (req,res)=>{
     let body='';
     for await(const chunk of req) body+=chunk;
@@ -48,7 +48,7 @@ async function fixture(t) {
   const local={engine:'Basalt',model:'test',models:[{id:'test'}],protocol:'openai',context:8192,
     origin:'http://127.0.0.1:'+server.address().port,headers:{}};
   f.start=(timer,getIdleMinutes)=>modelLoading(local,control.signal,{timer,getIdleMinutes,now:()=>f.time,readMarker:()=>f.marker,
-    saveMarker:m=>{f.marker=m;},notify:(state,message)=>events.push([state,message])});
+    saveMarker:m=>{f.marker=m;},diagnostic:(...event)=>f.diagnostics.push(event),notify:(state,message)=>events.push([state,message])});
   f.connect=lifecycle=>connect({base:local.origin,key:'fixture',local,lifecycle,log:()=>{},
     signal:AbortSignal.any([control.signal,AbortSignal.timeout(6000)])});
   return f;
@@ -74,6 +74,7 @@ test('15 minutes after the last job, including local activity, probes do not cou
   await restarted.load(f.control.signal);
   assert.equal(restarted.state,'ready');
   assert.equal(f.marker,'');
+  assert.deepEqual(f.diagnostics.map(e=>e[0]),['unload_start','unload_ok','load_start','load_ok']);
   assert.deepEqual(f.commands,[['/v1/unload',{model:'test'}],['/v1/load',{model:'test'}]]);
 });
 
@@ -153,7 +154,7 @@ test('gateway timeout reports a failed load even if the engine replies later',as
   f.lateReply=true;
   f.poll=row=>{
     if(row.idleUnload) return {unload:true};
-    if(row.loadState==='loadable') return {loadId:'abc',model:'test'};
+    if(row.loadState==='loadable') return {loadId:'abc',requestId:'ab0123456789',model:'test'};
     if(row.confirmLoad) return {startLoad:true,loadTimeoutMs};
     if(row.loadState==='loading') return {cancel:false};
     f.control.abort();
@@ -162,6 +163,7 @@ test('gateway timeout reports a failed load even if the engine replies later',as
   await f.connect(lifecycle);
   assert.equal(f.polls.at(-1).loadState,'failed');
   assert.match(f.events.at(-1)[1],/Истекло время/);
+  assert.deepEqual(f.diagnostics.at(-1),['load_timeout',undefined,0,'ab0123456789']);
   assert.deepEqual(f.commands.map(([path])=>path),['/v1/unload','/v1/load']);
 });
 
@@ -214,6 +216,8 @@ test('load failure, stale instance and success without readiness keep generation
     await lifecycle.load(f.control.signal);
     assert.equal(lifecycle.state,'failed');
     assert.ok(f.events.at(-1)[1]);
+    assert.equal(f.diagnostics.at(-1)[0],reason==='error'?'load_failed':'load_mismatch');
+    if(reason==='error') assert.equal(f.diagnostics.at(-1)[1],503);
     assert.equal(f.commands.length,reason==='instance'?1:2);
   }
 });
@@ -224,7 +228,7 @@ test('a late poll after pause cannot start the engine',async t=>{
   f.time=idle;
   f.poll=row=>{
     if(row.idleUnload) return {unload:true};
-    if(row.loadState==='loadable') return {loadId:'abc',model:'test'};
+    if(row.loadState==='loadable') return {loadId:'abc',requestId:'ab0123456789',model:'test'};
     if(row.confirmLoad) return {paused:true};
     return {};
   };
@@ -247,7 +251,7 @@ test('heartbeats keep cancellation active during a slow load without retrying th
   f.hang=true;
   f.poll=row=>{
     if(row.idleUnload) return {unload:true};
-    if(row.loadState==='loadable') return {loadId:'abc',model:'test'};
+    if(row.loadState==='loadable') return {loadId:'abc',requestId:'ab0123456789',model:'test'};
     if(row.confirmLoad) return {startLoad:true};
     if(row.loadState==='loading') return {cancel:true};
     f.control.abort();
@@ -256,4 +260,5 @@ test('heartbeats keep cancellation active during a slow load without retrying th
   await f.connect(lifecycle);
   assert.equal(f.polls.at(-1).loadState,'failed');
   assert.deepEqual(f.commands.map(([path])=>path),['/v1/unload','/v1/load']);
+  assert.equal(f.diagnostics.at(-1)[0],'load_cancelled');
 });

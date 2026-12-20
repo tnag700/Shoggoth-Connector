@@ -49,16 +49,17 @@ public partial class ConnectorWindow
             _denied.Remove(worker);
             worker.ObserveConnection(state.Online);
         }
-        catch (UnauthorizedAccessException)
+        catch (UnauthorizedAccessException ex)
         {
+            worker.ObserveGatewayFailure(ex);
             _otherStates.Remove(worker);
             _denied.Add(worker);
             await worker.Stop();
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             _otherStates.Remove(worker);
-            worker.ObserveConnection(null);
+            worker.ObserveGatewayFailure(ex);
         }
     }
 
@@ -216,7 +217,7 @@ public partial class ConnectorWindow
             var result=await worker.Control(new {localPaused=!state.LocalPaused});
             if (worker==_worker) _state=result;
             else _otherStates[worker]=result;
-            Log(result.Id+" · "+(result.LocalPaused ? "Приём приостановлен" : "Приём разрешён"));
+            LogServer(worker,result.LocalPaused ? "Приём приостановлен" : "Приём разрешён");
         });
     }
 
@@ -232,7 +233,7 @@ public partial class ConnectorWindow
             await worker.Disconnect();
             if (worker==_worker) _state=null;
             _otherStates.Remove(worker);
-            Log("Сервер отключён до ручного запуска");
+            LogServer(worker,"Сервер отключён до ручного запуска");
         });
     }
 }

@@ -57,3 +57,11 @@ test('one missed probe keeps the session, three withdraw the model, recovery res
     health,signal:AbortSignal.any([stop.signal,AbortSignal.timeout(14000)]),log:()=>{}});
   assert.deepEqual(events.slice(0,4),[['poll',1],['poll',3],['engine_unavailable',6],['poll',7]]);
 });
+
+test('network failures use closed categories without copying error text',()=>{
+  for (const [failure,reason] of [
+    [{name:'TimeoutError'},'gateway_timeout'],[{cause:{code:'ECONNREFUSED'}},'gateway_refused'],
+    [{cause:{code:'ENOTFOUND'}},'gateway_dns'],[{cause:{code:'CERT_HAS_EXPIRED'}},'gateway_tls'],
+    [{status:503},'gateway_http'],[new SyntaxError('private'),'gateway_invalid']
+  ]) assert.equal(worker.gatewayFailure(failure),reason);
+});

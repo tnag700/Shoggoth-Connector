@@ -89,13 +89,13 @@ public partial class ConnectorWindow : Window
                 if (!preview && _account.HasSession)
                 {
                     try { await RefreshAccount(); }
-                    catch (Exception ex) { Notify(ex.Message); }
+                    catch (Exception ex) { NotifyFailure(ex); }
                 }
                 // A new participant can register and use the pool without a local engine.
                 if (preview || hasDevice || _worker.Options.Server.Length>0)
                 {
                     try { await Inspect(); }
-                    catch (Exception ex) { Notify(ex.Message); }
+                    catch (Exception ex) { NotifyFailure(ex); }
                 }
                 await ResumeConnections(resume,recoveryAttempts>0);
                 await Poll();
@@ -236,6 +236,21 @@ public partial class ConnectorWindow : Window
         if (_worker.ConnectedOrRecovering && _state?.Online!=true) Detail.Text=text;
     }
 
+    private void NotifyFailure(Exception error)
+    {
+        if (error is System.Net.Http.HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            var (reason,code)=DiagnosticEvents.GatewayFailure(error);
+            Notify(DiagnosticEvents.Describe(new DiagnosticEntry(0,reason,code,"unknown")));
+            return;
+        }
+        // The user may need a local validation message. Do not copy exception text into the history.
+        Notice.Visibility=Visibility.Visible;
+        Message.Text=error is InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException
+            ? error.Message : "Не удалось выполнить действие. Проверьте настройки и подключение.";
+        LogServer(_worker,"Действие не выполнено · "+error.GetType().Name);
+    }
+
     private void Notify(string text)
     {
         Notice.Visibility=VisibleIf(text.Length>0);
@@ -256,7 +271,7 @@ public partial class ConnectorWindow : Window
             await RefreshCards();
             if (_account.HasSession && DateTime.UtcNow>=_nextAccountCheck) await RefreshAccount();
         }
-        catch (Exception ex) { Notify(ex.Message); }
+        catch (Exception ex) { NotifyFailure(ex); }
         if (!_executing && !_exiting) RenderState();
     }
 
@@ -276,7 +291,7 @@ public partial class ConnectorWindow : Window
             await _refresh;
             if (!_exiting) await action();
         }
-        catch (Exception ex) { Notify(ex.Message); }
+        catch (Exception ex) { NotifyFailure(ex); }
         finally
         {
             _executing=false;
@@ -379,7 +394,7 @@ public partial class ConnectorWindow : Window
         Model.Text=string.Join(", ",result.Models);
         ModelCount.Text=result.Models.Length.ToString();
         Context.Text=result.Context.ToString("N0");
-        Log("Найден сервер "+result.Origin);
+        LogServer(_worker,"Проверка движка прошла успешно");
     }
 
     private async Task Poll()
@@ -393,18 +408,19 @@ public partial class ConnectorWindow : Window
             GatewayResponded(true);
             if (Message.Text.StartsWith("Нет связи")) Notify("");
         }
-        catch (UnauthorizedAccessException)
+        catch (UnauthorizedAccessException ex)
         {
+            _worker.ObserveGatewayFailure(ex);
             _state=null;
             _rejected=true;
             GatewayResponded(true);
             if (!_preview && _worker.ConnectedOrRecovering) await _worker.Stop();
             throw;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             _state=null;
-            _worker.ObserveConnection(null);
+            _worker.ObserveGatewayFailure(ex);
             GatewayResponded(false);
             Notify("Нет связи со шлюзом. Повторяем подключение.");
         }
@@ -460,7 +476,7 @@ public partial class ConnectorWindow : Window
         if (_exiting || _server is null || _worker.ConnectedOrRecovering) return;
         EnsureUnique(_worker,_server.Origin);
         _worker.Start(_server);
-        Log("Запускаем коннектор…");
+        LogServer(_worker,"Запускаем коннектор…");
     }
 
     private async Task Pause()
@@ -469,7 +485,7 @@ public partial class ConnectorWindow : Window
         await Execute(async ()=>{
             if (_state is null) return;
             _state=await _worker.Control(new {localPaused=!_state.LocalPaused});
-            Log(_state.LocalPaused?"Приём приостановлен":"Приём разрешён");
+            LogServer(_worker,_state.LocalPaused?"Приём приостановлен":"Приём разрешён");
         });
     }
 
@@ -482,7 +498,7 @@ public partial class ConnectorWindow : Window
         await _worker.Pair(input.Password.Trim());
         input.Clear();
         _rejected=false;
-        Log("Устройство привязано");
+        LogServer(_worker,"Устройство привязано");
         if (sender==DeviceEntryButton) SwitchPage(Overview);
         await Poll();
         Notify("Сервер привязан. Проверьте модели и нажмите «Подключиться».");
@@ -493,7 +509,7 @@ public partial class ConnectorWindow : Window
         {
             if (!ConfirmStop()) return;
             await _worker.Disconnect();
-            Log("Подключение отключено до ручного запуска");
+            LogServer(_worker,"Подключение отключено до ручного запуска");
             if (_worker.Options.Server.Length==0) await Inspect();
         }
         else {await Inspect();Start();}
@@ -694,7 +710,7 @@ public partial class ConnectorWindow : Window
         ServerNote.Visibility=VisibleIf(description.Length>0);
         EngineKey.Clear();
         SwitchPage(ServersPage);
-        Log("Настройки сохранены");
+        LogServer(_worker,"Настройки сохранены");
         if (changed || _server==null) await Inspect();
         if (address.Length>0 && !_worker.Registered && _account.SignedIn && !_rejected)
         {
@@ -732,21 +748,14 @@ public partial class ConnectorWindow : Window
 
     private static string DescribeEvent(DiagnosticEntry entry)
     {
-        string action=entry.Reason switch
-        {
-            "start"=>"Запуск", "stop"=>"Остановка", "retry"=>"Новая попытка", "retry_limit"=>"Попытки исчерпаны",
-            "restart"=>"Перезапуск", "update"=>"Установка", "start_failed"=>"Ошибка запуска",
-            "process_exit"=>"Сбой процесса", "desktop_error"=>"Ошибка приложения",
-            "engine_unavailable"=>"Движок не прошёл три проверки",
-            "online"=>"В пуле", "offline"=>"Вне пула", _=>"Нет связи со шлюзом"
-        };
+        string action=DiagnosticEvents.Describe(entry);
         string update=entry.Update switch
         {
             "enabled"=>"включено", "disabled"=>"выключено", "ready"=>"готово", "checking"=>"проверка",
             "downloading"=>"загрузка", "installing"=>"установка", _=>"нет данных"
         };
         var time=DateTimeOffset.FromUnixTimeMilliseconds(entry.Time).ToLocalTime();
-        return $"{time:dd.MM HH:mm:ss} · {action} · код {entry.Code} · обновление {update}";
+        return $"{time:dd.MM HH:mm:ss} · {action} · обновление {update}";
     }
 
     private void PreviewDiagnostics()
@@ -816,6 +825,6 @@ public partial class ConnectorWindow : Window
             _canClose=true;
             Close();
         }
-        catch (Exception ex) { _exiting=false; Restore(); Notify(ex.Message); _timer.Start(); }
+        catch (Exception ex) { _exiting=false; Restore(); NotifyFailure(ex); _timer.Start(); }
     }
 }

@@ -608,7 +608,7 @@ test('При смене экземпляра до выдачи старое пр
 
 test('Повреждённое тело задания не попадает в журнал коннектора', async t=>{
   const stop=new AbortController();
-  const lines=[];
+  const lines=[],events=[];
   let offered=false;
   const base=await listen(t,createServer(async(req,res)=>{
     let bytes='';
@@ -618,15 +618,18 @@ test('Повреждённое тело задания не попадает в 
       if (offered) stop.abort();
       else {
         offered=true;
-        return res.end(JSON.stringify({id:'job',model:info.model,download:true}));
+        return res.end(JSON.stringify({id:'job',requestId:'0123456789ab',model:info.model,download:true}));
       }
     }
     res.end('{}');
   }));
-  await connect({base,key:secret(),local:info,log:line=>lines.push(line),
+  await connect({base,key:secret(),local:info,log:line=>lines.push(line),diagnostic:(...args)=>events.push(args),
     signal:AbortSignal.any([stop.signal,AbortSignal.timeout(3000)])});
   assert.equal(stop.signal.aborted,true);
-  assert.doesNotMatch(lines.join(' '),/CANARY/);
+  assert.doesNotMatch(JSON.stringify({lines,events}),/CANARY/);
+  assert.deepEqual(events.map(([event,,,label])=>[event,label]),[
+    ['job_start','0123456789ab'],['job_download_failed','0123456789ab']
+  ]);
 });
 
 test('До загрузки всего задания коннектор подтверждает его ID и принимает отмену', async t => {

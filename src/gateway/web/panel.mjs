@@ -213,11 +213,49 @@ function describeEvent(event) {
     process_exit:'Рабочий процесс завершился с ошибкой',worker_offline:'Истёк срок ожидания связи',
     worker_disconnected:'Коннектор отключился',start:'Запуск',start_failed:'Не удалось запустить процесс',
     retry:'Повторный запуск',retry_limit:'Попытки исчерпаны',desktop_error:'Ошибка приложения',
-    online:'Сервер в пуле',offline:'Сервер вне пула',gateway_error:'Нет связи со шлюзом'};
+    online:'Сервер в пуле',offline:'Сервер вне пула',gateway_error:'Нет связи со шлюзом',
+    gateway_timeout:'Шлюз не ответил вовремя',
+    gateway_dns:'Не удалось определить адрес шлюза',
+    gateway_tls:'Ошибка TLS при подключении к шлюзу',
+    gateway_refused:'Шлюз отклонил соединение',
+    gateway_network:'Ошибка сети при подключении к шлюзу',
+    gateway_http:'Ответ шлюза с ошибкой',
+    gateway_invalid:'Некорректный ответ шлюза',
+    load_start:'Началась загрузка модели',
+    load_ok:'Модель загружена и проверена',
+    load_timeout:'Время загрузки истекло',
+    load_cancelled:'Ожидание загрузки отменено',
+    load_failed:'Не удалось загрузить модель',
+    load_mismatch:'После загрузки модель или контекст не совпали',
+    unload_start:'Началась выгрузка модели',
+    unload_ok:'Модель выгружена',
+    unload_timeout:'Время выгрузки истекло',
+    unload_cancelled:'Выгрузка отменена',
+    unload_busy:'Выгрузка пропущена из-за занятости',
+    unload_failed:'Выгрузка не подтверждена',
+    model_missing:'Модель исчезла из памяти',
+    model_invalid:'Изменилась модель или экземпляр движка',
+    model_status:'Движок не подтвердил состояние модели',
+    model_unconfirmed:'Штатная выгрузка не подтверждена',
+    job_start:'Принято задание',
+    job_engine:'Задание передано на обработку',
+    job_upload:'Началась передача результата',
+    job_ok:'Шлюз принял результат',
+    job_engine_failed:'Ошибка движка',
+    job_download_failed:'Ошибка получения задания',
+    job_upload_failed:'Не удалось передать результат',
+    job_cancelled:'Обработка отменена',
+    job_timeout:'Истекло время обработки',
+    job_invalid:'Задание отклонено коннектором'};
   const updates={enabled:'включено',disabled:'выключено',checking:'проверка',downloading:'загрузка',
     ready:'готово',installing:'установка',unknown:'нет данных'};
   const fields=[reasons[event.reason] ?? 'Причина неизвестна'];
-  if (Number.isInteger(event.exitCode)) fields.push('код '+event.exitCode);
+  if (event.requestId) fields.push('ID '+event.requestId);
+  if (Number.isInteger(event.durationMs)) fields.push(event.durationMs+' мс');
+  if (Number.isInteger(event.exitCode) && event.exitCode!==0) {
+    const http=/^(job_|gateway_http|load_|unload_)/.test(event.reason);
+    fields.push((http?'HTTP ':'код ')+event.exitCode);
+  }
   if (event.update) fields.push('обновление — '+updates[event.update]);
   return fields.join(' · ');
 }

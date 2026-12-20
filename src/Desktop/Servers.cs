@@ -32,7 +32,21 @@ public partial class ConnectorWindow
     {
         _workers.Add(worker);
         worker.ConnectionChanged+=_desktopWatch.Track;
-        worker.Log+=line=>Dispatcher.InvokeAsync(()=>Log((worker==Primary ? "" : worker.Profile[..6]+" · ")+line));
+        worker.Log+=line=>Dispatcher.InvokeAsync(()=>LogServer(worker,line));
+    }
+
+    private void LogServer(Worker worker,string text)
+    {
+        string? device=StateOf(worker)?.Id;
+        if (device==null)
+        {
+            try { device=worker.DeviceId; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+            {
+                // A missing local key must not hide an error or interrupt the UI.
+            }
+        }
+        Log((device ?? (worker==Primary ? "Основной сервер" : worker.Profile[..6]))+" · "+text);
     }
 
     private static string CanonicalAddress(string address)
@@ -77,7 +91,7 @@ public partial class ConnectorWindow
                 EnsureUnique(worker,server.Origin);
                 if (!_exiting) worker.Start(server,recovered);
             }
-            catch (Exception ex) { Log("Автоподключение пропущено. "+ex.Message); }
+            catch (Exception ex) { LogServer(worker,"Автоподключение пропущено · "+ex.GetType().Name); }
         }
     }
 

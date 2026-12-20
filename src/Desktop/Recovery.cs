@@ -3,19 +3,29 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace ShoggothConnector;
 
 // Stored separately for each profile. Never persist output, URLs or exception text.
-internal sealed record DiagnosticEntry(long Time,string Reason,int Code,string Update);
+internal sealed record DiagnosticEntry(long Time,string Reason,int Code,string Update,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? RequestId=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] int? DurationMs=null);
 
 internal static class RecoveryLog
 {
-    private sealed record Entry(DateTimeOffset Time,string Reason,int Code,string Update);
+    private sealed record Entry(DateTimeOffset Time,string Reason,int Code,string Update,string? RequestId=null,int? DurationMs=null);
+    // stdout callbacks and the desktop poll can record events concurrently.
+    private static readonly Lock WriteLock=new();
     // Rebuild every field from an allowlist. Neither the UI text nor raw log lines are uploadable.
     public static DiagnosticEntry[] Snapshot(string directory,DateTimeOffset now)
+    {
+        lock (WriteLock) return SnapshotLocked(directory,now);
+    }
+
+    private static DiagnosticEntry[] SnapshotLocked(string directory,DateTimeOffset now)
     {
         var path=Path.Combine(directory,"recovery.jsonl");
         if (!File.Exists(path)) return [];
@@ -26,14 +36,19 @@ internal static class RecoveryLog
             try { item=JsonSerializer.Deserialize<Entry>(line); }
             catch (JsonException) { continue; }
             if (item==null || item.Time>now || item.Time<=now.AddHours(-72).AddMinutes(1)) continue;
-            if (item.Reason is not ("start" or "stop" or "retry" or "retry_limit" or "restart" or "update"
+            if (item.Reason==null || !DiagnosticEvents.ValidDetails(item.RequestId,item.DurationMs)) continue;
+            if (!DiagnosticEvents.Known(item.Reason) && item.Reason is not ("start" or "stop" or "retry" or "retry_limit" or "restart" or "update"
                 or "desktop_error" or "start_failed" or "process_exit" or "online" or "offline" or "gateway_error"
                 or "engine_unavailable")) continue;
             if (item.Update is not ("enabled" or "disabled" or "checking" or "downloading" or "ready" or "installing" or "unknown")) continue;
-            entries.Add(new(item.Time.ToUnixTimeMilliseconds(),item.Reason,item.Code,item.Update));
+            entries.Add(new(item.Time.ToUnixTimeMilliseconds(),item.Reason,item.Code,item.Update,item.RequestId,item.DurationMs));
         }
         return entries.TakeLast(60).ToArray();
     }
+
+    public static void Record(string directory,DiagnosticEntry entry) =>
+        Rewrite(directory,DateTimeOffset.UtcNow,new Entry(DateTimeOffset.FromUnixTimeMilliseconds(entry.Time),
+            entry.Reason,entry.Code,entry.Update,entry.RequestId,entry.DurationMs));
 
     public static void Prune(string directory,DateTimeOffset now) => Rewrite(directory,now,null);
 
@@ -50,6 +65,16 @@ internal static class RecoveryLog
     }
 
     private static void Rewrite(string directory,DateTimeOffset now,Entry? entry)
+    {
+        lock (WriteLock)
+        {
+            // Callers can acquire the lock out of timestamp order. Do not prune a concurrent writer as future-dated.
+            var acquired=DateTimeOffset.UtcNow;
+            RewriteLocked(directory,now>acquired ? now : acquired,entry);
+        }
+    }
+
+    private static void RewriteLocked(string directory,DateTimeOffset now,Entry? entry)
     {
         var path=Path.Combine(directory,"recovery.jsonl");
         try
@@ -100,7 +125,16 @@ internal sealed partial class Worker
     internal static DiagnosticEntry[] Incident(DiagnosticEntry[] entries,string cause)
     {
         int start=Array.FindLastIndex(entries,e=>e.Reason==cause);
-        if (start<0 || entries[^1].Reason!="online") return [];
+        if (start<0) return [];
+        int end=Array.FindLastIndex(entries,e=>e.Reason=="online");
+        if (end<=start) return [];
+        entries=entries[..(end+1)];
+        // Missed poll intervals are appended only on reconnect. Include errors that occurred inside the gap.
+        if (cause is "offline" or "engine_unavailable")
+        {
+            long since=entries[start].Time;
+            return entries.Where(e=>e.Time>=since).OrderBy(e=>e.Time).ToArray();
+        }
         return entries[start..];
     }
 
@@ -111,7 +145,6 @@ internal sealed partial class Worker
         {
             _pendingReport=null;
             _recoveryCause=null;
-            return;
         }
         try
         {
@@ -125,11 +158,14 @@ internal sealed partial class Worker
                         RecoveryLog.RecordGap(_directory,notice.Time,cause);
                     RecordEvent("online");
                     _lastConnection="online";
-                    _pendingReport=Incident(DiagnosticEntries(),cause);
-                    _reportAttempts=0;
+                    if (enabled)
+                    {
+                        _pendingReport=Incident(DiagnosticEntries(),cause);
+                        _reportAttempts=0;
+                    }
                 }
             }
-            if (_pendingReport is not {Length:>0} entries || now<_sendAfter || !Registered) return;
+            if (!enabled || _pendingReport is not {Length:>0} entries || now<_sendAfter || !Registered) return;
             _reportAttempts++;
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(3));
             using var response=await Post("worker/diagnostics",DeviceKey,
@@ -158,6 +194,17 @@ internal sealed partial class Worker
         if (_lastConnection==reason) return;
         _lastConnection=reason;
         RecordEvent(reason);
+    }
+
+    internal void ObserveGatewayFailure(Exception error)
+    {
+        var (reason,code)=DiagnosticEvents.GatewayFailure(error);
+        string signature=reason+":"+code;
+        if (_lastConnection==signature) return;
+        _lastConnection=signature;
+        var entry=new DiagnosticEntry(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),reason,code,_update);
+        RecoveryLog.Record(_directory,entry);
+        Log?.Invoke(DiagnosticEvents.Describe(entry));
     }
 
     private void RecordEvent(string reason) =>

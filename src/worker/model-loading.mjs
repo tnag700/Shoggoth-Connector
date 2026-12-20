@@ -60,7 +60,7 @@ export async function inspectLoadingSupport(local,signal) {
 
 // Только штатная выгрузка этого экземпляра даёт право на последующую загрузку.
 // Маркер переживает перезапуск Desktop, не содержит ключей и параметров запроса.
-export async function modelLoading(local,signal,{readMarker,saveMarker,notify,timer,getIdleMinutes=()=>minIdleMinutes,now=()=>performance.now()}) {
+export async function modelLoading(local,signal,{readMarker,saveMarker,notify,diagnostic=()=>{},timer,getIdleMinutes=()=>minIdleMinutes,now=()=>performance.now()}) {
   const status=await inspectLoadingSupport(local,signal);
   const {started}=status;
   const {origin,model,context}=local;
@@ -79,13 +79,16 @@ export async function modelLoading(local,signal,{readMarker,saveMarker,notify,ti
   else if (status.loaded===true && status.loading===false) {
     saveMarker('');
     set('ready');
-  } else failed('Нет подтверждения штатной выгрузки. Проверьте модель в Basalt.');
+  } else {
+    diagnostic('model_unconfirmed');
+    failed('Нет подтверждения штатной выгрузки. Проверьте модель в Basalt.');
+  }
 
   async function current(token) {
     const s=await probe(local,'/v1/status',token);
     if (!s) throw Error('Basalt не ответил на запрос состояния модели.');
     if (!matches(s,local) || s.started!==started || local.model!==model || local.context!==context)
-      throw Error('Изменился экземпляр Basalt, модель или контекст. Проверьте подключение.');
+      throw Object.assign(Error('Изменился экземпляр Basalt, модель или контекст. Проверьте подключение.'),{mismatch:true});
     return s;
   }
 
@@ -128,7 +131,7 @@ export async function modelLoading(local,signal,{readMarker,saveMarker,notify,ti
     if (!response.ok) {
       await response.body?.cancel();
       if (action==='unload' && response.status===409) return false;
-      throw Error('Basalt /v1/'+action+' вернул HTTP '+response.status);
+      throw Object.assign(Error('Basalt /v1/'+action+' вернул HTTP '+response.status),{status:response.status});
     }
     const result=await response.json();
     if (result.model!==model || result.status!==action+'ed') throw Error('Basalt не подтвердил /v1/'+action);
@@ -148,19 +151,37 @@ export async function modelLoading(local,signal,{readMarker,saveMarker,notify,ti
       }
       if (state==='failed' && s.loaded===false && s.loading===false && readMarker()===marker)
         set('loadable');
-      if (state==='ready') failed('Модель пропала из памяти без команды коннектора.');
+      if (state==='ready') {
+        diagnostic('model_missing');
+        failed('Модель пропала из памяти без команды коннектора.');
+      }
     } catch (e) {
       activity();
-      if (!signal.aborted) set('failed',e.message);
+      if (!signal.aborted) {
+        if (state!=='failed') diagnostic(e.mismatch?'model_invalid':'model_status');
+        set('failed',e.message);
+      }
     }
     return false;
   }
 
+  function outcome(action,error,token) {
+    if (token.reason?.name==='TimeoutError' || error.name==='TimeoutError') return action+'_timeout';
+    if (token.aborted || signal.aborted) return action+'_cancelled';
+    return action==='load' && error.mismatch ? 'load_mismatch' : action+'_failed';
+  }
+
   async function unload() {
+    const started=now();
+    diagnostic('unload_start');
     try {
       // Повторная проверка после разрешения шлюза. Basalt также атомарно отказывает при занятом движке.
-      if (state!=='ready' || !await canUnload(await current(signal))) return;
+      if (state!=='ready' || !await canUnload(await current(signal))) {
+        diagnostic('unload_busy',0,now()-started);
+        return;
+      }
       if (!await command('unload',AbortSignal.any([signal,AbortSignal.timeout(15000)]))) {
+        diagnostic('unload_busy',409,now()-started);
         activity();
         return;
       }
@@ -168,25 +189,35 @@ export async function modelLoading(local,signal,{readMarker,saveMarker,notify,ti
       if (s.loaded!==false || s.loading!==false) throw Error('Модель осталась в памяти.');
       saveMarker(marker);
       set('loadable');
+      diagnostic('unload_ok',0,now()-started);
     } catch (e) {
+      diagnostic(outcome('unload',e,signal),e.status,now()-started);
       activity();
       if (!signal.aborted) failed(e.message);
     }
   }
 
-  async function load(token,stopped=()=>false) {
+  async function load(token,stopped=()=>false,requestId) {
+    const started=now();
+    diagnostic('load_start',0,undefined,requestId);
     try {
       if (state!=='loadable' || readMarker()!==marker) throw Error('Нет разрешения на загрузку.');
       set('loading');
       const before=await current(token);
-      if (stopped()) { set('loadable'); return; }
+      if (stopped()) {
+        set('loadable');
+        diagnostic('load_cancelled',0,now()-started,requestId);
+        return;
+      }
       if (before.loaded===false && before.loading===false) await command('load',token);
       const after=await current(token);
       if (after.loaded!==true || after.loading!==false || after.asleep!==false ||
-          after.context?.max_positions!==context) throw Error('Basalt не подтвердил готовность модели.');
+          after.context?.max_positions!==context) throw Object.assign(Error('Basalt не подтвердил готовность модели.'),{mismatch:true});
       saveMarker('');
       set('ready');
+      diagnostic('load_ok',0,now()-started,requestId);
     } catch (e) {
+      diagnostic(outcome('load',e,token),e.status,now()-started,requestId);
       if (!signal.aborted) {
         const reason=token.reason?.name==='TimeoutError' ? 'Истекло время ожидания загрузки модели.' :
           'Ожидание загрузки прекращено.';
