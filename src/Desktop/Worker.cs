@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -19,8 +20,15 @@ internal sealed record Settings(int Port = 0, string Model = "", bool LaunchAtLo
     bool StartHidden = false, bool HideOnClose = true, bool ConnectOnLaunch = true, bool AutoUpdate = true,
     string Server = "", string[]? Models = null, string Description = "", string Theme = "system", string Protocol = "auto",
     Dictionary<string,string>? ModelDescriptions = null, bool? CheckForUpdates = null, bool OpenCodeOwners = false,
-    bool UpdateNotifications = false, bool ShareHardware = false, bool AutoDiagnostics = true)
+    bool UpdateNotifications = false, bool ShareHardware = false, bool AutoDiagnostics = true, bool IdleUnload = false,
+    int IdleMinutes = Settings.MinIdleMinutes)
 {
+    internal const int MinIdleMinutes=15;
+    internal const int MaxIdleMinutes=1440;
+    internal static bool TryParseIdleMinutes(string text,out int minutes) =>
+        int.TryParse(text.Trim(),NumberStyles.None,CultureInfo.InvariantCulture,out minutes) &&
+        minutes is >=MinIdleMinutes and <=MaxIdleMinutes;
+
     // Older versions had one switch. Keep background activity off if the user disabled it.
     internal bool ChecksEnabled => CheckForUpdates ?? AutoUpdate;
     internal bool ShouldNotifyUpdates => ChecksEnabled && UpdateNotifications;
@@ -87,6 +95,7 @@ internal sealed partial class Worker : IDisposable
     public Settings Options { get; private set; }
     public bool Confirmed => !File.Exists(Private("confirm"));
     public void RequireConfirmation() => Save("confirm","1");
+    internal volatile string? ModelStatus;
     public string? ActiveAddress { get; private set; }
     public string[] DetectedModels { get; private set; } = [];
     public bool Registered => File.Exists(Private("device.dpapi"));
@@ -115,6 +124,9 @@ internal sealed partial class Worker : IDisposable
         }
         try { Options = JsonSerializer.Deserialize<Settings>(Read("ui.json"),Json) ?? new(); }
         catch (JsonException) { Options = new(); }
+        // Ранее в основном профиле можно было сохранить интервал от 1 до 14 минут.
+        if (Options.IdleMinutes is >0 and <Settings.MinIdleMinutes)
+            Options=Options with { IdleMinutes=Settings.MinIdleMinutes };
         _update=Options.ChecksEnabled && Options.AutoUpdate ? "enabled" : "disabled";
         // Keep the address of the legacy local API key intact across the upgrade.
         if (Options.Port>0 && Options.Server.Length==0)
@@ -125,6 +137,10 @@ internal sealed partial class Worker : IDisposable
     public void Configure(Settings next,string password,bool clearKey)
     {
         ValidateKeyTarget(next.Server,password,clearKey);
+        if (next.IdleMinutes is <Settings.MinIdleMinutes or >Settings.MaxIdleMinutes)
+            throw new ArgumentException("Введите целое число минут от 15 до 1440.");
+        if (next.IdleUnload && next.Models is not {Length:1})
+            throw new ArgumentException("Для выгрузки выберите одну модель Basalt.");
         if (next.Server.Length==0 && password.Length>0)
             throw new ArgumentException("Для ключа API укажите адрес сервера.");
         if (Profile.Length==0 && (next.LaunchAtLogin!=Options.LaunchAtLogin || next.StartHidden!=Options.StartHidden))
@@ -170,6 +186,7 @@ internal sealed partial class Worker : IDisposable
         };
         start.Environment["SHOGGOTH_PROFILE"]=Profile;
         start.Environment["SHOGGOTH_CONNECTOR_VERSION"]=Updates.Current.ToString(3);
+        start.Environment.Remove("SHOGGOTH_CHECK_UNLOAD");
         start.Environment.Remove("GPU_PORT");
         start.Environment.Remove("GPU_MODEL");
         start.Environment["GPU_SERVER"]=Options.Server;
@@ -200,12 +217,13 @@ internal sealed partial class Worker : IDisposable
         return server;
     }
 
-    public Task<ModelList> Discover(string server,string password,bool clearKey,string protocol)
+    public Task<ModelList> Discover(string server,string password,bool clearKey,string protocol,string? idleModel=null)
     {
         ValidateKeyTarget(server,password,clearKey);
         var start=Node("catalog");
         start.Environment["GPU_SERVER"]=server;
         start.Environment["GPU_PROTOCOL"]=protocol;
+        if (idleModel!=null) start.Environment["SHOGGOTH_CHECK_UNLOAD"]=idleModel;
         string key=password.Length==0 && !clearKey && HasEngineKey ? Vault.Load("engine-key",_directory) : password;
         return ReadJson<ModelList>(start,key);
     }
@@ -249,6 +267,7 @@ internal sealed partial class Worker : IDisposable
         try { child.Start(); }
         catch { child.Dispose(); throw; }
         _process?.Dispose();
+        ModelStatus=null;
         _process=child;
         Interlocked.Exchange(ref _connectionNotice,null);
         _started=DateTimeOffset.UtcNow;
@@ -262,6 +281,15 @@ internal sealed partial class Worker : IDisposable
     private void Report(object sender,DataReceivedEventArgs line)
     {
         var s=line.Data;
+        if (s!=null && s.StartsWith("@model:",StringComparison.Ordinal))
+        {
+            if (ReferenceEquals(_process,sender) && s.Split(':',4) is [_,var instance,var state,var reason] && instance==_instance)
+                ModelStatus=state switch {
+                    "ready"=>"Готова", "loading"=>"Загружается", "loadable"=>"Выгружена",
+                    "failed"=>"Ошибка модели. "+reason, _=>null
+                };
+            return;
+        }
         // Only this child's first successful poll or recovery can trigger a report.
         if (s!=null && s.StartsWith("@connection:",StringComparison.Ordinal))
         {
@@ -286,6 +314,13 @@ internal sealed partial class Worker : IDisposable
         try { await process.StandardInput.WriteLineAsync(installing ? "drain" : "restart"); }
         catch (IOException) when (process.HasExited) { return; }
         await process.WaitForExitAsync();
+    }
+
+    // Подтверждение проверяют и автозапуск, и восстановление после сбоя Desktop.
+    public Task Disconnect()
+    {
+        RequireConfirmation();
+        return Stop();
     }
 
     public async Task Stop()
@@ -338,7 +373,7 @@ internal sealed partial class Worker : IDisposable
     {
         if (Profile.Length==0 || IsRunning || Registered) throw new InvalidOperationException("Сначала отвяжите сервер.");
         ClearHistory();
-        foreach (var file in new[]{"ui.json","engine-key.dpapi","stop","running.pid","confirm"})
+        foreach (var file in new[]{"ui.json","engine-key.dpapi","stop","running.pid","confirm","unloaded.json"})
             File.Delete(Private(file));
         foreach (var file in Directory.GetFiles(_directory,"pending-*.dpapi")) File.Delete(file);
         Directory.Delete(_directory);

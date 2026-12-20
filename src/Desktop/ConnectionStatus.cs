@@ -93,7 +93,7 @@ public partial class ConnectorWindow
         if (!_worker.Registered) return ("Не подключён","Offline","Muted",
             "Чтобы делиться моделями, привяжите подключение в «Обзоре». Для работы с чужими моделями достаточно войти в аккаунт.");
         if (_worker.Recovering) return ("Восстановление","Warn","WarnInk",
-            "Рабочий процесс завершился. Следующую попытку можно отменить кнопкой «Отключиться».");
+            "Рабочий процесс завершился. Следующую попытку можно отменить кнопкой «Отключить от шлюза».");
         if (!_worker.IsRunning) return ("Отключён","Offline","Muted",
             "Шлюз не отправляет сюда запросы. Запустите движок и нажмите «Подключиться» в «Обзоре».");
         if (_gatewayOnline==false) return ("Нет связи","Warn","WarnInk",
@@ -106,6 +106,10 @@ public partial class ConnectorWindow
             "Администратор приостановил выдачу задач. Обратитесь к нему, чтобы снять ограничение.");
         if (_state.LocalPaused) return ("На паузе","Waiting","WaitingInk",
             "Шлюз не выдаёт новых задач. Чтобы снова получать запросы участников, включите «Принимать задачи» в «Обзоре».");
+        if (_worker.ModelStatus is string status && status is "Выгружена" or "Загружается")
+            return (status,"Waiting","WaitingInk","Задание будет передано только после проверки готовности модели.");
+        if (_worker.ModelStatus is string problem && problem.StartsWith("Ошибка",StringComparison.Ordinal))
+            return ("Ошибка модели","Warn","WarnInk",problem);
         if (_state.Busy || _state.InFlight) return ("Генерация","Soft","Accent",
             "Сервер обрабатывает запрос. Чтобы закончить ответ и не получать новых задач, выключите «Принимать задачи».");
         if (!_state.Accepting) return ("Не принимает","Waiting","WaitingInk",

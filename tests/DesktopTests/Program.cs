@@ -97,6 +97,22 @@ var multi=new GatewayOverview([
     new("fedcba654321","user","OpenAI","",[new("a",2048)],true,0,null)
 ],[new("a",7)]);
 multi.Validate();
+Check(first.Options.IdleMinutes==15,"Неверный интервал по умолчанию");
+Check(Settings.TryParseIdleMinutes("15",out int minimum) && minimum==15,"Минимальный простой");
+Check(Settings.TryParseIdleMinutes("1440",out int maximum) && maximum==1440,"Максимальный простой");
+foreach (string value in new[]{"","14","0","-1","15.5","1441","30 мин","99999999999"})
+    Check(!Settings.TryParseIdleMinutes(value,out _),"Принят неверный интервал "+value);
+var oldProfile=Path.Combine(directory,"old-timer");
+Directory.CreateDirectory(oldProfile);
+File.WriteAllText(Path.Combine(oldProfile,"ui.json"),"""{"idleMinutes":7,"loadTimeoutSeconds":1,"theme":"dark"}""");
+using (var old=new Worker(storage:oldProfile))
+{
+    Check(old.Options is { IdleMinutes:15, Theme:"dark" },"Не перенесены старые настройки");
+    try { old.Configure(old.Options with { IdleMinutes=14 },"",false); throw new Exception("Сохранён слишком короткий интервал"); }
+    catch (ArgumentException) { }
+    old.Configure(old.Options,"",false);
+    Check(!File.ReadAllText(Path.Combine(oldProfile,"ui.json")).Contains("loadTimeoutSeconds"),"Остался локальный срок загрузки");
+}
 Check(!new Settings().ShareHardware,"Публикация нагрузки должна быть добровольной");
 var measured=multi.Servers[0] with {
     Performance=new(72,[new("b",2,123,1,87,1040,458,0,30,0)],new(85,800,400,4096,8192,900,60,55))
@@ -147,6 +163,10 @@ try
         var secret="engine-"+i;
         var models=await w.Discover(address,secret,false,"auto");
         Check(models.Models.Single()=="model-"+i,"Неверная модель сервера");
+        try {
+            await w.Discover(address,secret,false,"auto",models.Models.Single());
+            throw new Exception("Принята выгрузка без API управления моделью");
+        } catch (IOException ex) when (ex.Message.Contains("Basalt")) { }
         w.Configure(new Settings(Server:address,Models:models.Models,Description:"Сервер "+i,
             ModelDescriptions:new() { [models.Models.Single()]="Ревью "+i, ["hidden"]="Скрытая" }),secret,false);
         await w.Attach(account);
@@ -192,6 +212,10 @@ try
     var listed=overview.Servers.Single(s=>s.Id==first.DeviceId);
     Check(listed.Description=="Сервер 0" && listed.Models.Single().Description=="Ревью 0","Описание потеряно");
     await OpenCodeTests.Run(args[1],url,account,args[5..]);
+    first.Configure(first.Options with { IdleMinutes=17 },"",false);
+    using (var restoredTimers=new Worker(first.Profile,directory))
+        Check(restoredTimers.Options is { IdleMinutes:17, IdleUnload:false },
+            "Интервал не сохранён или публикация изменилась");
     first.Configure(first.Options with { Description="Изменено",ModelDescriptions=new() {["model-0"]="Код"} },"",false);
     await WaitFor(async ()=> (await account.Overview(CancellationToken.None)).Servers
         .Any(s=>s.Id==first.DeviceId && s.Description=="Изменено" && s.Models.Single().Description=="Код"));
@@ -286,8 +310,12 @@ try
     await second.Supervise(tick.AddMinutes(3),"enabled",autoDiagnostics:false);
     await second.Supervise(tick.AddMinutes(4),"enabled");
     Check(relay.Automatic.Count==2,"Opt-out leaked a deferred report");
-    await second.Stop();
+    Check(!second.Options.IdleUnload,"Выгрузка включилась без согласия владельца");
+    await second.Disconnect();
+    using (var restored=new Worker(second.Profile,directory))
+        Check(!restored.Confirmed && !restored.ConnectedOrRecovering,"Отключение потеряно при перезапуске");
     second.Start(await second.Inspect());
+    Check(second.Confirmed,"Явный запуск не снял запрет восстановления");
     await WaitFor(async ()=> (await account.Overview(CancellationToken.None)).Servers.Any(s=>s.Id==second.DeviceId));
     await account.Revoke(first.DeviceId!);
     await first.Stop();

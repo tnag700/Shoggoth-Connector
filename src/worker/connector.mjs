@@ -1,5 +1,6 @@
 import { Readable } from 'node:stream';
 import { json as readJson } from 'node:stream/consumers';
+import { inspectLoadingSupport, modelLoading, readIdleMinutes, sharedIdleTimer } from './model-loading.mjs';
 import { gauges } from './gauges.mjs';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -181,12 +182,33 @@ export function watchDesktopPipe(stream,detach) {
   });
 }
 
-export async function connect({ base, key, local, signal, log = console.log, health, shareHardware = () => false,
+async function loadForJob(lifecycle,offer,poll,signal,draining) {
+  const heartbeat={loadId:offer.loadId,loadState:'loading',busy:true};
+  const ack=await poll({...heartbeat,confirmLoad:true});
+  if (!ack.startLoad || signal.aborted || draining()) return;
+  const abort=new AbortController();
+  const timeout=ack.loadTimeoutMs ?? 180000;
+  if (!Number.isSafeInteger(timeout) || timeout<=0) return;
+  const token=AbortSignal.any([signal,abort.signal,AbortSignal.timeout(Math.min(timeout,2147483647))]);
+  const done=lifecycle.load(token,draining);
+  try {
+    while (await Promise.race([done.then(()=>false),sleep(1200,true)])) {
+      if (token.aborted || draining()) break;
+      const status=await poll(heartbeat);
+      if (status.cancel || status.paused) break;
+    }
+  } finally {
+    abort.abort();
+    await done;
+  }
+}
+
+export async function connect({ base, key, local, signal, lifecycle, log = console.log, health, shareHardware = () => false,
     draining = () => false, reason = () => 'stop', instance=randomBytes(16).toString('hex'), update = () => undefined,
     connected = () => {} }) {
   let pollSequence=0;
   const leave=(cause,token)=>exchange(base,'/worker/leave',key,{instance,reason:cause,update:update()},token);
-  let misses=0;
+  let misses=0, reportLoadFailure=false;
   let lastDetails, refreshDetailsAt = 0;
   const samples=gauges(local,signal);
   let running, retry = 1000, online = false;
@@ -197,7 +219,9 @@ export async function connect({ base, key, local, signal, log = console.log, hea
     // Heartbeats and cancellation remain active until its result reaches the gateway.
     while (!signal.aborted && (running || !draining())) {
       try {
-        if (!running && health && !await health()) {
+        if (running) lifecycle?.activity();
+        const idleUnload=!running && lifecycle && !reportLoadFailure ? await lifecycle.prepare() : false;
+        if (!running && (!lifecycle || lifecycle.state==='ready') && health && !await health()) {
           // Withhold new polls during confirmation. A single slow /models need not evict the worker.
           if (online && ++misses<3) {
             await sleep(1000,undefined,{signal});
@@ -215,13 +239,16 @@ export async function connect({ base, key, local, signal, log = console.log, hea
         const current = running;
         const details = JSON.stringify(local.details);
         const publish = !online || details!==lastDetails || Date.now() >= refreshDetailsAt;
-        const job = await exchange(base, '/worker/poll', key,
+        const poll = fields => exchange(base, '/worker/poll', key,
           { instance, pollSequence:++pollSequence, model:local.model, context:local.context, engine:local.engine,
             protocol:local.protocol, engineName:local.displayEngine, connectorVersion, chatParts:1, jobDownload:1, details:publish ? local.details : undefined,
             models:local.models?.length > 1 || local.models?.[0]?.description ? local.models : undefined,
             description:local.description,
             ...samples(current,shareHardware()),
-            busy:local.busy, running:current?.id, queue:local.queue }, signal);
+            busy:local.busy, running:current?.id, queue:local.queue, ...fields }, signal);
+        const job=await poll(lifecycle ? {loadState:lifecycle.state,idleUnload,
+          busy:lifecycle.state!=='ready' || local.busy} : {});
+        if (job.failed || job.paused) reportLoadFailure=false;
         if (publish) { lastDetails=details; refreshDetailsAt=Date.now()+30000; }
         retry = 1000;
         // Ignore duplicate poll responses. Only confirm recovery after a real gateway reply.
@@ -240,16 +267,25 @@ export async function connect({ base, key, local, signal, log = console.log, hea
         if (current) {
           if (job.cancel) current.abort.abort();
           await Promise.race([current.done, sleep(1200)]);
-        } else if (job.busy || job.paused) {
+        } else if (job.unload && idleUnload && !draining()) {
+          await lifecycle.unload();
+        } else if (job.loadId && job.model===local.model && lifecycle?.state==='loadable' && !draining()) {
+          try { await loadForJob(lifecycle,job,poll,signal,draining); }
+          finally {
+            // Basalt может закончить загрузку уже после истечения срока ожидания.
+            // Сначала освобождаем резерв на шлюзе, затем снова проверяем готовность.
+            reportLoadFailure=lifecycle.state==='failed';
+          }
+        } else if (job.busy || job.paused || job.failed) {
           await sleep(1800, undefined, { signal });
-        } else if (job.id) {
+        } else if (job.id && (!lifecycle || lifecycle.state==='ready')) {
           const abort = new AbortController();
           const jobSignal = AbortSignal.any([signal, abort.signal, AbortSignal.timeout(605000)]);
           log('Слот занят.');
           running = { id: job.id, model:job.download ? job.model : job.request.model, signal:jobSignal, abort };
           running.done = generate(base, key, local, job, jobSignal)
             .catch(e => { if (!jobSignal.aborted) log(e.message); })
-            .finally(() => { abort.abort(); running = undefined; log('Слот свободен.'); });
+            .finally(() => { abort.abort(); running = undefined; lifecycle?.activity(); log('Слот свободен.'); });
         } else if (job.retry) {
           throw Error('Это устройство уже подключено.');
         }
@@ -345,6 +381,12 @@ async function main() {
     let key = '';
     process.stdin.setEncoding('utf8');
     for await (const chunk of process.stdin) key += chunk;
+    if (process.env.SHOGGOTH_CHECK_UNLOAD) {
+      const local=await inspect(address, [process.env.SHOGGOTH_CHECK_UNLOAD],key.trim(),mode);
+      await inspectLoadingSupport(local,AbortSignal.timeout(5000));
+      console.log(JSON.stringify({protocol:local.protocol,models:[local.model]}));
+      return;
+    }
     const {list,protocol} = await discover(address || '', key.trim(),mode);
     console.log(JSON.stringify({protocol,models:list.map(m=>m.id)}));
     return;
@@ -424,6 +466,20 @@ async function main() {
     };
     const state = await exchange(gatewayUrl,'/worker/control',key,{},stop.signal).catch(() => null);
     if (state?.localPaused || state?.paused) console.log('Сервер на паузе. Настройки — Control.cmd.');
+    let lifecycle;
+    if (action==='desktop' && saved.idleUnload===true) {
+      if (!state) throw Error('Не удалось проверить поддержку загрузки на шлюзе.');
+      if (state?.modelLoading!==1 || saved.server!==address || selected?.length!==1 ||
+          saved.models?.length!==1 || saved.models[0]!==local.model)
+        throw Object.assign(Error('Проверьте выбранную модель и поддержку загрузки на шлюзе.'),{exitCode:78});
+      lifecycle=await modelLoading(local,stop.signal,{
+        timer:sharedIdleTimer(join(home,'private','idle.activity')),
+        getIdleMinutes:()=>readIdleMinutes(join(home,'private','ui.json')),
+        readMarker:()=>read('unloaded.json'),
+        saveMarker:value=>value ? writeFileSync(file('unloaded.json'),value) : remove('unloaded.json'),
+        notify:(state,reason)=>console.log('@model:'+process.env.SHOGGOTH_WORKER_INSTANCE+':'+state+':'+reason)
+      }).catch(e=>{ throw Object.assign(e,{exitCode:78}); });
+    }
     function shareHardware() {
       if (action!=='desktop') return false;
       try {
@@ -440,11 +496,11 @@ async function main() {
       } else if (line.startsWith('update:')) updateState=line.slice(7);
     });
     try {
-      await connect({ base:gatewayUrl,key,local,signal:stop.signal,health:check,shareHardware,
+      await connect({ base:gatewayUrl,key,local,signal:stop.signal,health:check,shareHardware,lifecycle,
         connected:(reason,at)=>{
           if(action==='desktop') console.log('@connection:'+process.env.SHOGGOTH_WORKER_INSTANCE+':'+reason+':'+at);
         },
-        instance:process.env.SHOGGOTH_WORKER_INSTANCE,draining:()=>drain,reason:()=>cause,update:()=>updateState });
+        instance:process.env.SHOGGOTH_WORKER_INSTANCE,draining:()=>drain || existsSync(file('stop')),reason:()=>cause,update:()=>updateState });
       // Only a lost desktop can authorize a tray restart. The watcher waits
       // for process exit, after the last result, leave and PID cleanup.
       if (action==='desktop' && cause==='desktop_lost' && !stop.signal.aborted) process.exitCode=76;

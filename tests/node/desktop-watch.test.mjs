@@ -27,7 +27,7 @@ test('Восстановление окна после обрыва канала
   mkdirSync(join(root,'worker','runtime'),{recursive:true});
   mkdirSync(join(root,'shared'));
   copyFileSync(process.execPath,join(root,'worker','runtime','node.exe'));
-  for(const name of ['worker/profiles','worker/providers','worker/gauges','worker/engine-stats','shared/chat','shared/metadata'])
+  for(const name of ['worker/profiles','worker/providers','worker/gauges','worker/engine-stats','worker/model-loading','shared/chat','shared/metadata'])
     copyFileSync('src/'+name+'.mjs',join(root,name+'.mjs'));
 
   for(const mode of ['crash','stop-second','quit','update','revoked']) await t.test(mode,async t=>{

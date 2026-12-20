@@ -57,7 +57,7 @@ public partial class ConnectorWindow
     private async void RefreshGateway()
     {
         if (_poolRequest!=null || _exiting || !GatewayPage.IsVisible) return;
-        if (!_account.HasSession && !_worker.Registered)
+        if (!_account.HasSession && (!_worker.Registered || !_worker.Confirmed))
         {
             ShowPoolMessage("Войдите, чтобы видеть серверы и очередь. Подключать свой сервер не требуется.",true);
             return;

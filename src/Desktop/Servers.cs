@@ -118,8 +118,8 @@ public partial class ConnectorWindow
             }
             Add("Настроить","Изменить параметры и описания этого подключения.",()=>SelectServer(worker,true));
             if (worker.ConnectedOrRecovering)
-                Add("Отключить","Запрос на этом сервере может прерваться. Другие подключения продолжат работу.",
-                    async ()=>{await worker.Stop(); DrawServers();});
+                Add("Отключить от шлюза","Автоподключение приостановится до ручного запуска. Запрос на этом сервере может прерваться. Другие подключения продолжат работу.",
+                    async ()=>{await worker.Disconnect(); if (worker==_worker) _state=null; DrawServers();});
             else
             {
                 if (worker.Registered && options.Server.Length>0)
