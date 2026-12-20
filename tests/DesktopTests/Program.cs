@@ -147,6 +147,10 @@ try
         var secret="engine-"+i;
         var models=await w.Discover(address,secret,false,"auto");
         Check(models.Models.Single()=="model-"+i,"Неверная модель сервера");
+        try {
+            await w.Discover(address,secret,false,"auto",models.Models.Single());
+            throw new Exception("Принята выгрузка без API управления моделью");
+        } catch (IOException ex) when (ex.Message.Contains("Basalt")) { }
         w.Configure(new Settings(Server:address,Models:models.Models,Description:"Сервер "+i,
             ModelDescriptions:new() { [models.Models.Single()]="Ревью "+i, ["hidden"]="Скрытая" }),secret,false);
         await w.Attach(account);
@@ -286,8 +290,12 @@ try
     await second.Supervise(tick.AddMinutes(3),"enabled",autoDiagnostics:false);
     await second.Supervise(tick.AddMinutes(4),"enabled");
     Check(relay.Automatic.Count==2,"Opt-out leaked a deferred report");
-    await second.Stop();
+    Check(!second.Options.IdleUnload,"Выгрузка включилась без согласия владельца");
+    await second.Disconnect();
+    using (var restored=new Worker(second.Profile,directory))
+        Check(!restored.Confirmed && !restored.ConnectedOrRecovering,"Отключение потеряно при перезапуске");
     second.Start(await second.Inspect());
+    Check(second.Confirmed,"Явный запуск не снял запрет восстановления");
     await WaitFor(async ()=> (await account.Overview(CancellationToken.None)).Servers.Any(s=>s.Id==second.DeviceId));
     await account.Revoke(first.DeviceId!);
     await first.Stop();

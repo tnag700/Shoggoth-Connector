@@ -73,7 +73,7 @@ try {
   mkdirSync(join(worker,'runtime'),{recursive:true});
   mkdirSync(join(root,'shared'));
   copyFileSync(process.execPath,join(worker,'runtime','node.exe'));
-  for(const name of ['worker/profiles','worker/providers','worker/gauges','worker/engine-stats','shared/chat','shared/metadata'])
+  for(const name of ['worker/profiles','worker/providers','worker/gauges','worker/engine-stats','worker/model-loading','shared/chat','shared/metadata'])
     copyFileSync('src/'+name+'.mjs',join(root,name+'.mjs'));
   const connector=readFileSync('src/worker/connector.mjs','utf8').replace(gatewayUrl,base);
   if (connector.includes(gatewayUrl)) throw Error('Не удалось изолировать тестовый коннектор');

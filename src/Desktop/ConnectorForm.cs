@@ -378,6 +378,7 @@ public partial class ConnectorWindow : Window
 
     private async Task Poll()
     {
+        if (!_worker.Confirmed) { _state=null; return; }
         if (!_worker.Registered || _rejected) return;
         try
         {
@@ -430,13 +431,15 @@ public partial class ConnectorWindow : Window
             _state?.LocalPaused==true?"Новые задачи не поступают. Настройка сохранена.":"На паузе текущий ответ завершится.";
         QueueHint.Text=_state?.NoQueue==true?"Ожидание отключено для этого сервера.":
             _server?.Queue==0?"Поддержка очереди не подтверждена.":"Ожидание на шлюзе. Одна генерация за раз.";
-        ConnectButton.Content=running ? "Отключиться" : "Подключиться";
-        ConnectButton.ToolTip=running ? "Разорвать связь этого движка со шлюзом. Запрос может прерваться. Чтобы дождаться ответа, сначала выключите «Принимать задачи»." :
+        ConnectButton.Content=running ? "Отключить от шлюза" : "Подключиться";
+        ConnectButton.ToolTip=running ? "Отключить этот движок до ручного подключения, в том числе после перезапуска. Запрос может прерваться. Чтобы дождаться ответа, сначала выключите «Принимать задачи»." :
             ready ? "Разрешить шлюзу направлять запросы участников на выбранные модели. Если включена пауза, она сохранится." :
             "Запустите движок, проверьте адрес и модели через «Настроить», затем нажмите «Обновить».";
         Activity.Text=_worker.Recovering?"Восстанавливаем подключение…":!running?"Отключено от шлюза":!online?"Ожидаем подключения":pending?"Администратор должен разрешить генерацию для этого сервера.":paused?
             (_state!.InFlight?"Завершаем текущий ответ":"Новые запросы приостановлены"):
+            _worker.ModelStatus is string status && status!="Готова" ? status :
             busy || _state!.InFlight ? "Идёт генерация" :
+            _worker.ModelStatus=="Готова" ? "Готова" :
             _state.Accepting ? "Готов принимать запросы участников шлюза" : "Ожидаем разрешения на приём запросов";
         Progress.Visibility=VisibleIf(running && !online);
         if (!running && !ready)
@@ -481,8 +484,8 @@ public partial class ConnectorWindow : Window
     private async void ConnectionClick(object sender,RoutedEventArgs e) => await Execute(async ()=>{
         if (_worker.ConnectedOrRecovering)
         {
-            await _worker.Stop();
-            Log("Коннектор остановлен");
+            await _worker.Disconnect();
+            Log("Подключение отключено до ручного запуска");
             if (_worker.Options.Server.Length==0) await Inspect();
         }
         else {await Inspect();Start();}
@@ -565,6 +568,7 @@ public partial class ConnectorWindow : Window
             foreach (var (id,note) in settings.ModelDescriptions) _modelNotes[id]=note;
         ShowModels(_suggestion?.Models ?? settings.Models ?? [],settings.Models ?? []);
         DiscoverButton.IsEnabled=!_executing && ServerUrl.Text.Length>0;
+        IdleUnload.IsChecked=ServerUrl.Text==settings.Server && settings.IdleUnload;
         Automatic.IsChecked=settings.ConnectOnLaunch;
         SwitchPage(SettingsPage);
     }
@@ -605,6 +609,7 @@ public partial class ConnectorWindow : Window
         {
             _modelNotes.Clear();
             if (ShareHardware!=null) ShareHardware.IsChecked=false;
+            if (IdleUnload!=null) IdleUnload.IsChecked=false;
         }
         ShowModels([],[]);
         DiscoverButton.IsEnabled=!_executing && !string.IsNullOrWhiteSpace(ServerUrl.Text);
@@ -655,15 +660,22 @@ public partial class ConnectorWindow : Window
             .ToDictionary(id=>id,id=>_modelNotes[id].Trim(),StringComparer.Ordinal);
         if (notes.Values.Append(description).Any(s=>s.Length>200 || s.Any(c=>char.IsControl(c) || c is '\u2028' or '\u2029')))
             throw new ArgumentException("Описания должны быть в одну строку, до 200 знаков.");
-        bool changed=ApiMode!=current.Protocol || address!=current.Server || !ids.SequenceEqual(current.Models ?? []) ||
+        bool idleUnload=IdleUnload.IsChecked==true;
+        if (idleUnload && (ids.Length!=1 || ApiMode is "ollama" or "anthropic"))
+            throw new ArgumentException("Для выгрузки выберите одну модель Basalt и протокол OpenAI или Авто.");
+        bool changed=idleUnload!=current.IdleUnload || ApiMode!=current.Protocol || address!=current.Server || !ids.SequenceEqual(current.Models ?? []) ||
             EngineKey.Password.Length>0 || ClearKey.IsChecked==true;
         if(changed && _worker.ConnectedOrRecovering) throw new InvalidOperationException("Сначала отключитесь в разделе «Обзор».");
         var next=current with { Port=0, Model="", ConnectOnLaunch=Automatic.IsChecked==true,
             Server=address, Models=ids, Description=description, Protocol=ApiMode,
-            ShareHardware=ShareHardware.IsChecked==true,
+            ShareHardware=ShareHardware.IsChecked==true, IdleUnload=idleUnload,
             ModelDescriptions=notes.Count==0 ? null : notes };
+        string password=EngineKey.Password.Trim();
+        bool clear=ClearKey.IsChecked==true;
+        if (changed && idleUnload)
+            await _worker.Discover(address,password,clear,next.Protocol,ids[0]);
         if (changed) _worker.RequireConfirmation();
-        _worker.Configure(next,EngineKey.Password.Trim(),ClearKey.IsChecked==true);
+        _worker.Configure(next,password,clear);
         ServerNote.Text=description;
         ServerNote.Visibility=VisibleIf(description.Length>0);
         EngineKey.Clear();
