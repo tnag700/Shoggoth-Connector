@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import { json as readJson } from 'node:stream/consumers';
-import { inspectLoadingSupport, modelLoading, readModelTimers, sharedIdleTimer } from './model-loading.mjs';
+import { inspectLoadingSupport, modelLoading, readIdleMinutes, sharedIdleTimer } from './model-loading.mjs';
 import { gauges } from './gauges.mjs';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -187,9 +187,8 @@ async function loadForJob(lifecycle,offer,poll,signal,draining) {
   const ack=await poll({...heartbeat,confirmLoad:true});
   if (!ack.startLoad || signal.aborted || draining()) return;
   const abort=new AbortController();
-  const gatewayMs=ack.loadTimeoutMs ?? 180000;
-  if (!Number.isSafeInteger(gatewayMs) || gatewayMs<=0) return;
-  const timeout=lifecycle.loadTimeout(gatewayMs);
+  const timeout=ack.loadTimeoutMs ?? 180000;
+  if (!Number.isSafeInteger(timeout) || timeout<=0) return;
   const token=AbortSignal.any([signal,abort.signal,AbortSignal.timeout(Math.min(timeout,2147483647))]);
   const done=lifecycle.load(token,draining);
   try {
@@ -273,7 +272,7 @@ export async function connect({ base, key, local, signal, lifecycle, log = conso
         } else if (job.loadId && job.model===local.model && lifecycle?.state==='loadable' && !draining()) {
           try { await loadForJob(lifecycle,job,poll,signal,draining); }
           finally {
-            // Basalt может закончить загрузку уже после местного тайм-аута.
+            // Basalt может закончить загрузку уже после истечения срока ожидания.
             // Сначала освобождаем резерв на шлюзе, затем снова проверяем готовность.
             reportLoadFailure=lifecycle.state==='failed';
           }
@@ -475,7 +474,7 @@ async function main() {
         throw Object.assign(Error('Проверьте выбранную модель и поддержку загрузки на шлюзе.'),{exitCode:78});
       lifecycle=await modelLoading(local,stop.signal,{
         timer:sharedIdleTimer(join(home,'private','idle.activity')),
-        settings:()=>readModelTimers(join(home,'private','ui.json')),
+        getIdleMinutes:()=>readIdleMinutes(join(home,'private','ui.json')),
         readMarker:()=>read('unloaded.json'),
         saveMarker:value=>value ? writeFileSync(file('unloaded.json'),value) : remove('unloaded.json'),
         notify:(state,reason)=>console.log('@model:'+process.env.SHOGGOTH_WORKER_INSTANCE+':'+state+':'+reason)

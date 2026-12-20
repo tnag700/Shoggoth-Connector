@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -20,22 +21,13 @@ internal sealed record Settings(int Port = 0, string Model = "", bool LaunchAtLo
     string Server = "", string[]? Models = null, string Description = "", string Theme = "system", string Protocol = "auto",
     Dictionary<string,string>? ModelDescriptions = null, bool? CheckForUpdates = null, bool OpenCodeOwners = false,
     bool UpdateNotifications = false, bool ShareHardware = false, bool AutoDiagnostics = true, bool IdleUnload = false,
-    int IdleMinutes = 15, int? LoadTimeoutSeconds = null)
+    int IdleMinutes = Settings.MinIdleMinutes)
 {
-    // Общее время простоя и ограничение ожидания хранятся в основном профиле Desktop.
-    internal Settings WithModelTimers(string idle, string load)
-    {
-        if (!int.TryParse(idle.Trim(),out int minutes) || minutes is <1 or >1440)
-            throw new ArgumentException("Введите целое число минут простоя от 1 до 1440.");
-        int? seconds=null;
-        if (!string.IsNullOrWhiteSpace(load))
-        {
-            if (!int.TryParse(load.Trim(),out int value) || value is <1 or >3600)
-                throw new ArgumentException("Введите от 1 до 3600 секунд ожидания или оставьте поле пустым для срока шлюза.");
-            seconds=value;
-        }
-        return this with { IdleMinutes=minutes, LoadTimeoutSeconds=seconds };
-    }
+    internal const int MinIdleMinutes=15;
+    internal const int MaxIdleMinutes=1440;
+    internal static bool TryParseIdleMinutes(string text,out int minutes) =>
+        int.TryParse(text.Trim(),NumberStyles.None,CultureInfo.InvariantCulture,out minutes) &&
+        minutes is >=MinIdleMinutes and <=MaxIdleMinutes;
 
     // Older versions had one switch. Keep background activity off if the user disabled it.
     internal bool ChecksEnabled => CheckForUpdates ?? AutoUpdate;
@@ -132,6 +124,9 @@ internal sealed partial class Worker : IDisposable
         }
         try { Options = JsonSerializer.Deserialize<Settings>(Read("ui.json"),Json) ?? new(); }
         catch (JsonException) { Options = new(); }
+        // Ранее в основном профиле можно было сохранить интервал от 1 до 14 минут.
+        if (Options.IdleMinutes is >0 and <Settings.MinIdleMinutes)
+            Options=Options with { IdleMinutes=Settings.MinIdleMinutes };
         _update=Options.ChecksEnabled && Options.AutoUpdate ? "enabled" : "disabled";
         // Keep the address of the legacy local API key intact across the upgrade.
         if (Options.Port>0 && Options.Server.Length==0)
@@ -142,6 +137,8 @@ internal sealed partial class Worker : IDisposable
     public void Configure(Settings next,string password,bool clearKey)
     {
         ValidateKeyTarget(next.Server,password,clearKey);
+        if (next.IdleMinutes is <Settings.MinIdleMinutes or >Settings.MaxIdleMinutes)
+            throw new ArgumentException("Введите целое число минут от 15 до 1440.");
         if (next.IdleUnload && next.Models is not {Length:1})
             throw new ArgumentException("Для выгрузки выберите одну модель Basalt.");
         if (next.Server.Length==0 && password.Length>0)

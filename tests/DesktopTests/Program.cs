@@ -97,15 +97,21 @@ var multi=new GatewayOverview([
     new("fedcba654321","user","OpenAI","",[new("a",2048)],true,0,null)
 ],[new("a",7)]);
 multi.Validate();
-var legacyTimers=System.Text.Json.JsonSerializer.Deserialize<Settings>("{}")!;
-Check(legacyTimers.IdleMinutes==15 && legacyTimers.LoadTimeoutSeconds==null,"Потеряны исходные интервалы");
-Check(legacyTimers.WithModelTimers("1","1").LoadTimeoutSeconds==1,"Минимальный срок загрузки");
-Check(legacyTimers.WithModelTimers("1440","3600").IdleMinutes==1440,"Максимальный простой");
-Check(legacyTimers.WithModelTimers("17"," ").LoadTimeoutSeconds==null,"Не восстановлен срок шлюза");
-foreach(var (idle,load) in new[]{("0",""),("1441","1"),("1.2",""),("","1"),("7","0"),("7","3601"),("7","abc")})
+Check(first.Options.IdleMinutes==15,"Неверный интервал по умолчанию");
+Check(Settings.TryParseIdleMinutes("15",out int minimum) && minimum==15,"Минимальный простой");
+Check(Settings.TryParseIdleMinutes("1440",out int maximum) && maximum==1440,"Максимальный простой");
+foreach (string value in new[]{"","14","0","-1","15.5","1441","30 мин","99999999999"})
+    Check(!Settings.TryParseIdleMinutes(value,out _),"Принят неверный интервал "+value);
+var oldProfile=Path.Combine(directory,"old-timer");
+Directory.CreateDirectory(oldProfile);
+File.WriteAllText(Path.Combine(oldProfile,"ui.json"),"""{"idleMinutes":7,"loadTimeoutSeconds":1,"theme":"dark"}""");
+using (var old=new Worker(storage:oldProfile))
 {
-    try { legacyTimers.WithModelTimers(idle,load); throw new Exception("Принят неверный интервал"); }
+    Check(old.Options is { IdleMinutes:15, Theme:"dark" },"Не перенесены старые настройки");
+    try { old.Configure(old.Options with { IdleMinutes=14 },"",false); throw new Exception("Сохранён слишком короткий интервал"); }
     catch (ArgumentException) { }
+    old.Configure(old.Options,"",false);
+    Check(!File.ReadAllText(Path.Combine(oldProfile,"ui.json")).Contains("loadTimeoutSeconds"),"Остался локальный срок загрузки");
 }
 Check(!new Settings().ShareHardware,"Публикация нагрузки должна быть добровольной");
 var measured=multi.Servers[0] with {
@@ -206,10 +212,10 @@ try
     var listed=overview.Servers.Single(s=>s.Id==first.DeviceId);
     Check(listed.Description=="Сервер 0" && listed.Models.Single().Description=="Ревью 0","Описание потеряно");
     await OpenCodeTests.Run(args[1],url,account,args[5..]);
-    first.Configure(first.Options.WithModelTimers("17","95"),"",false);
+    first.Configure(first.Options with { IdleMinutes=17 },"",false);
     using (var restoredTimers=new Worker(first.Profile,directory))
-        Check(restoredTimers.Options is { IdleMinutes:17, LoadTimeoutSeconds:95, IdleUnload:false },
-            "Таймеры не сохранены или публикация изменилась");
+        Check(restoredTimers.Options is { IdleMinutes:17, IdleUnload:false },
+            "Интервал не сохранён или публикация изменилась");
     first.Configure(first.Options with { Description="Изменено",ModelDescriptions=new() {["model-0"]="Код"} },"",false);
     await WaitFor(async ()=> (await account.Overview(CancellationToken.None)).Servers
         .Any(s=>s.Id==first.DeviceId && s.Description=="Изменено" && s.Models.Single().Description=="Код"));

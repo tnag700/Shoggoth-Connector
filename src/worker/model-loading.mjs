@@ -2,14 +2,14 @@ import {readFileSync,statSync,writeFileSync} from 'node:fs';
 import {probe} from './gauges.mjs';
 
 // Общие параметры Desktop живут в основном профиле даже у дополнительных серверов.
-export function readModelTimers(path) {
+const minIdleMinutes=15;
+export function readIdleMinutes(path) {
   try {
-    const {idleMinutes,loadTimeoutSeconds}=JSON.parse(readFileSync(path,'utf8'));
-    return {idleMinutes,loadTimeoutSeconds};
+    const {idleMinutes=minIdleMinutes}=JSON.parse(readFileSync(path,'utf8'));
+    return idleMinutes;
   } catch (e) {
-    // При первом запуске основной профиль может ещё не иметь файла настроек.
-    if (e.code==='ENOENT') return {};
-    return {idleMinutes:null};
+    // Без файла действуют обычные настройки. При ошибке чтения выгрузку пропускаем.
+    return e.code==='ENOENT' ? minIdleMinutes : null;
   }
 }
 
@@ -60,7 +60,7 @@ export async function inspectLoadingSupport(local,signal) {
 
 // Только штатная выгрузка этого экземпляра даёт право на последующую загрузку.
 // Маркер переживает перезапуск Desktop, не содержит ключей и параметров запроса.
-export async function modelLoading(local,signal,{readMarker,saveMarker,notify,timer,settings=()=>({}),now=()=>performance.now()}) {
+export async function modelLoading(local,signal,{readMarker,saveMarker,notify,timer,getIdleMinutes=()=>minIdleMinutes,now=()=>performance.now()}) {
   const status=await inspectLoadingSupport(local,signal);
   const {started}=status;
   const {origin,model,context}=local;
@@ -97,17 +97,11 @@ export async function modelLoading(local,signal,{readMarker,saveMarker,notify,ti
   activity();
 
   function idleExpired() {
-    const {idleMinutes=15}=settings();
+    const idleMinutes=getIdleMinutes();
     if (!Number.isInteger(idleMinutes) || idleMinutes<1 || idleMinutes>1440) return false;
-    const idleMs=idleMinutes*60000;
+    // Старые версии разрешали интервалы от одной минуты.
+    const idleMs=Math.max(minIdleMinutes,idleMinutes)*60000;
     return now()-lastActivity>=idleMs && (!timer || timer.elapsed()>=idleMs);
-  }
-
-  function loadTimeout(gatewayMs) {
-    const {loadTimeoutSeconds}=settings();
-    if (!Number.isInteger(loadTimeoutSeconds) || loadTimeoutSeconds<1 || loadTimeoutSeconds>3600)
-      return gatewayMs;
-    return Math.min(gatewayMs,loadTimeoutSeconds*1000);
   }
 
   async function canUnload(s) {
@@ -200,5 +194,5 @@ export async function modelLoading(local,signal,{readMarker,saveMarker,notify,ti
       }
     } finally { activity(); }
   }
-  return {get state(){return state;}, prepare, unload, load, loadTimeout, activity};
+  return {get state(){return state;}, prepare, unload, load, activity};
 }

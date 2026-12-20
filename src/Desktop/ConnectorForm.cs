@@ -521,13 +521,16 @@ public partial class ConnectorWindow : Window
         RenderNavigation();
     }
 
-    private void TimerPresetClick(object sender,RoutedEventArgs e)
-    {
-        if (sender is Button {CommandParameter:TextBox field} button)
-            field.Text=button==UseGatewayTimeout ? "" : button.Content.ToString()!;
-    }
+    private void IdleMinutesFocused(object sender,RoutedEventArgs e) =>
+        IdleMinutesCard.BringIntoView();
 
-    private void TimerEdited(object sender,TextChangedEventArgs e) => AppSaved.Text="";
+    private void IdleMinutesEdited(object sender,TextChangedEventArgs e)
+    {
+        AppSaved.Text="";
+        bool valid=Settings.TryParseIdleMinutes(IdleMinutesBox.Text,out _);
+        IdleMinutesHint.Visibility=VisibleIf(valid);
+        IdleMinutesError.Visibility=VisibleIf(!valid);
+    }
 
     private void ShowAppSettings()
     {
@@ -543,14 +546,20 @@ public partial class ConnectorWindow : Window
         UpdateNotifications.IsChecked=Primary.Options.UpdateNotifications;
         AutoDiagnostics.IsChecked=Primary.Options.AutoDiagnostics;
         IdleMinutesBox.Text=Primary.Options.IdleMinutes.ToString();
-        LoadSecondsBox.Text=Primary.Options.LoadTimeoutSeconds?.ToString() ?? "";
         SwitchPage(AppPage);
     }
 
     private async void SaveAppClick(object sender,RoutedEventArgs e) => await Execute(()=>{
         var previous=Primary.Options;
-        var settings=previous.WithModelTimers(IdleMinutesBox.Text,LoadSecondsBox.Text);
-        Primary.Configure(settings with {
+        if (!Settings.TryParseIdleMinutes(IdleMinutesBox.Text,out int minutes))
+        {
+            IdleMinutesCard.BringIntoView();
+            IdleMinutesBox.Focus();
+            IdleMinutesBox.SelectAll();
+            return Task.CompletedTask;
+        }
+        Primary.Configure(previous with {
+            IdleMinutes=minutes,
             LaunchAtLogin=LoginStart.IsChecked==true, StartHidden=HiddenStart.IsChecked==true,
             HideOnClose=CloseToTray.IsChecked==true, AutoUpdate=AutoUpdate.IsChecked==true,
             CheckForUpdates=CheckForUpdates.IsChecked==true, Theme=_theme,
@@ -558,6 +567,7 @@ public partial class ConnectorWindow : Window
         },"",false);
         if (previous.ChecksEnabled!=Primary.Options.ChecksEnabled || previous.AutoUpdate!=Primary.Options.AutoUpdate)
             UpdateScheduleChanged();
+        IdleMinutesBox.Text=minutes.ToString();
         AppSaved.Text="Сохранено";
         return Task.CompletedTask;
     });
@@ -580,9 +590,7 @@ public partial class ConnectorWindow : Window
         ShowModels(_suggestion?.Models ?? settings.Models ?? [],settings.Models ?? []);
         DiscoverButton.IsEnabled=!_executing && ServerUrl.Text.Length>0;
         IdleUnload.IsChecked=ServerUrl.Text==settings.Server && settings.IdleUnload;
-        var timers=Primary.Options;
-        string load=timers.LoadTimeoutSeconds is int seconds ? $"до {seconds} с в пределах срока шлюза" : "по сроку шлюза";
-        ModelTimersHint.Text=$"Простой — {timers.IdleMinutes} мин. Ожидание загрузки — {load}.";
+        IdleUnload.Content=$"Выгружать модель после {Primary.Options.IdleMinutes} мин простоя";
         Automatic.IsChecked=settings.ConnectOnLaunch;
         SwitchPage(SettingsPage);
     }
