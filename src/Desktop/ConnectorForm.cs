@@ -521,6 +521,14 @@ public partial class ConnectorWindow : Window
         RenderNavigation();
     }
 
+    private void TimerPresetClick(object sender,RoutedEventArgs e)
+    {
+        if (sender is Button {CommandParameter:TextBox field} button)
+            field.Text=button==UseGatewayTimeout ? "" : button.Content.ToString()!;
+    }
+
+    private void TimerEdited(object sender,TextChangedEventArgs e) => AppSaved.Text="";
+
     private void ShowAppSettings()
     {
         AppSaved.Text="";
@@ -534,12 +542,15 @@ public partial class ConnectorWindow : Window
         AutoUpdate.IsChecked=Primary.Options.AutoUpdate;
         UpdateNotifications.IsChecked=Primary.Options.UpdateNotifications;
         AutoDiagnostics.IsChecked=Primary.Options.AutoDiagnostics;
+        IdleMinutesBox.Text=Primary.Options.IdleMinutes.ToString();
+        LoadSecondsBox.Text=Primary.Options.LoadTimeoutSeconds?.ToString() ?? "";
         SwitchPage(AppPage);
     }
 
     private async void SaveAppClick(object sender,RoutedEventArgs e) => await Execute(()=>{
         var previous=Primary.Options;
-        Primary.Configure(previous with {
+        var settings=previous.WithModelTimers(IdleMinutesBox.Text,LoadSecondsBox.Text);
+        Primary.Configure(settings with {
             LaunchAtLogin=LoginStart.IsChecked==true, StartHidden=HiddenStart.IsChecked==true,
             HideOnClose=CloseToTray.IsChecked==true, AutoUpdate=AutoUpdate.IsChecked==true,
             CheckForUpdates=CheckForUpdates.IsChecked==true, Theme=_theme,
@@ -569,6 +580,9 @@ public partial class ConnectorWindow : Window
         ShowModels(_suggestion?.Models ?? settings.Models ?? [],settings.Models ?? []);
         DiscoverButton.IsEnabled=!_executing && ServerUrl.Text.Length>0;
         IdleUnload.IsChecked=ServerUrl.Text==settings.Server && settings.IdleUnload;
+        var timers=Primary.Options;
+        string load=timers.LoadTimeoutSeconds is int seconds ? $"до {seconds} с в пределах срока шлюза" : "по сроку шлюза";
+        ModelTimersHint.Text=$"Простой — {timers.IdleMinutes} мин. Ожидание загрузки — {load}.";
         Automatic.IsChecked=settings.ConnectOnLaunch;
         SwitchPage(SettingsPage);
     }

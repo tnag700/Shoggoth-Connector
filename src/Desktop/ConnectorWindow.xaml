@@ -37,6 +37,13 @@
   <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
     <Setter Property="Background" Value="{StaticResource Green}"/><Setter Property="BorderBrush" Value="{StaticResource Green}"/><Setter Property="Foreground" Value="White"/>
   </Style>
+  <Style x:Key="TimerPreset" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+    <Setter Property="Margin" Value="6,0,0,0"/>
+    <Setter Property="Padding" Value="13,7"/>
+    <Setter Property="Background" Value="{DynamicResource Soft}"/>
+    <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+    <EventSetter Event="Click" Handler="TimerPresetClick"/>
+  </Style>
   <Style x:Key="Nav" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
    <Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{DynamicResource Muted}"/><Setter Property="BorderBrush" Value="Transparent"/>
    <Setter Property="Padding" Value="12,8"/><Setter Property="Margin" Value="0,1"/>
@@ -439,8 +446,9 @@
                ToolTip="По умолчанию выключено. Basalt передаёт только числовые показатели, пока сервер подключён. Изменение вступит в силу после сохранения.">Показывать нагрузку компьютера</CheckBox>
        <TextBlock Style="{StaticResource Hint}">Для Basalt, Strata, PolyStrata и Seppia при наличии датчиков. Участники, администратор и клиенты с ключом увидят загрузку, температуру и мощность GPU, занятую видеопамять и RAM. Эти данные не сохраняются в истории.</TextBlock>
        <CheckBox x:Name="IdleUnload" Margin="0,14,0,0"
-                 ToolTip="Только для Basalt с одной моделью и поддержкой загрузки через API.">Выгружать модель после 15 минут простоя</CheckBox>
-       <TextBlock Style="{StaticResource Hint}">Первый адресный запрос загрузит ту же модель. Порог общий для всех подключений. При занятых слотах или очереди модель останется в памяти.</TextBlock>
+                 ToolTip="Только для Basalt с одной моделью и поддержкой загрузки через API.">Выгружать модель при простое</CheckBox>
+       <TextBlock x:Name="ModelTimersHint" Style="{StaticResource Hint}"/>
+       <TextBlock Style="{StaticResource Hint}">Первый адресный запрос загрузит ту же модель. Интервалы меняются в разделе «Настройки» → «Таймеры моделей».</TextBlock>
        <CheckBox x:Name="Automatic"
                ToolTip="При запуске коннектор попробует восстановить подтверждённое подключение. Сам движок должен быть уже запущен."
                Margin="0,12,0,0">Подключать при запуске</CheckBox>
@@ -465,6 +473,32 @@
                 ToolTip="Крестик скроет окно, а приём запросов продолжится. Для полного выхода выберите «Отключить и выйти» в меню значка возле часов.">При закрытии окна оставлять приложение в трее</CheckBox>
         <CheckBox x:Name="AutoDiagnostics" Margin="0,10,0,0">Отправлять отчёт после восстановления связи</CheckBox>
         <TextBlock Style="{StaticResource Hint}" Margin="20,3,0,0">Для всех моих серверов. Администратор увидит версию, время, коды событий и состояние обновления за период сбоя. Без адресов, ключей и переписки. Хранение до 72 часов.</TextBlock>
+      </StackPanel></Border>
+      <Border Style="{StaticResource Card}" Name="ModelTimersCard"><StackPanel>
+        <TextBlock Style="{StaticResource Label}">Таймеры моделей</TextBlock>
+        <TextBlock Style="{StaticResource Hint}">Общие для всех подключений с включённой выгрузкой. Введите своё значение или выберите готовое.</TextBlock>
+        <TextBlock FontWeight="SemiBold" Margin="0,14,0,6">Простой до выгрузки</TextBlock>
+        <WrapPanel>
+          <TextBox x:Name="IdleMinutesBox" Width="86" AutomationProperties.Name="Простой до выгрузки в минутах" TextChanged="TimerEdited"/>
+          <TextBlock VerticalAlignment="Center" Margin="8,0,12,0">мин</TextBlock>
+          <Button Style="{StaticResource TimerPreset}" CommandParameter="{Binding ElementName=IdleMinutesBox}">5</Button>
+          <Button Style="{StaticResource TimerPreset}" CommandParameter="{Binding ElementName=IdleMinutesBox}">15</Button>
+          <Button Style="{StaticResource TimerPreset}" CommandParameter="{Binding ElementName=IdleMinutesBox}">30</Button>
+          <Button Style="{StaticResource TimerPreset}" CommandParameter="{Binding ElementName=IdleMinutesBox}">60</Button>
+        </WrapPanel>
+        <TextBlock Style="{StaticResource Hint}">От 1 до 1440 минут. Отсчёт идёт от последней активности на любом из этих подключений.</TextBlock>
+        <Separator Margin="0,14" Background="{DynamicResource Line}"/>
+        <TextBlock FontWeight="SemiBold" Margin="0,0,0,6">Ожидание загрузки</TextBlock>
+        <WrapPanel>
+          <TextBox x:Name="LoadSecondsBox" Width="86" AutomationProperties.Name="Ожидание загрузки в секундах" TextChanged="TimerEdited"/>
+          <TextBlock VerticalAlignment="Center" Margin="8,0,12,0">сек</TextBlock>
+          <Button Style="{StaticResource TimerPreset}" CommandParameter="{Binding ElementName=LoadSecondsBox}">30</Button>
+          <Button Style="{StaticResource TimerPreset}" CommandParameter="{Binding ElementName=LoadSecondsBox}">60</Button>
+          <Button Style="{StaticResource TimerPreset}" CommandParameter="{Binding ElementName=LoadSecondsBox}">120</Button>
+          <Button Style="{StaticResource TimerPreset}" CommandParameter="{Binding ElementName=LoadSecondsBox}">180</Button>
+          <Button Style="{StaticResource TimerPreset}" x:Name="UseGatewayTimeout" CommandParameter="{Binding ElementName=LoadSecondsBox}">По шлюзу</Button>
+        </WrapPanel>
+        <TextBlock Style="{StaticResource Hint}">От 1 до 3600 секунд, в пределах срока шлюза. Оставьте поле пустым, чтобы использовать срок шлюза. Изменение действует со следующей загрузки.</TextBlock>
       </StackPanel></Border>
       <Border Style="{StaticResource Card}" Name="UpdatesCard" Padding="20,14"><StackPanel>
         <TextBlock Style="{StaticResource Label}">Обновления</TextBlock>

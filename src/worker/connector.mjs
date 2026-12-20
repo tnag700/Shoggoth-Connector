@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import { json as readJson } from 'node:stream/consumers';
-import { inspectLoadingSupport, modelLoading, sharedIdleTimer } from './model-loading.mjs';
+import { inspectLoadingSupport, modelLoading, readModelTimers, sharedIdleTimer } from './model-loading.mjs';
 import { gauges } from './gauges.mjs';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -187,8 +187,9 @@ async function loadForJob(lifecycle,offer,poll,signal,draining) {
   const ack=await poll({...heartbeat,confirmLoad:true});
   if (!ack.startLoad || signal.aborted || draining()) return;
   const abort=new AbortController();
-  const timeout=ack.loadTimeoutMs ?? 180000;
-  if (!Number.isSafeInteger(timeout) || timeout<=0) return;
+  const gatewayMs=ack.loadTimeoutMs ?? 180000;
+  if (!Number.isSafeInteger(gatewayMs) || gatewayMs<=0) return;
+  const timeout=lifecycle.loadTimeout(gatewayMs);
   const token=AbortSignal.any([signal,abort.signal,AbortSignal.timeout(Math.min(timeout,2147483647))]);
   const done=lifecycle.load(token,draining);
   try {
@@ -208,7 +209,7 @@ export async function connect({ base, key, local, signal, lifecycle, log = conso
     connected = () => {} }) {
   let pollSequence=0;
   const leave=(cause,token)=>exchange(base,'/worker/leave',key,{instance,reason:cause,update:update()},token);
-  let misses=0;
+  let misses=0, reportLoadFailure=false;
   let lastDetails, refreshDetailsAt = 0;
   const samples=gauges(local,signal);
   let running, retry = 1000, online = false;
@@ -220,7 +221,7 @@ export async function connect({ base, key, local, signal, lifecycle, log = conso
     while (!signal.aborted && (running || !draining())) {
       try {
         if (running) lifecycle?.activity();
-        const idleUnload=!running && lifecycle ? await lifecycle.prepare() : false;
+        const idleUnload=!running && lifecycle && !reportLoadFailure ? await lifecycle.prepare() : false;
         if (!running && (!lifecycle || lifecycle.state==='ready') && health && !await health()) {
           // Withhold new polls during confirmation. A single slow /models need not evict the worker.
           if (online && ++misses<3) {
@@ -248,6 +249,7 @@ export async function connect({ base, key, local, signal, lifecycle, log = conso
             busy:local.busy, running:current?.id, queue:local.queue, ...fields }, signal);
         const job=await poll(lifecycle ? {loadState:lifecycle.state,idleUnload,
           busy:lifecycle.state!=='ready' || local.busy} : {});
+        if (job.failed || job.paused) reportLoadFailure=false;
         if (publish) { lastDetails=details; refreshDetailsAt=Date.now()+30000; }
         retry = 1000;
         // Ignore duplicate poll responses. Only confirm recovery after a real gateway reply.
@@ -269,7 +271,12 @@ export async function connect({ base, key, local, signal, lifecycle, log = conso
         } else if (job.unload && idleUnload && !draining()) {
           await lifecycle.unload();
         } else if (job.loadId && job.model===local.model && lifecycle?.state==='loadable' && !draining()) {
-          await loadForJob(lifecycle,job,poll,signal,draining);
+          try { await loadForJob(lifecycle,job,poll,signal,draining); }
+          finally {
+            // Basalt может закончить загрузку уже после местного тайм-аута.
+            // Сначала освобождаем резерв на шлюзе, затем снова проверяем готовность.
+            reportLoadFailure=lifecycle.state==='failed';
+          }
         } else if (job.busy || job.paused || job.failed) {
           await sleep(1800, undefined, { signal });
         } else if (job.id && (!lifecycle || lifecycle.state==='ready')) {
@@ -468,6 +475,7 @@ async function main() {
         throw Object.assign(Error('Проверьте выбранную модель и поддержку загрузки на шлюзе.'),{exitCode:78});
       lifecycle=await modelLoading(local,stop.signal,{
         timer:sharedIdleTimer(join(home,'private','idle.activity')),
+        settings:()=>readModelTimers(join(home,'private','ui.json')),
         readMarker:()=>read('unloaded.json'),
         saveMarker:value=>value ? writeFileSync(file('unloaded.json'),value) : remove('unloaded.json'),
         notify:(state,reason)=>console.log('@model:'+process.env.SHOGGOTH_WORKER_INSTANCE+':'+state+':'+reason)

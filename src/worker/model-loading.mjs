@@ -1,7 +1,18 @@
-import {statSync,writeFileSync} from 'node:fs';
+import {readFileSync,statSync,writeFileSync} from 'node:fs';
 import {probe} from './gauges.mjs';
 
-const idleMs=15*60*1000;
+// Общие параметры Desktop живут в основном профиле даже у дополнительных серверов.
+export function readModelTimers(path) {
+  try {
+    const {idleMinutes,loadTimeoutSeconds}=JSON.parse(readFileSync(path,'utf8'));
+    return {idleMinutes,loadTimeoutSeconds};
+  } catch (e) {
+    // При первом запуске основной профиль может ещё не иметь файла настроек.
+    if (e.code==='ENOENT') return {};
+    return {idleMinutes:null};
+  }
+}
+
 const unavailable='Нужен Basalt с одной моделью, /v1/status, /v1/load и /v1/unload.';
 
 function matches(status,local) {
@@ -49,7 +60,7 @@ export async function inspectLoadingSupport(local,signal) {
 
 // Только штатная выгрузка этого экземпляра даёт право на последующую загрузку.
 // Маркер переживает перезапуск Desktop, не содержит ключей и параметров запроса.
-export async function modelLoading(local,signal,{readMarker,saveMarker,notify,timer,now=()=>performance.now()}) {
+export async function modelLoading(local,signal,{readMarker,saveMarker,notify,timer,settings=()=>({}),now=()=>performance.now()}) {
   const status=await inspectLoadingSupport(local,signal);
   const {started}=status;
   const {origin,model,context}=local;
@@ -85,6 +96,20 @@ export async function modelLoading(local,signal,{readMarker,saveMarker,notify,ti
 
   activity();
 
+  function idleExpired() {
+    const {idleMinutes=15}=settings();
+    if (!Number.isInteger(idleMinutes) || idleMinutes<1 || idleMinutes>1440) return false;
+    const idleMs=idleMinutes*60000;
+    return now()-lastActivity>=idleMs && (!timer || timer.elapsed()>=idleMs);
+  }
+
+  function loadTimeout(gatewayMs) {
+    const {loadTimeoutSeconds}=settings();
+    if (!Number.isInteger(loadTimeoutSeconds) || loadTimeoutSeconds<1 || loadTimeoutSeconds>3600)
+      return gatewayMs;
+    return Math.min(gatewayMs,loadTimeoutSeconds*1000);
+  }
+
   async function canUnload(s) {
     if (!idle(s) || s.activity.requests!==requests || s.activity.last_request_at!==last) {
       activity();
@@ -92,14 +117,15 @@ export async function modelLoading(local,signal,{readMarker,saveMarker,notify,ti
       last=s.activity?.last_request_at;
       return false;
     }
-    if (now()-lastActivity<idleMs || (timer && timer.elapsed()<idleMs)) return false;
+    if (!idleExpired()) return false;
     const slots=await probe(local,'/slots',signal);
     if (!Array.isArray(slots) || slots.length!==s.concurrency.serving ||
         !slots.every(slot=>slot?.is_processing===false)) {
       activity();
       return false;
     }
-    return !timer || timer.elapsed()>=idleMs;
+    // Интервал или активность другого профиля могли измениться за время запроса /slots.
+    return idleExpired();
   }
 
   async function command(action,token) {
@@ -140,16 +166,17 @@ export async function modelLoading(local,signal,{readMarker,saveMarker,notify,ti
     try {
       // Повторная проверка после разрешения шлюза. Basalt также атомарно отказывает при занятом движке.
       if (state!=='ready' || !await canUnload(await current(signal))) return;
-      if (!await command('unload',AbortSignal.any([signal,AbortSignal.timeout(15000)]))) return;
+      if (!await command('unload',AbortSignal.any([signal,AbortSignal.timeout(15000)]))) {
+        activity();
+        return;
+      }
       const s=await current(signal);
       if (s.loaded!==false || s.loading!==false) throw Error('Модель осталась в памяти.');
       saveMarker(marker);
       set('loadable');
     } catch (e) {
+      activity();
       if (!signal.aborted) failed(e.message);
-    } finally {
-      // Успешная выгрузка не сдвигает срок для остальных моделей.
-      if (state!=='loadable') activity();
     }
   }
 
@@ -166,8 +193,12 @@ export async function modelLoading(local,signal,{readMarker,saveMarker,notify,ti
       saveMarker('');
       set('ready');
     } catch (e) {
-      if (!signal.aborted) failed(token.aborted ? 'Ожидание загрузки прекращено.' : e.message);
+      if (!signal.aborted) {
+        const reason=token.reason?.name==='TimeoutError' ? 'Истекло время ожидания загрузки модели.' :
+          'Ожидание загрузки прекращено.';
+        failed(token.aborted ? reason : e.message);
+      }
     } finally { activity(); }
   }
-  return {get state(){return state;}, prepare, unload, load, activity};
+  return {get state(){return state;}, prepare, unload, load, loadTimeout, activity};
 }

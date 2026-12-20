@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
-import {modelLoading} from '../../src/worker/model-loading.mjs';
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {modelLoading,readModelTimers} from '../../src/worker/model-loading.mjs';
 import {connect} from '../../src/worker/connector.mjs';
 
 const idle=15*60*1000;
@@ -31,7 +34,11 @@ async function fixture(t) {
     }
     commands.push([req.url,JSON.parse(body)]);
     if(f.error) return res.writeHead(f.error).end();
-    if(req.url==='/v1/load' && f.hang) return;
+    if(req.url==='/v1/load' && f.hang) {
+      // Движок успел загрузить веса, но ответ управляющего API задержался.
+      if (f.lateReply) status.loaded=true;
+      return;
+    }
     if(!f.ignore) status.loaded=req.url==='/v1/load';
     send({model:'test',status:req.url==='/v1/load'?'loaded':'unloaded'});
   });
@@ -40,7 +47,7 @@ async function fixture(t) {
   t.after(()=>{control.abort();server.closeAllConnections();server.close();});
   const local={engine:'Basalt',model:'test',models:[{id:'test'}],protocol:'openai',context:8192,
     origin:'http://127.0.0.1:'+server.address().port,headers:{}};
-  f.start=timer=>modelLoading(local,control.signal,{timer,now:()=>f.time,readMarker:()=>f.marker,
+  f.start=(timer,settings)=>modelLoading(local,control.signal,{timer,settings,now:()=>f.time,readMarker:()=>f.marker,
     saveMarker:m=>{f.marker=m;},notify:(state,message)=>events.push([state,message])});
   f.connect=lifecycle=>connect({base:local.origin,key:'fixture',local,lifecycle,log:()=>{},
     signal:AbortSignal.any([control.signal,AbortSignal.timeout(6000)])});
@@ -83,6 +90,71 @@ test('work in a second profile resets the shared 15 minute timer for both models
   assert.equal(await first.prepare(),true);
   await first.unload();
   assert.equal(await second.prepare(),true);
+});
+
+test('the primary settings file updates timers without leaking other profile fields',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'shoggoth-intervals-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const path=join(dir,'ui.json');
+  assert.deepEqual(readModelTimers(path),{});
+  writeFileSync(path,JSON.stringify({server:'private',idleMinutes:42,loadTimeoutSeconds:73}));
+  assert.deepEqual(readModelTimers(path),{idleMinutes:42,loadTimeoutSeconds:73});
+  writeFileSync(path,'{');
+  assert.equal(readModelTimers(path).idleMinutes,null);
+  writeFileSync(path,'{}');
+  assert.equal(readModelTimers(path).idleMinutes,undefined);
+});
+
+test('custom idle time is shared and rechecked after the gateway permits unloading',async t=>{
+  const a=await fixture(t),b=await fixture(t);
+  let minutes=7, last;
+  const settings=()=>({idleMinutes:minutes});
+  const timer={touch:()=>{last=a.time;},elapsed:()=>a.time-last};
+  const first=await a.start(timer,settings),second=await b.start(timer,settings);
+  a.time=b.time=7*60000-1;
+  assert.equal(await first.prepare(),false);
+  a.time=b.time=7*60000;
+  assert.equal(await second.prepare(),true);
+  minutes=23;
+  await second.unload();
+  assert.deepEqual(b.commands,[]);
+  assert.equal(await first.prepare(),false);
+  a.time=b.time=23*60000;
+  assert.equal(await first.prepare(),true);
+  await first.unload();
+  assert.equal(first.state,'loadable');
+});
+
+test('bad idle settings cannot cause premature unload',async t=>{
+  const f=await fixture(t);
+  let minutes;
+  const lifecycle=await f.start(undefined,()=>({idleMinutes:minutes}));
+  f.time=2*idle;
+  for(minutes of [0,null,-1,1.5,'1',1441]) assert.equal(await lifecycle.prepare(),false);
+  minutes=undefined;
+  assert.equal(await lifecycle.prepare(),true);
+});
+
+test('a local loading limit can shorten the gateway wait and cannot extend it',async t=>{
+  for (const [seconds,loadTimeoutMs] of [[1,60000],[600,1000]]) {
+    const f=await fixture(t);
+    const lifecycle=await f.start(undefined,()=>({loadTimeoutSeconds:seconds}));
+    f.time=idle;
+    f.hang=true;
+    f.lateReply=true;
+    f.poll=row=>{
+      if(row.idleUnload) return {unload:true};
+      if(row.loadState==='loadable') return {loadId:'abc',model:'test'};
+      if(row.confirmLoad) return {startLoad:true,loadTimeoutMs};
+      if(row.loadState==='loading') return {cancel:false};
+      f.control.abort();
+      return {};
+    };
+    await f.connect(lifecycle);
+    assert.equal(f.polls.at(-1).loadState,'failed');
+    assert.match(f.events.at(-1)[1],/Истекло время/);
+    assert.deepEqual(f.commands.map(([path])=>path),['/v1/unload','/v1/load']);
+  }
 });
 
 test('busy second slot, local queue, incomplete counters, and work at timer boundary prevent unload',async t=>{

@@ -19,8 +19,24 @@ internal sealed record Settings(int Port = 0, string Model = "", bool LaunchAtLo
     bool StartHidden = false, bool HideOnClose = true, bool ConnectOnLaunch = true, bool AutoUpdate = true,
     string Server = "", string[]? Models = null, string Description = "", string Theme = "system", string Protocol = "auto",
     Dictionary<string,string>? ModelDescriptions = null, bool? CheckForUpdates = null, bool OpenCodeOwners = false,
-    bool UpdateNotifications = false, bool ShareHardware = false, bool AutoDiagnostics = true, bool IdleUnload = false)
+    bool UpdateNotifications = false, bool ShareHardware = false, bool AutoDiagnostics = true, bool IdleUnload = false,
+    int IdleMinutes = 15, int? LoadTimeoutSeconds = null)
 {
+    // Общее время простоя и ограничение ожидания хранятся в основном профиле Desktop.
+    internal Settings WithModelTimers(string idle, string load)
+    {
+        if (!int.TryParse(idle.Trim(),out int minutes) || minutes is <1 or >1440)
+            throw new ArgumentException("Введите целое число минут простоя от 1 до 1440.");
+        int? seconds=null;
+        if (!string.IsNullOrWhiteSpace(load))
+        {
+            if (!int.TryParse(load.Trim(),out int value) || value is <1 or >3600)
+                throw new ArgumentException("Введите от 1 до 3600 секунд ожидания или оставьте поле пустым для срока шлюза.");
+            seconds=value;
+        }
+        return this with { IdleMinutes=minutes, LoadTimeoutSeconds=seconds };
+    }
+
     // Older versions had one switch. Keep background activity off if the user disabled it.
     internal bool ChecksEnabled => CheckForUpdates ?? AutoUpdate;
     internal bool ShouldNotifyUpdates => ChecksEnabled && UpdateNotifications;
