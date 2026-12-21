@@ -115,15 +115,13 @@ public partial class ConnectorWindow
         bool details=PoolDetails.IsChecked==true;
         string search=ModelSearch.Text.Trim();
         bool Match(string value) => value.Contains(search,StringComparison.OrdinalIgnoreCase);
-        var servers=_poolServers.Where(s=>Match(s.OwnerLabel) || s.Models.Any(m=>Match(m.Id))).ToArray();
         var localStates=_workers.Where(w=>w.IsRunning && StateOf(w)!=null)
-            .ToDictionary(w=>StateOf(w)!.Id,w=>w.ModelStatus);
-        string Status(PoolServer server) => localStates.GetValueOrDefault(server.Id) switch {
-            "Выгружена"=>"Выгружена", "Загружается"=>"Загружается", _=>server.Status
-        };
+            .ToDictionary(w=>StateOf(w)!.Id,w=>w.ModelLoadState);
+        var servers=_poolServers.Where(s=>Match(s.OwnerLabel) || s.Models.Any(m=>Match(m.Id)))
+            .Select(s=>s.IsLocal ? s with {LocalLoadState=localStates.GetValueOrDefault(s.Id)} : s).ToArray();
         PoolServers.ItemsSource=details ? servers : null;
         ModelRows.ItemsSource=servers.SelectMany(s=>s.Models.Where(m=>Match(s.OwnerLabel) || Match(m.Id))
-            .Select(m=>new { Model=m, Server=s, Status=Status(s), Owner=s.IsLocal ? "Вы" : s.OwnerLabel })).ToArray();
+            .Select(m=>new { Model=m, Server=s, Owner=s.IsLocal ? "Вы" : s.OwnerLabel })).ToArray();
         CompactPool.Visibility=VisibleIf(!details && servers.Length>0);
         PoolServers.Visibility=PoolExtras.Visibility=VisibleIf(details);
         PoolEmpty.Visibility=VisibleIf(servers.Length==0);

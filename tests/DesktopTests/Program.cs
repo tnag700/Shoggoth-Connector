@@ -98,6 +98,27 @@ var multi=new GatewayOverview([
     new("fedcba654321","user","OpenAI","",[new("a",2048)],true,0,null)
 ],[new("a",7)]);
 multi.Validate();
+var coldServer=System.Text.Json.JsonSerializer.Deserialize<PoolServer>("""
+    {"id":"abcdef123456","engine":"Basalt","models":[{"id":"qwen","context":4096,
+     "capabilities":{"loadState":"loadable"}}],"available":false,"active":null}
+    """,System.Text.Json.JsonSerializerOptions.Web)!;
+Check(coldServer.Status=="Выгружена · запуск по запросу" && coldServer.StatusHint.Contains("запрос на генерацию"),"Выгрузка не означает занятость");
+Check(new GatewayOverview([coldServer],[]).Free==0,"Выгруженный сервер не свободен");
+PoolServer ForState(string state,PoolRequest? active=null) => coldServer with {
+    Models=[new("qwen",4096,Capabilities:new ModelCapabilities(LoadState:state))], Active=active
+};
+var request=new PoolRequest("qwen",73);
+Check(ForState("loading",request).Status=="Загружается · 01:13","Ожидание загрузки не означает генерацию");
+Check(ForState("ready",request).Status=="Генерация · 01:13","Генерация после загрузки");
+Check(ForState("failed").Status=="Ошибка загрузки","Ошибка запуска");
+Check(ForState("paused").Status=="Приостановлен","Пауза");
+var legacyServer=multi.Servers[1];
+Check(legacyServer.Status=="Свободен" && (legacyServer with { Available=false }).Status=="Занят","Совместимость со старым шлюзом");
+Check((legacyServer with { Available=false,LocalLoadState="loadable" }).Status==coldServer.Status,"Локальная выгрузка на старом шлюзе");
+var memberDevice=new MemberDevice("abcdef123456","",true,true,true,"trusted",null) {
+    InFlight=true,CapabilitiesByModel=new() { ["qwen"]=new(LoadState:"loading") }
+};
+Check(memberDevice.Status=="Загружается" && (memberDevice with {Accepting=false}).Status=="Приостановлен","Приоритет паузы в аккаунте");
 Check(first.Options.IdleMinutes==15,"Неверный интервал по умолчанию");
 Check(Settings.TryParseIdleMinutes("15",out int minimum) && minimum==15,"Минимальный простой");
 Check(Settings.TryParseIdleMinutes("1440",out int maximum) && maximum==1440,"Максимальный простой");

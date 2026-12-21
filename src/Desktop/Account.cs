@@ -11,7 +11,13 @@ using System.Threading.Tasks;
 
 namespace ShoggothConnector;
 
-internal sealed record MemberDevice(string Id,string Alias,bool Online,bool Busy,bool Accepting,string Trust,DeviceInfo? Info);
+internal sealed record MemberDevice(string Id,string Alias,bool Online,bool Busy,bool Accepting,string Trust,DeviceInfo? Info)
+{
+    public bool InFlight { get; init; }
+    public System.Collections.Generic.Dictionary<string,ModelCapabilities>? CapabilitiesByModel { get; init; }
+    internal string Status => !Online ? "Офлайн" : Trust=="blocked" ? "Ждёт допуска" :
+        !Accepting ? "Приостановлен" : ModelActivity.Label(ModelActivity.State(CapabilitiesByModel),InFlight,Busy);
+}
 internal sealed record DeviceInfo(string Engine,string Model,string? Description);
 internal sealed record MemberSession(string Id,long Created,long Until,bool Current);
 internal sealed record AccountSnapshot(string Name,MemberDevice[] Devices,MemberSession[]? Sessions,bool HasHarnessKey=false);

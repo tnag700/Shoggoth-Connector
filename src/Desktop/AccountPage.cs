@@ -187,8 +187,7 @@ public partial class ConnectorWindow
         foreach (var device in snapshot.Devices)
         {
             var local=_workers.FirstOrDefault(w=>w.DeviceId==device.Id);
-            string state=!device.Online ? "Офлайн" : device.Trust=="blocked" ? "Ждёт допуска" :
-                !device.Accepting ? "Пауза" : device.Busy ? "Занят" : "Свободен";
+            string state=device.Status;
             string title=device.Alias.Length>0 ? device.Alias : device.Info?.Model ?? device.Id;
             string description=state+" · "+device.Id+(local!=null ? " · Этот ПК" : "");
             MemberDevices.Children.Add(AccountRow(title,description,"Отвязать",

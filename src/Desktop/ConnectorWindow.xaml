@@ -710,7 +710,7 @@
              <TextBlock Grid.Column="1" Text="{Binding Owner}" TextWrapping="Wrap" VerticalAlignment="Center"/>
              <TextBlock Grid.Column="2" Text="{Binding Model.ContextLabel}" FontSize="13" VerticalAlignment="Center"/>
              <Border Grid.Column="3" Padding="7,5" CornerRadius="7" HorizontalAlignment="Left" VerticalAlignment="Center" Background="{DynamicResource Soft}">
-              <TextBlock Text="{Binding Status}" Foreground="{DynamicResource Accent}" FontSize="12" TextWrapping="Wrap"/>
+              <TextBlock Text="{Binding Server.Status}" ToolTip="{Binding Server.StatusHint}" Foreground="{DynamicResource Accent}" FontSize="12" TextWrapping="Wrap"/>
              </Border>
             </Grid>
            </Border>
@@ -774,7 +774,7 @@
               </DataTrigger></Style.Triggers>
              </Style></Border.Style>
              <TextBlock Text="{Binding Status}"
-                     ToolTip="«Свободен» означает готовность обработать запрос. Таймер показывает, сколько времени прошло с момента назначения текущей задачи."
+                     ToolTip="{Binding StatusHint}" TextWrapping="Wrap" MaxWidth="220"
                      FontSize="13" FontWeight="SemiBold"/>
             </Border>
             <StackPanel>

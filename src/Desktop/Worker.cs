@@ -39,7 +39,11 @@ internal sealed record ServerSuggestion(string Address, string Protocol, string[
 internal sealed record ServerInfo(string Engine, string[] Models, int Context, string Origin, int Queue,
     bool NeedsServer=false, ServerSuggestion? Suggestion=null);
 internal sealed record DeviceState(string Id, bool Paused, bool LocalPaused, bool NoQueue,
-    bool Online, bool Accepting, bool Busy, bool InFlight, int Phantom, int Limit,string? Trust);
+    bool Online, bool Accepting, bool Busy, bool InFlight, int Phantom, int Limit,string? Trust)
+{
+    public Dictionary<string,ModelCapabilities>? CapabilitiesByModel { get; init; }
+    internal string? LoadState => ModelActivity.State(CapabilitiesByModel);
+}
 
 internal sealed partial class Worker : IDisposable
 {
@@ -95,7 +99,7 @@ internal sealed partial class Worker : IDisposable
     public Settings Options { get; private set; }
     public bool Confirmed => !File.Exists(Private("confirm"));
     public void RequireConfirmation() => Save("confirm","1");
-    internal volatile string? ModelStatus;
+    internal volatile string? ModelLoadState;
     public string? ActiveAddress { get; private set; }
     public string DetectedEngine { get; private set; } = "";
     public string[] DetectedModels { get; private set; } = [];
@@ -269,7 +273,7 @@ internal sealed partial class Worker : IDisposable
         try { child.Start(); }
         catch { child.Dispose(); throw; }
         _process?.Dispose();
-        ModelStatus=null;
+        ModelLoadState=null;
         _process=child;
         Interlocked.Exchange(ref _connectionNotice,null);
         _started=DateTimeOffset.UtcNow;
@@ -287,10 +291,7 @@ internal sealed partial class Worker : IDisposable
         if (s.StartsWith("@model:",StringComparison.Ordinal))
         {
             if (s.Split(':',4) is [_,var instance,var state,_] && instance==_instance)
-                ModelStatus=state switch {
-                    "ready"=>"Готова", "loading"=>"Загружается", "loadable"=>"Выгружена",
-                    "failed"=>"Ошибка модели. Проверьте раздел «События».", _=>null
-                };
+                ModelLoadState=state is "ready" or "loading" or "loadable" or "failed" ? state : null;
             return;
         }
         // Only this child's first successful poll or recovery can trigger a report.

@@ -113,10 +113,12 @@ public partial class ConnectorWindow
             "Администратор приостановил выдачу задач. Обратитесь к нему, чтобы снять ограничение.");
         if (state.LocalPaused) return ("На паузе","Waiting","WaitingInk",
             "Шлюз не выдаёт новых задач. Чтобы снова получать запросы участников, включите «Принимать задачи» в карточке сервера.");
-        if (worker.ModelStatus is string status && status is "Выгружена" or "Загружается")
-            return (status,"Waiting","WaitingInk","Задание будет передано только после проверки готовности модели.");
-        if (worker.ModelStatus is string problem && problem.StartsWith("Ошибка",StringComparison.Ordinal))
-            return ("Ошибка модели","Warn","WarnInk",problem);
+        switch (state.LoadState ?? worker.ModelLoadState)
+        {
+            case "loadable": return ("Выгружена","Waiting","WaitingInk",ModelActivity.StartHint);
+            case "loading": return ("Загружается","Waiting","WaitingInk",ModelActivity.LoadingHint);
+            case "failed": return ("Ошибка загрузки","Warn","WarnInk",ModelActivity.FailedHint);
+        }
         if (state.Busy && !state.InFlight) return ("Занят","Waiting","WaitingInk","Движок занят. Шлюз пока не назначил ему запрос.");
         if (state.InFlight) return ("Генерация","Soft","Accent",
             "Сервер обрабатывает запрос. Чтобы закончить ответ и не получать новых задач, выключите «Принимать задачи».");

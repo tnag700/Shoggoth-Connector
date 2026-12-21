@@ -436,7 +436,7 @@ public partial class ConnectorWindow : Window
         bool pending=_state?.Trust=="blocked";
         bool paused=_state is { LocalPaused:true } or { Paused:true };
         bool ready=_server is not null;
-        bool busy=_state?.Busy==true;
+        string? loadState=_state?.LoadState ?? _worker.ModelLoadState;
         RenderConnection();
         PairBox.Visibility=VisibleIf(!registered);
         ControlBox.Visibility=VisibleIf(registered);
@@ -460,10 +460,10 @@ public partial class ConnectorWindow : Window
             "Запустите движок, проверьте адрес и модели через «Настроить», затем нажмите «Обновить».";
         Activity.Text=_worker.Recovering?"Восстанавливаем подключение…":!running?"Отключено от шлюза":!online?"Ожидаем подключения":pending?"Администратор должен разрешить генерацию для этого сервера.":paused?
             (_state!.InFlight?"Завершаем текущий ответ":"Новые запросы приостановлены"):
-            _worker.ModelStatus is string status && status!="Готова" ? status :
-            busy || _state!.InFlight ? "Идёт генерация" :
-            _worker.ModelStatus=="Готова" ? "Готова" :
-            _state.Accepting ? "Готов принимать запросы участников шлюза" : "Ожидаем разрешения на приём запросов";
+            _state is { } current && (current.InFlight || current.Busy || loadState is "loading" or "loadable" or "failed") ?
+                ModelActivity.Label(loadState,current.InFlight,current.Busy) :
+            loadState=="ready" ? "Готова" :
+            _state!.Accepting ? "Готов принимать запросы участников шлюза" : "Ожидаем разрешения на приём запросов";
         Progress.Visibility=VisibleIf(running && !online);
         if (!running && !ready)
             Detail.Text=_worker.Options.Server.Length==0 ? "Нажмите «Настроить» и выберите адрес и модели." : "Проверьте адрес и ключ API.";

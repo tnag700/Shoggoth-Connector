@@ -46,7 +46,7 @@ internal sealed record ModelFeature(string Name,bool? Enabled,string? Source)
 
 internal sealed record ModelCapabilities(bool? Vision=null,bool? Tools=null,bool? Reasoning=null,
     int? MaxOutputTokens=null,string[]? ReasoningEfforts=null,bool? ParallelToolCalls=null,bool? StructuredOutputs=null,
-    CapabilityConfidence? Confidence=null);
+    CapabilityConfidence? Confidence=null,string? LoadState=null);
 
 internal sealed record ModelStats(string Model,long Requests,long? OutputTokens=null,long CountedOutputs=0,
     double? DecodeTps=null,double? PrefillTps=null,double? TtftMs=null,double? QueueMs=null,
@@ -125,6 +125,26 @@ internal sealed record OnlineMember(string Name,string[] Versions)
     public string VersionLabel => Versions.Length==0 ? "версия неизвестна" : "v"+string.Join(" · v",Versions);
 }
 
+internal static class ModelActivity
+{
+    internal const string StartHint="Модель выгружена из памяти. Для запуска нужен запрос на генерацию от совместимого клиента. Ожидание слота само по себе её не загружает.";
+    internal const string LoadingHint="Шлюз ждёт готовности модели. Генерация ещё не началась.";
+    internal const string FailedHint="Не удалось загрузить модель. Владельцу сервера стоит проверить раздел «События».";
+
+    // Управляемую загрузку шлюз разрешает только для одной модели на сервер.
+    internal static string? State(System.Collections.Generic.Dictionary<string,ModelCapabilities>? reports)
+        => reports?.Count==1 ? reports.Values.First()?.LoadState : null;
+
+    internal static string Label(string? loadState,bool active,bool busy) => loadState switch {
+        "loading"=>"Загружается",
+        "loadable"=>"Выгружена · запуск по запросу",
+        "failed"=>"Ошибка загрузки",
+        "paused"=>"Приостановлен",
+        _ when active=>"Генерация",
+        _=>busy ? "Занят" : "Свободен"
+    };
+}
+
 internal sealed record PoolServer(string Id,string? Owner,string Engine,string Description,
     PoolModel[] Models,bool Available,int QueueLimit,PoolRequest? Active)
 {
@@ -140,7 +160,20 @@ internal sealed record PoolServer(string Id,string? Owner,string Engine,string D
     internal bool IsLocal { get; init; }
     public string OwnerLabel => (Owner==null ? "Без аккаунта" : "@"+Owner)+(IsLocal ? "  ·  этот ПК" : "");
     public string ServerLabel => (Engine=="OpenAI" ? "OpenAI API" : Engine)+"  ·  "+Id[..6];
-    public string Status => Available ? "Свободен" : Active==null ? "Занят" : "Запрос  "+Active.Duration;
+    internal string? LocalLoadState { get; init; }
+    private string? LoadState => Models is [var model] ? model.Capabilities?.LoadState ??
+        (!Available && Active==null ? LocalLoadState : null) : null;
+    public string Status => ModelActivity.Label(LoadState,Active!=null,!Available)
+        +(Active==null ? "" : " · "+Active.Duration);
+    public string StatusHint => LoadState switch {
+        "loadable"=>ModelActivity.StartHint,
+        "loading"=>ModelActivity.LoadingHint+" Таймер идёт с момента назначения запроса.",
+        "failed"=>ModelActivity.FailedHint,
+        "paused"=>"Сервер временно не принимает новые запросы.",
+        _ when Active!=null=>"Сервер обрабатывает запрос. Время с момента назначения включает загрузку модели.",
+        _ when Available=>"Сервер готов принять запрос.",
+        _=>"Сервер пока недоступен. Шлюз не назначал ему запрос."
+    };
     public string QueueLabel => QueueLimit==0 ? "Без очереди" : "Лимит очереди · "+QueueLimit;
     public string? ActiveLabel => Active==null ? null : "Сейчас   "+Active.Model;
 }
