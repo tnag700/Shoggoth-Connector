@@ -108,7 +108,11 @@ export async function catalog(address,apiKey,mode) {
 // Display names can be more specific than the gateway's engine enum.
 export async function inspect(address, forcedModel, apiKey, mode='auto', previous) {
   const origin = serverAddress(address);
-  const {headers,request,list,protocol} = await discover(address,apiKey,mode,false);
+  return inspectCatalog(origin,await discover(address,apiKey,mode,false),forcedModel,previous);
+}
+
+export async function inspectCatalog(origin,catalogue,forcedModel,previous) {
+  const {headers,request,list,protocol} = catalogue;
   const ids = Array.isArray(forcedModel) ? forcedModel : forcedModel ? [forcedModel] : [];
   if (!ids.length && list.length > 1) throw Error('Выберите модели сервера в настройках.');
   let selected = ids.length ? ids.map(id=>list.find(m=>m.id===id)).filter(Boolean)

@@ -47,10 +47,13 @@ export function sharedIdleTimer(path) {
   };
 }
 
+export function isBasaltModel(local) {
+  return local?.engine==='Basalt' && (local.displayEngine ?? local.engine)==='Basalt' &&
+    local.protocol==='openai' && local.models?.length===1 && local.models[0].id===local.model;
+}
+
 export async function inspectLoadingSupport(local,signal) {
-  if (!local) throw Error(unavailable);
-  if (local.engine!=='Basalt' || local.protocol!=='openai' || local.models.length!==1)
-    throw Error(unavailable);
+  if (!isBasaltModel(local)) throw Error(unavailable);
   const api=await probe(local,'/openapi.json',signal);
   const status=await probe(local,'/v1/status',signal);
   if (!matches(status,local) || api?.paths?.['/v1/load']?.post?.operationId!=='loadModel' ||
@@ -85,6 +88,7 @@ export async function modelLoading(local,signal,{readMarker,saveMarker,notify,di
   }
 
   async function current(token) {
+    if (!isBasaltModel(local)) throw Object.assign(Error(unavailable),{mismatch:true});
     const s=await probe(local,'/v1/status',token);
     if (!s) throw Error('Basalt не ответил на запрос состояния модели.');
     if (!matches(s,local) || s.started!==started || local.model!==model || local.context!==context)
@@ -126,6 +130,8 @@ export async function modelLoading(local,signal,{readMarker,saveMarker,notify,di
   }
 
   async function command(action,token) {
+    // Проверка занятости асинхронна. За это время профиль мог сменить движок.
+    if (!isBasaltModel(local)) throw Object.assign(Error(unavailable),{mismatch:true});
     const response=await fetch(origin+'/v1/'+action,{method:'POST',redirect:'error',signal:token,
       headers:{...local.headers,'Content-Type':'application/json'},body:JSON.stringify({model})});
     if (!response.ok) {

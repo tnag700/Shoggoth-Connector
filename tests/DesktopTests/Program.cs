@@ -185,17 +185,25 @@ try
         var secret="engine-"+i;
         var models=await w.Discover(address,secret,false,"auto");
         Check(models.Models.Single()=="model-"+i,"Неверная модель сервера");
+        Check(ModelList.CanManage(models.LoadingModel,models.Models,"auto")==(i==0),"Управление в каталоге не соответствует движку");
+        Check(!ModelList.CanManage(models.LoadingModel,[],"auto") &&
+              !ModelList.CanManage(models.LoadingModel,["model-0","other"],"openai") &&
+              !ModelList.CanManage(models.LoadingModel,["other"],"auto") &&
+              !ModelList.CanManage(models.LoadingModel,models.Models,"ollama"),"Разрешение перенесено на другую модель или протокол");
         try {
             await w.Discover(address,secret,false,"auto",models.Models.Single());
-            throw new Exception("Принята выгрузка без API управления моделью");
-        } catch (IOException ex) when (ex.Message.Contains("Basalt")) { }
-        w.Configure(new Settings(Server:address,Models:models.Models,Description:"Сервер "+i,
+            Check(i==0,"Принята выгрузка без Basalt");
+        } catch (IOException ex) when (i==1 && ex.Message.Contains("Basalt")) { }
+        // Во втором профиле имитируем ранее сохранённое разрешение от другого движка.
+        w.Configure(new Settings(Server:address,Models:models.Models,IdleUnload:i==1,Description:"Сервер "+i,
             ModelDescriptions:new() { [models.Models.Single()]="Ревью "+i, ["hidden"]="Скрытая" }),secret,false);
         await w.Attach(account);
         Check(!w.Confirmed,"Публикация без подтверждения");
         var server=await w.Inspect();
         Check(server.Models.Single()=="model-"+i,"Профили перепутаны");
         Check(server.Engine==(i==0 ? "Basalt" : "llama.cpp"),"Неверное имя движка в обзоре");
+        Check(w.CanManageModel==(i==0),"Таймер должен быть доступен только для проверенного Basalt");
+        Check(!w.Options.IdleUnload,"Разрешение на выгрузку перенеслось на другой движок");
         Check(server.Origin==address,"Неверный адрес для копирования и открытия");
         Check(w.DetectedEngine==server.Engine && w.ActiveAddress==server.Origin &&
             w.DetectedModels.SequenceEqual(server.Models),"Карточка сервера не соответствует проверенному профилю");

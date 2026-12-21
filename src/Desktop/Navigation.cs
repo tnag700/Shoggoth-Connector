@@ -146,13 +146,22 @@ public partial class ConnectorWindow
 
     private void RefreshTimer()
     {
+        int supported=_workers.Count(w=>w.CanManageModel);
+        IdleMinutesCard.IsEnabled=supported>0;
+        if (supported==0)
+        {
+            SaveTimer.Visibility=IdleMinutesError.Visibility=Visibility.Collapsed;
+            IdleMinutesHint.Visibility=Visibility.Visible;
+            IdleMinutesHint.Text="Таймер доступен только для Basalt с поддержкой выгрузки и запуска по запросу.";
+            return;
+        }
         bool valid=Settings.TryParseIdleMinutes(IdleMinutesBox.Text,out int minutes);
         IdleMinutesHint.Visibility=VisibleIf(valid);
         IdleMinutesError.Visibility=VisibleIf(!valid);
         SaveTimer.Visibility=VisibleIf(ServersPage.Visibility==Visibility.Visible && valid && Primary.Options.IdleMinutes!=minutes);
-        int enabled=_workers.Count(w=>w.Options.IdleUnload);
+        int enabled=_workers.Count(w=>w.CanManageModel && w.Options.IdleUnload);
         IdleMinutesHint.Text=enabled==0 ? "Общий таймер · включите выгрузку в настройках сервера" :
-            $"Общий таймер · включена на {enabled} из {_workers.Count}";
+            $"Общий таймер · включена на {enabled} из {supported} серверов Basalt";
     }
 
     private void TimerKeyDown(object sender,KeyEventArgs e)
@@ -163,7 +172,7 @@ public partial class ConnectorWindow
     }
 
     private async void SaveTimerClick(object sender,RoutedEventArgs e) => await Execute(()=>{
-        if (Settings.TryParseIdleMinutes(IdleMinutesBox.Text,out int minutes))
+        if (IdleMinutesCard.IsEnabled && Settings.TryParseIdleMinutes(IdleMinutesBox.Text,out int minutes))
         {
             Primary.Configure(Primary.Options with {IdleMinutes=minutes},"",false);
             RefreshTimer();

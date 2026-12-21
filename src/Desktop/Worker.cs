@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -33,11 +34,15 @@ internal sealed record Settings(int Port = 0, string Model = "", bool LaunchAtLo
     internal bool ChecksEnabled => CheckForUpdates ?? AutoUpdate;
     internal bool ShouldNotifyUpdates => ChecksEnabled && UpdateNotifications;
 }
-internal sealed record ModelList(string Protocol, string[] Models);
+internal sealed record ModelList(string Protocol, string[] Models, string? LoadingModel=null)
+{
+    internal static bool CanManage(string? confirmedModel,string[] selected,string protocol) =>
+        protocol is "auto" or "openai" && selected is [var id] && id==confirmedModel && !string.IsNullOrEmpty(id);
+}
 
 internal sealed record ServerSuggestion(string Address, string Protocol, string[] Models, string Engine);
 internal sealed record ServerInfo(string Engine, string[] Models, int Context, string Origin, int Queue,
-    bool NeedsServer=false, ServerSuggestion? Suggestion=null);
+    bool NeedsServer=false, ServerSuggestion? Suggestion=null, string? LoadingModel=null);
 internal sealed record DeviceState(string Id, bool Paused, bool LocalPaused, bool NoQueue,
     bool Online, bool Accepting, bool Busy, bool InFlight, int Phantom, int Limit,string? Trust)
 {
@@ -103,6 +108,8 @@ internal sealed partial class Worker : IDisposable
     public string? ActiveAddress { get; private set; }
     public string DetectedEngine { get; private set; } = "";
     public string[] DetectedModels { get; private set; } = [];
+    public string? LoadingModel { get; private set; }
+    public bool CanManageModel => ModelList.CanManage(LoadingModel,Options.Models ?? [],Options.Protocol);
     public bool Registered => File.Exists(Private("device.dpapi"));
     public bool HasEngineKey => File.Exists(Private("engine-key.dpapi"));
     public event Action<string>? Log;
@@ -156,6 +163,9 @@ internal sealed partial class Worker : IDisposable
         }
         if (clearKey || password.Length>0) Vault.Store("engine-key",password,_directory);
         Save("ui.json",JsonSerializer.Serialize(next,Json));
+        if (next.Server!=Options.Server || next.Protocol!=Options.Protocol || clearKey || password.Length>0 ||
+            !(next.Models ?? []).SequenceEqual(Options.Models ?? []))
+            LoadingModel=null;
         Options=next;
     }
 
@@ -213,7 +223,18 @@ internal sealed partial class Worker : IDisposable
     public async Task<ServerInfo> Inspect()
     {
         CheckAddress();
+        LoadingModel=null;
+        var inspected=Options;
         var server=await ReadJson<ServerInfo>(Node("info"));
+        if (!ReferenceEquals(inspected,Options)) return server;
+        LoadingModel=server.Engine=="Basalt" ? server.LoadingModel : null;
+        // При смене движка по прежнему адресу старое разрешение не должно
+        // включиться снова, даже если позже по этому адресу вернётся Basalt.
+        if (inspected.IdleUnload && !server.NeedsServer && !string.IsNullOrEmpty(server.Engine) &&
+            server.Engine!="Basalt")
+        {
+            Configure(inspected with { IdleUnload=false },"",false);
+        }
         if (!IsRunning || string.IsNullOrEmpty(ActiveAddress))
         {
             ActiveAddress=string.IsNullOrEmpty(server.Origin) ? null : server.Origin;

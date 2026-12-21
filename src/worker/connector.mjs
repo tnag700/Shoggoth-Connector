@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import { json as readJson } from 'node:stream/consumers';
-import { inspectLoadingSupport, modelLoading, readIdleMinutes, sharedIdleTimer } from './model-loading.mjs';
+import { isBasaltModel, inspectLoadingSupport, modelLoading, readIdleMinutes, sharedIdleTimer } from './model-loading.mjs';
 import { gauges } from './gauges.mjs';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createInterface } from 'node:readline/promises';
-import { inspect, discover, serverAddress, engineLabel } from './profiles.mjs';
+import { inspect, inspectCatalog, discover, serverAddress, engineLabel } from './profiles.mjs';
 import { chatResponse } from './providers.mjs';
 import { chatError, engineField } from '../shared/chat.mjs';
 
@@ -232,6 +232,13 @@ async function loadForJob(lifecycle,offer,poll,signal,draining) {
   }
 }
 
+// Недоступность необязательного API не должна мешать просмотру каталога.
+async function loadingModel(local) {
+  if (!isBasaltModel(local)) return undefined;
+  const status=await inspectLoadingSupport(local,AbortSignal.timeout(5000)).catch(()=>null);
+  return status ? local.model : undefined;
+}
+
 export async function connect({ base, key, local, signal, lifecycle, log = console.log, health, shareHardware = () => false,
     draining = () => false, reason = () => 'stop', instance=randomBytes(16).toString('hex'), update = () => undefined,
     diagnostic = () => {}, connected = () => {} }) {
@@ -438,8 +445,11 @@ async function main() {
       console.log(JSON.stringify({protocol:local.protocol,models:[local.model]}));
       return;
     }
-    const {list,protocol} = await discover(address || '', key.trim(),mode);
-    console.log(JSON.stringify({protocol,models:list.map(m=>m.id)}));
+    const catalogue=await discover(address || '',key.trim(),mode);
+    const {list,protocol}=catalogue;
+    const local=protocol==='openai' && list.length===1
+      ? await inspectCatalog(serverAddress(address),catalogue,[list[0].id]).catch(()=>null) : null;
+    console.log(JSON.stringify({protocol,models:list.map(m=>m.id),loadingModel:await loadingModel(local)}));
     return;
   }
   if (!address) {
@@ -471,7 +481,7 @@ async function main() {
   if (!local) throw Error('Выбранных моделей нет на сервере. Обновите список в настройках.');
   const models = local.models.map(m=>m.id);
   if (action === 'info') {
-    console.log(JSON.stringify({ engine:local.displayEngine, models, origin,
+    console.log(JSON.stringify({ engine:local.displayEngine, models, origin, loadingModel:await loadingModel(local),
       context:Math.min(...local.models.map(m=>m.context)), queue:local.queue.limit }));
     return;
   }
@@ -501,6 +511,7 @@ async function main() {
     const key = await pair(stop.signal);
     local.description = description;
     const allowed = selected?.length ? selected : [local.model];
+    let lifecycle;
     const check = async () => {
       const now = await inspect(address, allowed, apiKey,local.protocol,local).catch(() => null);
       if (!now) return false;
@@ -514,13 +525,16 @@ async function main() {
           if (notes && Object.hasOwn(notes,model.id)) model.description=notes[model.id];
         }
       }
+      if (lifecycle && !isBasaltModel(now)) return false;
       Object.assign(local,now);
       return true;
     };
     const state = await exchange(gatewayUrl,'/worker/control',key,{},stop.signal).catch(() => null);
     if (state?.localPaused || state?.paused) console.log('Сервер на паузе. Настройки — Control.cmd.');
-    let lifecycle;
-    if (action==='desktop' && saved.idleUnload===true) {
+    if (action==='desktop' && !isBasaltModel(local)) {
+      // Прежняя выгрузка не даёт разрешения загрузить модель на другом движке.
+      remove('unloaded.json');
+    } else if (action==='desktop' && saved.idleUnload===true) {
       if (!state) throw Error('Не удалось проверить поддержку загрузки на шлюзе.');
       if (state?.modelLoading!==1 || saved.server!==address || selected?.length!==1 ||
           saved.models?.length!==1 || saved.models[0]!==local.model)

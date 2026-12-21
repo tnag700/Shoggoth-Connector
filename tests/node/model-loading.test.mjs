@@ -47,12 +47,37 @@ async function fixture(t) {
   t.after(()=>{control.abort();server.closeAllConnections();server.close();});
   const local={engine:'Basalt',model:'test',models:[{id:'test'}],protocol:'openai',context:8192,
     origin:'http://127.0.0.1:'+server.address().port,headers:{}};
+  f.local=local;
   f.start=(timer,getIdleMinutes)=>modelLoading(local,control.signal,{timer,getIdleMinutes,now:()=>f.time,readMarker:()=>f.marker,
     saveMarker:m=>{f.marker=m;},diagnostic:(...event)=>f.diagnostics.push(event),notify:(state,message)=>events.push([state,message])});
   f.connect=lifecycle=>connect({base:local.origin,key:'fixture',local,lifecycle,log:()=>{},
     signal:AbortSignal.any([control.signal,AbortSignal.timeout(6000)])});
   return f;
 }
+
+test('Смена движка после проверки Basalt запрещает команды выгрузки и загрузки',async t=>{
+  const f=await fixture(t);
+  const lifecycle=await f.start();
+  f.time=idle;
+  assert.equal(await lifecycle.prepare(),true);
+  f.local.engine='OpenAI';
+  f.local.displayEngine='Seppia';
+  await lifecycle.unload();
+  assert.deepEqual(f.commands,[]);
+  assert.equal(lifecycle.state,'failed');
+});
+
+test('Для запуска по запросу движок должен оставаться Basalt',async t=>{
+  const f=await fixture(t);
+  const lifecycle=await f.start();
+  f.time=idle;
+  await lifecycle.unload();
+  assert.equal(lifecycle.state,'loadable');
+  f.local.displayEngine='Strata';
+  await lifecycle.load(f.control.signal);
+  assert.deepEqual(f.commands.map(([url])=>url),['/v1/unload']);
+  assert.equal(lifecycle.state,'failed');
+});
 
 test('15 minutes after the last job, including local activity, probes do not count',async t=>{
   const f=await fixture(t);

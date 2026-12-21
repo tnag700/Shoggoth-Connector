@@ -62,6 +62,12 @@ try {
       if(req.headers.authorization!=='Bearer engine-'+i) return res.writeHead(401).end();
       if (clients.length && i===0 && req.method==='POST' && req.url==='/v1/chat/completions') return chat(req,res);
       if (req.method!=='GET') unexpectedRequests.push([req.method,req.url]);
+      if(i===0 && req.url==='/openapi.json') return res.end(JSON.stringify({paths:{
+        '/v1/load':{post:{operationId:'loadModel'}},'/v1/unload':{post:{operationId:'unloadModel'}}
+      }}));
+      if(i===0 && req.url==='/v1/status') return res.end(JSON.stringify({service:'basalt',started:1,
+        model:'model-0',models:[{id:'model-0',meta:{n_ctx:32768}}],auto_load:true,loaded:true,loading:false}));
+      if(i===1 && ['/openapi.json','/v1/status'].includes(req.url)) unexpectedRequests.push([req.method,req.url]);
       if(req.url!=='/v1/models') return res.writeHead(404).end();
       res.end(JSON.stringify({data:[{id:'model-'+i,context_length:32768,owned_by:i===0?'basalt':'llamacpp',
         architecture:{input_modalities:i===0?['text','image']:['text']},supports_tools:true,

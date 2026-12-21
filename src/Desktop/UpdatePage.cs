@@ -128,7 +128,7 @@ public partial class ConnectorWindow
     {
         var current=Primary.Options;
         if ((ServersPage.Visibility==Visibility.Visible || AppPage.Visibility==Visibility.Visible) &&
-            IdleMinutesBox.Text!=current.IdleMinutes.ToString()) return true;
+            IdleMinutesCard.IsEnabled && IdleMinutesBox.Text!=current.IdleMinutes.ToString()) return true;
         return AppPage.Visibility==Visibility.Visible &&
             (current.Theme!=_theme || current.LaunchAtLogin!=LoginStart.IsChecked ||
              current.StartHidden!=HiddenStart.IsChecked || current.HideOnClose!=CloseToTray.IsChecked ||

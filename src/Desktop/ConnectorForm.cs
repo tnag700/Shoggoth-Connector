@@ -543,7 +543,8 @@ public partial class ConnectorWindow : Window
 
     private async void SaveAppClick(object sender,RoutedEventArgs e) => await Execute(()=>{
         var previous=Primary.Options;
-        if (!Settings.TryParseIdleMinutes(IdleMinutesBox.Text,out int minutes))
+        int minutes=previous.IdleMinutes;
+        if (IdleMinutesCard.IsEnabled && !Settings.TryParseIdleMinutes(IdleMinutesBox.Text,out minutes))
         {
             ShowUpdates(false);
             IdleMinutesCard.BringIntoView();
@@ -580,10 +581,10 @@ public partial class ConnectorWindow : Window
         _modelNotes.Clear();
         if (settings.ModelDescriptions!=null && ServerUrl.Text==settings.Server)
             foreach (var (id,note) in settings.ModelDescriptions) _modelNotes[id]=note;
-        ShowModels(_suggestion?.Models ?? settings.Models ?? [],settings.Models ?? []);
+        ShowModels(_suggestion?.Models ?? settings.Models ?? [],settings.Models ?? [],
+            _suggestion==null ? _worker.LoadingModel : null);
         DiscoverButton.IsEnabled=!_executing && ServerUrl.Text.Length>0;
-        IdleUnload.IsChecked=ServerUrl.Text==settings.Server && settings.IdleUnload;
-        UnloadTip.Text=$"Через {Primary.Options.IdleMinutes} мин. Общий интервал меняется на главной.";
+        IdleUnload.IsChecked=IdleUnload.IsEnabled && ServerUrl.Text==settings.Server && settings.IdleUnload;
         EditorTitle.Text=settings.Server.Length==0 ? "Добавить сервер" : "Настроить сервер";
         EditorSummary.Text=_suggestion?.Engine ?? _worker.DetectedEngine;
         EditorSummary.Visibility=VisibleIf(EditorSummary.Text.Length>0);
@@ -599,8 +600,21 @@ public partial class ConnectorWindow : Window
     // Keep unsaved notes when refreshing the catalogue, never transfer them to a different address.
     private readonly Dictionary<string,string> _modelNotes=new(StringComparer.Ordinal);
 
-    private void ShowModels(string[] ids,string[] selected)
+    private string? _loadingModel;
+
+    private void RefreshUnloadOption()
     {
+        bool supported=ModelList.CanManage(_loadingModel,SelectedModels(),ApiMode);
+        IdleUnload.IsEnabled=supported;
+        if (!supported) IdleUnload.IsChecked=false;
+        UnloadTip.Text=supported
+            ? $"Через {Primary.Options.IdleMinutes} мин простоя. Следующий запрос загрузит модель."
+            : "Выгрузка и запуск по запросу доступны только для Basalt с одной моделью и API управления. Обновите список для проверки.";
+    }
+
+    private void ShowModels(string[] ids,string[] selected,string? loadingModel=null)
+    {
+        _loadingModel=loadingModel;
         Choices.Children.Clear();
         foreach (var id in ids)
         {
@@ -621,10 +635,11 @@ public partial class ConnectorWindow : Window
             description.SetResourceReference(ForegroundProperty,"Muted");
             System.Windows.Automation.AutomationProperties.SetName(note,"Описание модели "+id);
             note.TextChanged+=(_,_)=>_modelNotes[id]=note.Text;
-            box.Checked+=(_,_)=>description.Visibility=Visibility.Visible;
-            box.Unchecked+=(_,_)=>description.Visibility=Visibility.Collapsed;
+            box.Checked+=(_,_)=>{ description.Visibility=Visibility.Visible; RefreshUnloadOption(); };
+            box.Unchecked+=(_,_)=>{ description.Visibility=Visibility.Collapsed; RefreshUnloadOption(); };
             Choices.Children.Add(description);
         }
+        RefreshUnloadOption();
         ModelHint.Text=ids.Length>0 ? "Отметьте модели для общего доступа. У них один слот и общая очередь." :
             "Укажите адрес и получите список доступных моделей.";
     }
@@ -659,7 +674,7 @@ public partial class ConnectorWindow : Window
         try
         {
             var result=await _worker.Discover(address,EngineKey.Password.Trim(),ClearKey.IsChecked==true,ApiMode);
-            ShowModels(result.Models,selected);
+            ShowModels(result.Models,selected,result.LoadingModel);
             ModelHint.Text=result.Protocol+" · "+ModelHint.Text;
         }
         catch
@@ -690,9 +705,7 @@ public partial class ConnectorWindow : Window
             .ToDictionary(id=>id,id=>_modelNotes[id].Trim(),StringComparer.Ordinal);
         if (notes.Values.Append(description).Any(s=>s.Length>200 || s.Any(c=>char.IsControl(c) || c is '\u2028' or '\u2029')))
             throw new ArgumentException("Описания должны быть в одну строку, до 200 знаков.");
-        bool idleUnload=IdleUnload.IsChecked==true;
-        if (idleUnload && (ids.Length!=1 || ApiMode is "ollama" or "anthropic"))
-            throw new ArgumentException("Для выгрузки выберите одну модель Basalt и протокол OpenAI или Авто.");
+        bool idleUnload=IdleUnload.IsChecked==true && ModelList.CanManage(_loadingModel,ids,ApiMode);
         bool changed=idleUnload!=current.IdleUnload || ApiMode!=current.Protocol || address!=current.Server || !ids.SequenceEqual(current.Models ?? []) ||
             EngineKey.Password.Length>0 || ClearKey.IsChecked==true;
         if(changed && _worker.ConnectedOrRecovering) throw new InvalidOperationException("Сначала отключите сервер кнопкой питания в разделе «Мои серверы».");
