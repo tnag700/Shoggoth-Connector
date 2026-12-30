@@ -1,6 +1,6 @@
 import { engineLabel, publicDetails } from '../shared/metadata.mjs';
 import { probe } from './gauges.mjs';
-import { processingGauges, rowCapacity, seppiaCapacity, validTotal } from './engine-slots.mjs';
+import { isStrata, processingGauges, rowCapacity, seppiaCapacity, strataCapacity, validTotal } from './engine-slots.mjs';
 export { engineLabel };
 import { modelPattern } from '../shared/chat.mjs';
 
@@ -122,7 +122,8 @@ export async function inspectCatalog(origin,catalogue,forcedModel,previous) {
   if (props?.is_sleeping && props.models_autoload === false) return null;
   const displayEngine=engineLabel(protocol,selected[0],props);
   const seppia=displayEngine==='Seppia';
-  const byRow=['llama.cpp','Strata','PolyStrata'].includes(displayEngine);
+  const strata=isStrata(displayEngine);
+  const byRow=displayEngine==='llama.cpp' || strata;
   const sampledAt=performance.now();
   const slots = openai && !seppia ? await request('/slots').catch(()=>undefined) : undefined;
   let queue=detectQueue(props,slots);
@@ -152,7 +153,14 @@ export async function inspectCatalog(origin,catalogue,forcedModel,previous) {
       // If counters disappear mid-session, don't silently ignore a deferred queue.
       if (gauges || (previous?.displayEngine===displayEngine && previous.metricsPath===path))
         metricsPath=path;
-      capacity=rowCapacity(slotTotal,slots,gauges,!!metricsPath);
+      if (strata) {
+        const strataMonitored=previous?.origin===origin && previous.model===selected[0].id &&
+          previous.displayEngine===displayEngine && previous.strataMonitored;
+        capacity=await strataCapacity({origin,headers,model:selected[0].id,slotTotal,metricsPath,strataMonitored},
+          slots,gauges,AbortSignal.timeout(1500));
+      } else {
+        capacity=rowCapacity(slotTotal,slots,gauges,!!metricsPath);
+      }
     }
   }
   const slotSample=capacity ? {capacity,at:sampledAt} : undefined;
@@ -175,7 +183,7 @@ export async function inspectCatalog(origin,catalogue,forcedModel,previous) {
   const model = selected[0];
   const server = ollama ? (cached ? previous.details.server : await request('/api/version').catch(()=>null)) : props;
   // Some servers advertise the loaded projector only in the native statistics endpoint.
-  if (!cached && (displayEngine==='Seppia' || displayEngine==='Strata' || displayEngine==='PolyStrata')) {
+  if (!cached && (seppia || strata)) {
     if (seppia || typeof props?.modalities?.vision!=='boolean') {
       if (!seppia) stats=await probe({origin,headers},'/metrics',AbortSignal.timeout(1200));
       const id=seppia ? stats?.model : stats?.engine?.model;
@@ -202,7 +210,7 @@ export async function inspectCatalog(origin,catalogue,forcedModel,previous) {
     return { id:m.id, context };
   });
   return { origin, headers, protocol, details, extras, metadataUntil, model:model.id, context:models[0].context, models, busy, queue, slotTotal, slotSample, metricsPath, modelUnavailable,
-    displayEngine,
+    displayEngine, strataMonitored:strata && !capacity.fallback,
     engine: ollama ? 'Ollama' : protocol==='anthropic' ? 'Anthropic' :
       model.owned_by === 'basalt' || props?.basalt ? 'Basalt' : 'OpenAI' };
 }

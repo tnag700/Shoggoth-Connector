@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { inspect, discover } from '../../src/worker/profiles.mjs';
+import { readCapacity, unreserved } from '../../src/worker/engine-slots.mjs';
 import { chatResponse } from '../../src/worker/providers.mjs';
 
 const request = {
@@ -75,8 +76,10 @@ test('Карточка показывает движок по метаданны
     assert.equal(local.origin,url+'/llm');
     assert.ok(['OpenAI','Basalt'].includes(local.engine));
   }
-  assert.ok(calls.every(c=>['/llm/v1/models','/llm/props','/llm/slots','/llm/v1/stats','/llm/metrics','/llm/metrics/prometheus'].includes(c.url)));
-  assert.equal(calls.filter(c=>c.url==='/llm/metrics').length,4); // Strata JSON and llama.cpp gauges
+  assert.ok(calls.every(c=>['/llm/v1/models','/llm/props','/llm/slots','/llm/v1/stats','/llm/metrics','/llm/metrics/prometheus','/llm/v1/telemetry','/llm/v1/status'].includes(c.url)));
+  assert.equal(calls.filter(c=>c.url==='/llm/metrics').length,6);
+  assert.equal(calls.filter(c=>c.url==='/llm/v1/telemetry').length,2);
+  assert.equal(calls.filter(c=>c.url==='/llm/v1/status').length,2);
   assert.equal(calls.filter(c=>c.url==='/llm/metrics/prometheus').length,2);
   assert.equal(calls.filter(c=>c.url==='/llm/v1/stats').length,1);
 });
@@ -224,4 +227,41 @@ test('Без /slots нужны оба счётчика, после потери 
   const known=await inspectLocal(blind);
   assert.equal(known.slotSample.capacity.free,2);
   assert.equal((await inspectLocal({...known,metricsPath:'/metrics'})).busy,true);
+});
+
+test('Strata за прокси: каталог без слотов даёт одно место, занятость проверяется и перед POST',async t=>{
+  let telemetry, metrics, status, rows;
+  const {url}=await serve(t,({url})=>{
+    if(url==='/v1/models') return {data:['q','other'].map(id=>({id,owned_by:'strata',context_length:262144}))};
+    if(url==='/v1/telemetry') return telemetry;
+    if(url==='/metrics') return metrics;
+    if(url==='/v1/status') return status;
+    if(url==='/slots') return rows;
+  });
+  const inspectLocal=previous=>inspect(url,['q'],undefined,'openai',previous);
+  const local=await inspectLocal();
+  assert.equal(local.busy,false);
+  assert.equal(local.queue.limit,0);
+  assert.equal(local.slotSample.capacity.total,1);
+  const sample=()=>readCapacity(local,new AbortController().signal);
+  const one=await sample();
+  assert.equal(one.free,1);
+  assert.equal(unreserved(one,new Map([['job',{pending:false}]])),0);
+  status={service:'strata',model:'q',loaded:true,activity:{in_flight:1}};
+  assert.equal((await sample()).free,0);
+  metrics={engine:{model:'q'},live:{state:'generating'},requests:[{generated:99}]};
+  status=undefined;
+  assert.equal((await sample()).free,0);
+  metrics.live.state='idle';
+  assert.equal((await sample()).free,1);
+  telemetry={model:{id:'q',loaded:true},work:{active:1,queued:0,slots_effective:3}};
+  assert.equal((await sample()).free,2);
+  telemetry.work.queued=1;
+  assert.equal((await sample()).free,0);
+  const monitored=await inspectLocal(local);
+  assert.equal(monitored.busy,true);
+  telemetry=metrics=undefined;
+  assert.equal((await inspectLocal(monitored)).busy,true);
+  rows=[0,1].map(id=>({id,is_processing:false}));
+  assert.equal((await inspectLocal(monitored)).slotSample.capacity.free,2);
 });

@@ -25,6 +25,8 @@ async function listen(s) {
 let running;
 try {
   const model = 'glimmer';
+  let proxy = engine === 'Strata' || engine === 'PolyStrata';
+  let telemetry = false;
   let direct = 1,
     total = 3,
     queued = 0,
@@ -37,6 +39,12 @@ try {
       const reply = (v) => res.end(JSON.stringify(v));
       const running = direct + waiting.size;
       if (req.url === '/v1/models') return reply({ data: [{ id: model, owned_by: owner }] });
+      if (proxy && req.url !== '/v1/chat/completions') {
+        if (telemetry && req.url === '/v1/telemetry')
+          return reply({ model: { id: model }, work: { active: direct + waiting.size, queued, slots_effective: 1 } });
+        res.writeHead(404);
+        return res.end('{}');
+      }
       if (engine === 'Seppia' && req.url === '/v1/stats')
         return reply(
           failProbe
@@ -129,6 +137,7 @@ try {
     console.log('miss', c.models[0], Array.from(waiting.keys()));
     throw Error('timeout ' + test);
   };
+  if (proxy) direct = 0;
   const check = () => inspect(fake, [model], undefined, 'openai');
   const local = await check();
   running = connect({
@@ -144,6 +153,26 @@ try {
       return true;
     },
   });
+  if (proxy) {
+    await until((m) => m.total_slots === 1 && m.free_slots === 1 && m.phantom_slots === 0);
+    const request = () => call('/v1/chat/completions', api, { model, messages: [{ role: 'user', content: 'single' }] });
+    const first = request();
+    await until((m) => m.free_slots === 0 && waiting.has('single'));
+    assert.equal((await request()).status, 429);
+    assert.equal(calls, 1);
+    waiting.get('single')();
+    assert.equal((await first).status, 200);
+    await until((m) => m.free_slots === 1);
+    telemetry = true;
+    direct = 1;
+    await until((m) => m.free_slots === 0);
+    direct = 0;
+    await until((m) => m.free_slots === 1);
+    console.log('single fallback, exclusion and telemetry recovery OK');
+    calls = 0;
+    direct = 1;
+    proxy = false;
+  }
   const ready = await until((m) => m.free_slots === 2);
   assert.equal(ready.slots.length, 3);
   assert.equal(ready.models[0].phantom_slots, 2);

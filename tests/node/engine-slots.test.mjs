@@ -1,7 +1,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {basaltCapacity,rowCapacity,seppiaCapacity,processingGauges} from '../../src/worker/engine-slots.mjs';
+import {basaltCapacity,rowCapacity,seppiaCapacity,processingGauges,strataWork} from '../../src/worker/engine-slots.mjs';
 
 const status={
   service:'basalt',model:'glimmer',loaded:true,loading:false,
@@ -48,4 +48,21 @@ test('Seppia: модель и очередь обязательны, batch.max �
   assert.equal(seppiaCapacity({model:'q',queue:{running:true,waiting:0}},'q').free,0);
   assert.equal(seppiaCapacity({...stats,batch:{max:65}},'q').free,0);
   assert.equal(seppiaCapacity(undefined,'q').free,0);
+});
+
+test('Strata учитывает локальные резервы, очередь и занятые места без двойного вычитания',()=>{
+  const snapshot=(work,model='q')=>strataWork({model:{id:model,loaded:true},work},'q');
+  const work={active:1,occupied_slots:1,admission_reserved:1,slots_effective:3,slots_requested:6,
+    slots:[{slot:0,state:'decoding',request_id:4},{slot:1,state:'idle'},{slot:2,state:'idle'}]};
+  assert.equal(snapshot(work).free,2);
+  assert.equal(snapshot({...work,admission_reserved:2}).free,1);
+  assert.equal(snapshot({...work,active:0,occupied_slots:0,admission_reserved:0}).free,2);
+  assert.equal(snapshot(work,'another').free,0);
+  assert.equal(snapshot({active:0,slots_requested:10}).total,1);
+  for(const signal of [{queued:1},{waiting:1},{requests_omitted:1},{admitting:1},{active:-1},
+      {requests:[{state:'queued'}]}]) assert.equal(snapshot({...work,...signal}).free,0);
+  assert.equal(strataWork({model:{id:'q',loaded:false},work:{active:0}},'q').free,0);
+  assert.equal(strataWork({instance:{state:'draining'},work:{active:0}},'q').free,0);
+  assert.equal(strataWork({engine:{model:'q'},live:{state:'idle'},requests:[{id:5}]},'q').free,1);
+  assert.equal(strataWork({service:'strata',model:'q',concurrency:{serving:3},activity:{in_flight:2}},'q').free,1);
 });

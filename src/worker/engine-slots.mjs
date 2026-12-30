@@ -52,6 +52,57 @@ export function seppiaCapacity(stats,model,previousTotal) {
   return {total,free:Math.max(0,total-occupied),occupied,starts:[]};
 }
 
+export const isStrata=engine=>engine==='Strata' || engine==='PolyStrata';
+
+// The modern and legacy Strata endpoints expose current work separately from
+// completed requests. The requested batch size is not a serving capacity.
+export function strataWork(data,model) {
+  const work=data?.work ?? data?.live;
+  const status=data?.service==='strata';
+  const id=data?.model?.id ?? data?.engine?.model ?? (status ? data.model : undefined);
+  const loaded=data?.model?.loaded ?? data?.loaded;
+  if (data?.instance?.state==='draining' || loaded===false) return closed(1);
+  if (!work && !status) return;
+  const slots=Array.isArray(work?.slots) ? work.slots : [];
+  const reported=work?.slots_effective ?? work?.parallel ?? data.concurrency?.serving;
+  // Aliases and model routers can report another model's statistics. Use
+  // busy signals conservatively, but never borrow its parallel capacity.
+  const total=id===model && validTotal(reported) ? reported : 1;
+  if ([work?.queued,work?.waiting,work?.admitting,work?.requests_omitted]
+      .some(n=>n!=null && n!==0)) return closed(total);
+  const active=work?.active ?? work?.running ?? data.activity?.in_flight;
+  const occupied=work?.occupied_slots;
+  const reserved=work?.admission_reserved;
+  if ([active,occupied,reserved].some(n=>n!=null && !count(n))) return closed(total);
+  const requests=Array.isArray(work?.requests) ? work.requests : [];
+  if (requests.some(r=>r?.state==='queued' || r?.state==='waiting')) return closed(total);
+  if (active==null && occupied==null && reserved==null && !slots.length && !requests.length && !work?.state) return;
+  const inUse=slots.filter(row=>row?.state!=='idle');
+  const running=Math.max(active??0,occupied??0,reserved??0,inUse.length,requests.length,
+    work?.state && work.state!=='idle' ? 1 : 0);
+  return {total,occupied:running,free:Math.max(0,total-running),
+    starts:inUse.map(row=>row?.slot+'@'+(row?.request_id??''))};
+}
+
+// The same decision is used at discovery, before download and before POST.
+// A server with only a model catalogue can accept one gateway job. Losing
+// measurements from a working server must not turn a busy slot into a free one.
+export async function strataCapacity(local,rows,gauges,signal) {
+  const total=local.slotTotal;
+  if (rows!=null && (!Array.isArray(rows) || rows.length))
+    return rowCapacity(total,rows,gauges,!!local.metricsPath);
+  if (gauges) return rowCapacity(total??1,undefined,gauges);
+  const budget=AbortSignal.any([signal,AbortSignal.timeout(1500)]);
+  for (const path of ['/v1/telemetry','/metrics','/v1/status']) {
+    const data=await probe(local,path,budget);
+    const sample=strataWork(data,local.model);
+    if (sample) return sample;
+  }
+  if (local.strataMonitored || local.metricsPath || rows!=null) return closed(total);
+  if (budget.aborted) return {...closed(1),fallback:true};
+  return {total:1,free:1,occupied:0,starts:[],fallback:true};
+}
+
 export async function readCapacity(local,signal) {
   const total=local.slotTotal;
   if (local.displayEngine==='Seppia') {
@@ -59,7 +110,8 @@ export async function readCapacity(local,signal) {
     const stats=await probe(local,'/v1/stats',signal);
     return seppiaCapacity(stats,local.model,total);
   }
-  if (!validTotal(total)) return closed(total);
+  const strata=isStrata(local.displayEngine);
+  if (!strata && !validTotal(total)) return closed(total);
   if (local.engine==='Basalt') {
     const [rows,status]=await Promise.all([
       probe(local,'/slots',signal),probe(local,'/v1/status',signal)
@@ -68,9 +120,11 @@ export async function readCapacity(local,signal) {
   }
   const [rows,text]=await Promise.all([
     probe(local,'/slots',signal),
-    local.metricsPath && probe(local,local.metricsPath,signal,'text')
+    (local.metricsPath || strata) && probe(local,local.metricsPath??'/metrics/prometheus',signal,'text')
   ]);
-  return rowCapacity(total,rows,processingGauges(text),!!local.metricsPath);
+  const gauges=processingGauges(text);
+  if (strata) return strataCapacity(local,rows,gauges,signal);
+  return rowCapacity(total,rows,gauges,!!local.metricsPath);
 }
 
 // A download has reserved space but is not yet visible in the engine.
