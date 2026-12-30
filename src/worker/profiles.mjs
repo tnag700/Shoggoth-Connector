@@ -132,7 +132,12 @@ export async function inspectCatalog(origin,catalogue,forcedModel,previous) {
       queue = detectQueue(props, slots, await r.text().catch(() => ''));
     else await r?.body?.cancel();
   }
-  const busy = Array.isArray(slots) && slots.length > 0 && slots.every(s => s?.is_processing === true);
+  const basalt=openai && (props?.basalt || selected[0]?.owned_by==='basalt');
+  const slotTotal=basalt && Number.isSafeInteger(props?.total_slots) && props.total_slots>0 &&
+      props.total_slots<=64 ? props.total_slots : undefined;
+  const busy=basalt ? !slotTotal || !Array.isArray(slots) || slots.length!==slotTotal ||
+    !slots.every(s=>typeof s?.is_processing==='boolean') || slots.every(s=>s.is_processing) :
+    Array.isArray(slots) && slots.length>0 && slots.every(s=>s?.is_processing===true);
   const active = ollama ? await request('/api/ps').catch(()=>null) : null;
   const running = new Map(Array.isArray(active?.models) ? active.models.map(m=>[m.model || m.name,m]) : []);
   const displayEngine=engineLabel(protocol,selected[0],props);
@@ -179,7 +184,7 @@ export async function inspectCatalog(origin,catalogue,forcedModel,previous) {
     const context = sizes.map(Number).find(n => Number.isInteger(n) && n >= 512 && n <= 4194304) ?? 8192;
     return { id:m.id, context };
   });
-  return { origin, headers, protocol, details, extras, metadataUntil, model:model.id, context:models[0].context, models, busy, queue,
+  return { origin, headers, protocol, details, extras, metadataUntil, model:model.id, context:models[0].context, models, busy, queue, slotTotal,
     displayEngine,
     engine: ollama ? 'Ollama' : protocol==='anthropic' ? 'Anthropic' :
       model.owned_by === 'basalt' || props?.basalt ? 'Basalt' : 'OpenAI' };
