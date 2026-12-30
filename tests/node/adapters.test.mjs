@@ -53,6 +53,8 @@ test('Seppia: счётчик KV и оборудование без last_request 
     system:{ram_total_bytes:1073741824}};
   assert.deepEqual(seppiaSample(stats,'q'),{contextUsed:420,contextLimit:8192});
   assert.equal(seppiaSample({...stats,queue:{running:false}},'q'),undefined);
+  assert.deepEqual(seppiaSample({...stats,queue:{running:1,waiting:0}},'q'),{contextUsed:420,contextLimit:8192});
+  assert.equal(seppiaSample({...stats,queue:{running:2,waiting:0}},'q'),undefined);
   assert.equal(seppiaSample(stats,'other'),undefined);
   const h=machineSample(stats);
   assert.equal(h.gpuPercent,0);

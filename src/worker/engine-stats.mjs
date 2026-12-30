@@ -69,7 +69,7 @@ export function strataSample(data,model) {
 
 export function seppiaSample(stats,model) {
   // last_request belongs to a completed job. Only KV occupancy describes the current one.
-  if (stats?.model!==model || stats.queue?.running!==true || stats.queue.waiting>0) return;
+  if (stats?.model!==model || ![true,1].includes(stats.queue?.running) || stats.queue.waiting>0) return;
   if (numeric(stats.kv?.used_tokens)===undefined) return;
   return {contextUsed:stats.kv.used_tokens,contextLimit:positive(stats.kv.max_tokens)};
 }

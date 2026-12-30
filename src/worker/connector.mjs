@@ -2,7 +2,7 @@ import { Readable } from 'node:stream';
 import { json as readJson } from 'node:stream/consumers';
 import { isBasaltModel, inspectLoadingSupport, modelLoading, readIdleMinutes, sharedIdleTimer } from './model-loading.mjs';
 import { gauges } from './gauges.mjs';
-import { readCapacity, unreserved } from './basalt-slots.mjs';
+import { readCapacity, unreserved } from './engine-slots.mjs';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -245,7 +245,7 @@ async function loadingModel(local) {
   return status ? local.model : undefined;
 }
 
-export async function connect({ base, key, local, signal, lifecycle, slotSync=false, log = console.log, health, shareHardware = () => false,
+export async function connect({ base, key, local, signal, lifecycle, slotSync=false, slotEngines=[], log = console.log, health, shareHardware = () => false,
     draining = () => false, reason = () => 'stop', instance=randomBytes(16).toString('hex'), update = () => undefined,
     diagnostic = () => {}, connected = () => {} }) {
   let pollSequence=0;
@@ -298,12 +298,18 @@ export async function connect({ base, key, local, signal, lifecycle, slotSync=fa
         misses=0;
         if (signal.aborted || (!running && draining())) break;
         const current=jobs.values().next().value;
-        const sync=slotSync && local.engine==='Basalt' && local.protocol==='openai' &&
+        const supported=local.engine==='Basalt' ||
+          (local.engine==='OpenAI' && Array.isArray(slotEngines) && slotEngines.includes(local.displayEngine));
+        const sync=slotSync && supported && local.protocol==='openai' &&
           (!lifecycle || lifecycle.state==='ready');
         let slotReport;
         if (sync) {
-          const snapshot=await readCapacity(local,signal);
-          const free=draining() || !local.slotTotal ? 0 : unreserved(snapshot,jobs);
+          // Reuse only the immediately preceding health probe. Admission always probes again.
+          const sample=local.slotSample;
+          local.slotSample=undefined;
+          const snapshot=!running && sample && performance.now()-sample.at<500
+            ? sample.capacity : await readCapacity(local,signal);
+          const free=draining() ? 0 : unreserved(snapshot,jobs);
           slotReport={total:snapshot.total,free,active:[...jobs.keys()],declined};
         }
         const details = JSON.stringify(local.details);
@@ -356,7 +362,7 @@ export async function connect({ base, key, local, signal, lifecycle, slotSync=fa
           if (sync && job.download===true) {
             // The previous long poll can predate an independent local request.
             const fresh=await readCapacity(local,signal);
-            if (draining() || !local.slotTotal || !unreserved(fresh,jobs)) {
+            if (draining() || !unreserved(fresh,jobs)) {
               declined=job.id;
               continue;
             }
@@ -621,7 +627,7 @@ async function main() {
       } else if (line.startsWith('update:')) updateState=line.slice(7);
     });
     try {
-      await connect({ base:gatewayUrl,key,local,signal:stop.signal,health:check,shareHardware,lifecycle,slotSync:state?.slotSync===1,
+      await connect({ base:gatewayUrl,key,local,signal:stop.signal,health:check,shareHardware,lifecycle,slotSync:state?.slotSync===1,slotEngines:state?.slotEngines,
         ...(action==='desktop' ? {diagnostic:desktopEvent,log:()=>{}} : {}),
         connected:(reason,at)=>{
           if(action==='desktop') console.log('@connection:'+process.env.SHOGGOTH_WORKER_INSTANCE+':'+reason+':'+at);

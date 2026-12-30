@@ -75,8 +75,9 @@ test('Карточка показывает движок по метаданны
     assert.equal(local.origin,url+'/llm');
     assert.ok(['OpenAI','Basalt'].includes(local.engine));
   }
-  assert.ok(calls.every(c=>['/llm/v1/models','/llm/props','/llm/slots','/llm/v1/stats','/llm/metrics'].includes(c.url)));
-  assert.equal(calls.filter(c=>c.url==='/llm/metrics').length,2);
+  assert.ok(calls.every(c=>['/llm/v1/models','/llm/props','/llm/slots','/llm/v1/stats','/llm/metrics','/llm/metrics/prometheus'].includes(c.url)));
+  assert.equal(calls.filter(c=>c.url==='/llm/metrics').length,4); // Strata JSON and llama.cpp gauges
+  assert.equal(calls.filter(c=>c.url==='/llm/metrics/prometheus').length,2);
   assert.equal(calls.filter(c=>c.url==='/llm/v1/stats').length,1);
 });
 
@@ -207,4 +208,20 @@ test('При замене движка и сохранении ID модели �
   const current=await inspect(url,['one'],null,'openai',previous);
   assert.equal(current.details.models[0].has_vision,false);
   assert.ok(!JSON.stringify(current.details).includes('PRIVATE'));
+});
+
+test('Без /slots нужны оба счётчика, после потери показаний приём закрывается',async t=>{
+  let rows;
+  const {url}=await serve(t,({url})=>{
+    if(url==='/v1/models') return {data:[{id:'m',owned_by:'llamacpp'}]};
+    if(url==='/props') return {total_slots:2};
+    if(url==='/slots') return rows;
+  });
+  const inspectLocal=previous=>inspect(url,'m',undefined,'openai',previous);
+  const blind=await inspectLocal();
+  assert.equal(blind.busy,true);
+  rows=[0,1].map(id=>({id,is_processing:false}));
+  const known=await inspectLocal(blind);
+  assert.equal(known.slotSample.capacity.free,2);
+  assert.equal((await inspectLocal({...known,metricsPath:'/metrics'})).busy,true);
 });

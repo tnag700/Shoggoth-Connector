@@ -63,7 +63,8 @@ try {
       if (clients.length && i===0 && req.method==='POST' && req.url==='/v1/chat/completions') return chat(req,res);
       if (req.method!=='GET') unexpectedRequests.push([req.method,req.url]);
       if(i===0 && req.url==='/props') return res.end(JSON.stringify({total_slots:1,basalt:{version:'0.12.0'}}));
-      if(i===0 && req.url==='/slots') return res.end(JSON.stringify([{id:0,is_processing:false}]));
+      if(i===1 && req.url==='/props') return res.end(JSON.stringify({total_slots:1}));
+      if(req.url==='/slots') return res.end(JSON.stringify([{id:0,is_processing:false}]));
       if(i===0 && req.url==='/openapi.json') return res.end(JSON.stringify({paths:{
         '/v1/load':{post:{operationId:'loadModel'}},'/v1/unload':{post:{operationId:'unloadModel'}}
       }}));
@@ -81,7 +82,7 @@ try {
   mkdirSync(join(worker,'runtime'),{recursive:true});
   mkdirSync(join(root,'shared'));
   copyFileSync(process.execPath,join(worker,'runtime','node.exe'));
-  for(const name of ['worker/profiles','worker/basalt-slots','worker/providers','worker/gauges','worker/engine-stats','worker/model-loading','shared/chat','shared/metadata'])
+  for(const name of ['worker/profiles','worker/engine-slots','worker/providers','worker/gauges','worker/engine-stats','worker/model-loading','shared/chat','shared/metadata'])
     copyFileSync('src/'+name+'.mjs',join(root,name+'.mjs'));
   const connector=readFileSync('src/worker/connector.mjs','utf8').replace(gatewayUrl,base);
   if (connector.includes(gatewayUrl)) throw Error('Не удалось изолировать тестовый коннектор');

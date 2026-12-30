@@ -4,12 +4,12 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {machineSample,seppiaSample,slotSample,strataSample} from './engine-stats.mjs';
 export {machineSample,slotSample};
 
-export async function probe(local,path,signal) {
-  try { return await readProbe(local,path,signal); }
+export async function probe(local,path,signal,format) {
+  try { return await readProbe(local,path,signal,format); }
   catch { return undefined; } // Optional diagnostics must never cancel the generation.
 }
 
-async function readProbe(local,path,signal) {
+async function readProbe(local,path,signal,format) {
   const requestSignal=AbortSignal.any([signal,AbortSignal.timeout(1200)]);
   const response=await fetch(local.origin+path,{headers:local.headers,redirect:'error',signal:requestSignal});
   if (!response.ok) return response.body?.cancel();
@@ -20,7 +20,9 @@ async function readProbe(local,path,signal) {
     if (size>2*1024*1024) return;
     parts.push(chunk);
   }
-  return JSON.parse(Buffer.concat(parts).toString('utf8'));
+  const text=Buffer.concat(parts).toString('utf8');
+  if (format==='text') return response.headers.get('content-type')?.includes('text/plain') ? text : undefined;
+  return JSON.parse(text);
 }
 
 async function engineSample(local,job,signal) {

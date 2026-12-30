@@ -11,6 +11,8 @@ import { secret, credentials, digest } from '../../src/gateway/access.mjs';
 import assert from 'node:assert/strict';
 // Pass the path to tests/parity.mjs from a built Rust gateway checkout.
 const { gateway } = await import(pathToFileURL(process.argv[2]));
+const engine = process.argv[3] ?? 'Basalt';
+const owner = engine.toLowerCase();
 const space = mkdtempDisposableSync(join(tmpdir(), 'glimmer-check-'));
 const servers = [],
   ctrl = new AbortController();
@@ -25,6 +27,7 @@ try {
   const model = 'glimmer';
   let direct = 1,
     total = 3,
+    queued = 0,
     failProbe = false,
     calls = 0;
   const waiting = new Map();
@@ -33,16 +36,43 @@ try {
       res.setHeader('content-type', 'application/json');
       const reply = (v) => res.end(JSON.stringify(v));
       const running = direct + waiting.size;
-      if (req.url === '/v1/models') return reply({ data: [{ id: model, owned_by: 'basalt' }] });
-      if (req.url === '/props')
-        return reply({ total_slots: total, n_ctx: 262144, basalt: { version: '0.12.0' } });
-      if (req.url === '/v1/status')
+      if (req.url === '/v1/models') return reply({ data: [{ id: model, owned_by: owner }] });
+      if (engine === 'Seppia' && req.url === '/v1/stats')
+        return reply(
+          failProbe
+            ? {}
+            : {
+                model,
+                queue: { running, waiting: queued, max_queue: 2 },
+                batch: { max: total, current: running },
+              },
+        );
+      if (engine !== 'Seppia' && req.url === '/props')
+        return reply({
+          total_slots: total,
+          n_ctx: 262144,
+          build_info: engine,
+          basalt: engine === 'Basalt' ? { version: '0.12.0' } : undefined,
+        });
+      if (
+        engine !== 'Basalt' &&
+        engine !== 'Seppia' &&
+        req.url === (engine === 'llama.cpp' ? '/metrics' : '/metrics/prometheus')
+      ) {
+        res.setHeader('content-type', 'text/plain');
+        return res.end(
+          failProbe
+            ? ''
+            : 'llamacpp:requests_processing ' + running + '\nllamacpp:requests_deferred ' + queued + '\n',
+        );
+      }
+      if (engine === 'Basalt' && req.url === '/v1/status')
         return reply({
           service: 'basalt',
           model,
           loaded: true,
           loading: false,
-          concurrency: { serving: total, running, queued: 0, preempted: 0 },
+          concurrency: { serving: total, running, queued, preempted: 0 },
         });
       if (req.url === '/slots' && !failProbe)
         return reply(Array.from({ length: total }, (_, i) => ({ id: i, is_processing: i < running })));
@@ -105,11 +135,12 @@ try {
     base,
     key: gpu,
     local,
-    slotSync: true,
+    slotSync: ctl.slotSync === 1,
+    slotEngines: ctl.slotEngines,
     signal: ctrl.signal,
     log: console.log,
     health: async () => {
-      Object.assign(local, await check());
+      Object.assign(local, await inspect(fake, [model], undefined, 'openai', local));
       return true;
     },
   });
@@ -156,6 +187,10 @@ try {
   start = performance.now();
   await until((m) => m.free_slots === 3);
   console.log('detect free', Math.round(performance.now() - start));
+  queued = 1;
+  await until((m) => m.free_slots === 0);
+  queued = 0;
+  await until((m) => m.free_slots === 3);
   failProbe = true;
   await until((m) => m.free_slots === 0);
   failProbe = false;
